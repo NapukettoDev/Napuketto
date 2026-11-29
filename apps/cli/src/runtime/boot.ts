@@ -6,14 +6,7 @@
 import type { ChildProcess } from "node:child_process";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import {
-    configError,
-    errorMessage,
-    hasStringProp,
-    isRecord,
-    resolveConfigPath,
-    resolveDataRoot,
-} from "@napuketto/kernel";
+import { configError, errorMessage, resolveConfigPath, resolveDataRoot } from "@napuketto/kernel";
 import {
     checkInstanceLock,
     defaultStubDir,
@@ -22,15 +15,15 @@ import {
     type LaunchResult,
     launchSelfHost,
     type QqInstallInfo,
-    QR_LINE_PREFIX,
     resolveQqFiles,
     watchStopSentinel,
     writeAccountStopSentinel,
 } from "@napuketto/loader";
 import { isInlineConfigActive } from "../config/inline.js";
 import { effectiveConsoleEnv, logger, resolveCliLogConfig } from "../logger.js";
+import { CONSOLE_CHILD_ENV, shouldEnableConsole, TerminalConsole } from "./console.js";
 import { forwardLines } from "./lines.js";
-import { renderQrAnsi } from "./qr.js";
+import { QR_LINE_PREFIX, renderQrLine } from "./qr.js";
 import {
     type AccountRuntime,
     accountDir,
@@ -40,8 +33,10 @@ import {
     selfArgvFingerprint,
     writeAccountRuntime,
 } from "./state.js";
+import { readStatus, renderStatusPanel } from "./status-view.js";
 
 export interface BootOptions {
+    noInteractive?: boolean;
     /** QQ 号（数据目录账号隔离，ADR-016）。 */
     qq?: string;
     /** 数据根目录（缺省环境变量/用户目录）。 */
@@ -72,34 +67,21 @@ const GRACEFUL_STOP_TIMEOUT_MS = 10_000;
  * 由 kernel 日志完成。
  * 噪音判定走 loader 共享单一来源（isNativeNoiseLine，与 koishi IPC 路径同源）。
  */
-function forwardFiltered(input: NodeJS.ReadableStream, out: NodeJS.WritableStream): void {
-    forwardLines(input, (line) => {
-        if (line.startsWith(QR_LINE_PREFIX)) {
-            renderTerminalQr(line.slice(QR_LINE_PREFIX.length));
-            return;
+export function routeBootLine(line: string, supervised: boolean, output: BootOutput): void {
+    if (line.startsWith(QR_LINE_PREFIX)) {
+        const qr = supervised || output.interactive ? line : renderQrLine(line);
+        if (qr !== undefined) {
+            output.qr(qr);
         }
-        if (isNativeNoiseLine(line)) {
-            return;
-        }
-        out.write(`${line}\n`);
-    });
+    } else if (!isNativeNoiseLine(line)) {
+        output.log(line);
+    }
 }
 
-/**
- * 渲染终端二维码（qr.ts：uqr 编码 + 白底黑块 half-block，宽度 = 模块数）。
- * 解析失败/无 url/编码失败时静默丢弃——标记行是内部协议，坏行不影响登录
- * （kernel 日志仍会打印 URL 与 png 路径）。
- */
-function renderTerminalQr(raw: string): void {
-    try {
-        const data: unknown = JSON.parse(raw);
-        if (!isRecord(data) || !hasStringProp(data, "qrcodeUrl") || data["qrcodeUrl"] === "") {
-            return;
-        }
-        process.stdout.write(`${renderQrAnsi(data["qrcodeUrl"])}\n`);
-    } catch {
-        // 坏行 / 编码失败静默丢弃
-    }
+interface BootOutput {
+    interactive: boolean;
+    qr(line: string): void;
+    log(line: string): void;
 }
 
 /** workspace 包 dist 入口三元组（自建宿主装配面）。 */
@@ -191,6 +173,7 @@ interface SelfHostLaunchContext {
     dataRoot: string;
     entries: PackageEntries;
     stubDir: string;
+    ignoreStdin: boolean;
 }
 
 /** launchSelfHost 调用参数构造（唯一启动路径：自建宿主）。
@@ -212,7 +195,7 @@ function buildLaunchOptions(ctx: SelfHostLaunchContext): LaunchOptions {
         cwd: dataRoot,
         ...(isInlineConfigActive() ? {} : { configPath: resolveConfigPath({ dataRoot }) }),
         selfHost: true,
-        stdio: ["inherit", "pipe", "pipe"],
+        stdio: [ctx.ignoreStdin ? "ignore" : "inherit", "pipe", "pipe"],
         extraEnv: {
             ...effectiveConsoleEnv(resolveCliLogConfig(opts.dataDir)),
             NAPUKETTO_DATA_ROOT: dataRoot,
@@ -229,22 +212,43 @@ async function startSelfHost(
     qq: QqInstallInfo,
     cfgDir: string,
     dataRoot: string,
+    ignoreStdin: boolean,
 ): Promise<LaunchResult> {
     const entries = await resolvePackageEntries();
     const stubDir = resolveStubDir(opts);
     logBootInfo(qq, cfgDir);
     return await launchSelfHost(
-        buildLaunchOptions({ opts, qq, cfgDir, dataRoot, entries, stubDir }),
+        buildLaunchOptions({ opts, qq, cfgDir, dataRoot, entries, stubDir, ignoreStdin }),
     );
 }
 
 /** 接管子进程 stdout/stderr：过滤 MMKV / 符号查找失败等原生噪音，其余转发。 */
-function forwardChildOutput(child: ChildProcess): void {
-    if (child.stdout !== null) {
-        forwardFiltered(child.stdout, process.stdout);
-    }
-    if (child.stderr !== null) {
-        forwardFiltered(child.stderr, process.stderr);
+function forwardChildOutput(child: ChildProcess, uin: string, terminal?: TerminalConsole): void {
+    const supervised = isSupervisedChild();
+    for (const [input, out] of [
+        [child.stdout, process.stdout],
+        [child.stderr, process.stderr],
+    ] as const) {
+        if (input === null) {
+            continue;
+        }
+        const output: BootOutput =
+            terminal === undefined
+                ? {
+                      interactive: false,
+                      qr: (line) => {
+                          process.stdout.write(`${line}\n`);
+                      },
+                      log: (line) => {
+                          out.write(`${line}\n`);
+                      },
+                  }
+                : {
+                      interactive: true,
+                      qr: (line) => terminal.writeChildLine(uin, line),
+                      log: (line) => terminal.writeChildLine(uin, line),
+                  };
+        forwardLines(input, (line) => routeBootLine(line, supervised, output));
     }
 }
 
@@ -322,6 +326,8 @@ function recordRuntimeState(
 
 /** 优雅停编排句柄：运行结束时必须 dispose（解绑信号监听 + 取消哨兵 watcher）。 */
 interface GracefulStop {
+    request: () => void;
+    force: () => void;
     /** 「是否已收到停止请求」查询（退出日志 graceful 标注）。 */
     isStopping: () => boolean;
     /** 解绑本进程信号监听、取消停止哨兵轮询、清理未触发的超时兜底。 */
@@ -333,10 +339,15 @@ interface GracefulStop {
  * boot 进程随后随 child 退出自然返回（退出码 0 = 请求式正常退出）。
  * 返回句柄由 runSingleAccount 在 waitSelfHostExit 的 finally 中 dispose：
  * 常驻结束后不残留信号监听/哨兵定时器。 */
-function installGracefulStop(child: ChildProcess, dataRoot: string, account: string): GracefulStop {
+function installGracefulStop(
+    child: ChildProcess,
+    dataRoot: string,
+    account: string,
+    onExternalStop: () => void,
+): GracefulStop {
     let stopArmed = false;
     let fallback: NodeJS.Timeout | undefined;
-    const killIfHung = (): void => {
+    const killIfHung = (force: boolean): void => {
         if (child.exitCode !== null || child.killed) {
             return;
         }
@@ -348,6 +359,7 @@ function installGracefulStop(child: ChildProcess, dataRoot: string, account: str
         // POSIX：killProcessTree 会 SIGTERM 后升级 SIGKILL（child.kill 只有 SIGTERM，
         // 忽略信号的卡死 self-host 会一直残留）。
         killProcessTree(pid, {
+            ...(force ? { graceMs: 0 } : {}),
             onError: (message) => logger.warn({ account, message }, "强制结束失败"),
         });
     };
@@ -357,7 +369,7 @@ function installGracefulStop(child: ChildProcess, dataRoot: string, account: str
         }
         stopArmed = true;
         logger.info({ account, reason }, "收到停止请求，等待自建宿主退出");
-        fallback = setTimeout(killIfHung, GRACEFUL_STOP_TIMEOUT_MS);
+        fallback = setTimeout(() => killIfHung(false), GRACEFUL_STOP_TIMEOUT_MS);
         fallback.unref?.();
     };
     const cancelSentinel = watchStopSentinel({
@@ -369,6 +381,7 @@ function installGracefulStop(child: ChildProcess, dataRoot: string, account: str
         // 写单账号独立哨兵（并发 stop 不互相覆盖）覆盖非控制台信号场景
         // （self-host 同目录观察同一文件）；终端 Ctrl+C 下 self-host 也会直接
         // 收到 SIGINT，双路径收敛
+        onExternalStop();
         writeAccountStopSentinel(dataRoot, account);
         armGracefulStop(`信号 ${signal}`);
     };
@@ -381,6 +394,16 @@ function installGracefulStop(child: ChildProcess, dataRoot: string, account: str
         process.on(signal, listener);
     }
     return {
+        request: () => {
+            if (!stopArmed) {
+                writeAccountStopSentinel(dataRoot, account);
+                armGracefulStop("控制台");
+            }
+        },
+        force: () => {
+            stopArmed = true;
+            killIfHung(true);
+        },
         isStopping: () => stopArmed,
         dispose: () => {
             for (const { signal, listener } of signalHandlers) {
@@ -410,9 +433,11 @@ async function waitSelfHostExit(
     dataRoot: string,
     account: string,
     isStopping: () => boolean,
+    drainOutput: boolean,
 ): Promise<void> {
     await new Promise<void>((resolve) => {
-        child.on("exit", (code, signal) => {
+        const exitEvent = drainOutput ? "close" : "exit";
+        const onExit = (code: number | null, signal: NodeJS.Signals | null): void => {
             const graceful = isStopping();
             logger.info({ code, signal: signal ?? "none", graceful }, "自建宿主进程退出");
             recordRuntimeState(dataRoot, account, child, "exited", code);
@@ -422,8 +447,10 @@ async function waitSelfHostExit(
                 process.exitCode = code ?? 1;
             }
             resolve();
-        });
-        child.on("error", (err) => {
+        };
+        child.once(exitEvent, onExit);
+        child.once("error", (err) => {
+            child.off(exitEvent, onExit);
             logger.error({ err }, "自建宿主进程启动失败");
             process.exitCode = 1;
             resolve();
@@ -448,15 +475,69 @@ export async function runSingleAccount(opts: BootOptions = {}): Promise<void> {
     if (!ensureInstanceLockFree(cfgDir)) {
         return;
     }
-    const { child } = await startSelfHost(opts, qq, cfgDir, dataRoot);
-    forwardChildOutput(child);
-    recordRuntimeState(dataRoot, account, child, "running");
-    const stop = installGracefulStop(child, dataRoot, account);
+    const interactive = shouldEnableConsole(opts.noInteractive, opts.dataDir);
+    const ignoreStdin =
+        interactive || (isSupervisedChild() && process.env[CONSOLE_CHILD_ENV] === "1");
+    let stop: GracefulStop | undefined;
+    let restart = false;
+    let stopping = false;
+    let force = false;
+    const shutdown = (immediate: boolean): void => {
+        restart = false;
+        stopping = true;
+        force ||= immediate;
+        if (force) {
+            stop?.force();
+        } else {
+            stop?.request();
+        }
+    };
+    const terminal = interactive
+        ? new TerminalConsole(
+              {
+                  accounts: () => [account],
+                  status: (uin, columns) =>
+                      renderStatusPanel(readStatus(dataRoot, uin ?? account), columns),
+                  start: () => "当前是单账号模式，账号已启动或正在启动。",
+                  stop: () => {
+                      shutdown(false);
+                      return `正在停止 QQ ${account}`;
+                  },
+                  restart: () => {
+                      if (stop === undefined || stopping) {
+                          return "当前账号正在启动或关停，暂时无法重启。";
+                      }
+                      stop.request();
+                      restart = true;
+                      return `正在重启 QQ ${account}`;
+                  },
+                  reload: async () => "reload 仅在 supervisor 模式可用。",
+                  shutdown,
+              },
+              dataRoot,
+          )
+        : undefined;
     try {
-        await waitSelfHostExit(child, dataRoot, account, stop.isStopping);
+        do {
+            restart = false;
+            const { child } = await startSelfHost(opts, qq, cfgDir, dataRoot, ignoreStdin);
+            forwardChildOutput(child, account, terminal);
+            recordRuntimeState(dataRoot, account, child, "running");
+            stop = installGracefulStop(child, dataRoot, account, () => {
+                restart = false;
+            });
+            try {
+                if (stopping) {
+                    shutdown(force);
+                }
+                await waitSelfHostExit(child, dataRoot, account, stop.isStopping, interactive);
+            } finally {
+                stop.dispose();
+                stop = undefined;
+                terminal?.forgetAccount(account);
+            }
+        } while (restart && !stopping);
     } finally {
-        // 常驻结束：解绑 SIGINT/SIGTERM/SIGBREAK 监听并取消哨兵轮询，
-        // 避免进程内残留 handler 与定时器（测试/嵌入式复用同一进程时尤其重要）。
-        stop.dispose();
+        terminal?.close();
     }
 }

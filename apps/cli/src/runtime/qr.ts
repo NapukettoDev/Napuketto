@@ -3,7 +3,40 @@
  * 都不合用——`renderANSI` 每模块占一个全角空格使宽度翻倍，登录 URL 动辄 40+ 模块，80 列终端
  * 折行即废码；`renderUnicodeCompact` 用默认前景色，极性随主题反色。故自绘白底黑模块。
  */
+
+import { QR_LINE_PREFIX } from "@napuketto/loader";
 import { encode } from "uqr";
+
+export { QR_LINE_PREFIX };
+
+/** 自建宿主标记行是内部 IPC，URL 为空或 JSON 损坏时忽略。 */
+export function parseQrLine(line: string): string | undefined {
+    try {
+        const parsed: unknown = JSON.parse(line.slice(QR_LINE_PREFIX.length));
+        if (typeof parsed === "object" && parsed !== null && "qrcodeUrl" in parsed) {
+            const { qrcodeUrl } = parsed;
+            if (typeof qrcodeUrl === "string" && qrcodeUrl !== "" && !/\p{Cc}/u.test(qrcodeUrl)) {
+                return qrcodeUrl;
+            }
+        }
+    } catch {
+        // 损坏的标记不阻断后续日志与二维码。
+    }
+    return undefined;
+}
+
+export function renderQrLine(line: string): string | undefined {
+    const url = parseQrLine(line);
+    if (url === undefined) {
+        return undefined;
+    }
+    try {
+        return renderQrAnsi(url);
+    } catch {
+        // 编码失败时登录流程仍保留 PNG。
+        return undefined;
+    }
+}
 
 /**
  * 白底 + 黑前景：静区/亮模块走背景色，暗模块走前景色，两行模块压进一个 `▀▄█` 字符行。

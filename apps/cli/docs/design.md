@@ -33,6 +33,8 @@ apps/cli/src/
 │   └── store.ts                 # CliConfigStore + 默认值 + 模板落盘 + 来源决议/加载
 └── runtime/                     # 进程运行期
     ├── boot.ts                  # 单账号自建宿主启动（账号目录边界校验）
+    ├── console.ts               # 顶层终端、日志显示与二维码缓存
+    ├── console-commands.ts      # 控制器契约、指令解析与补全
     ├── lines.ts                 # 子进程输出逐行切分（单行缓冲上限，boot/supervisor 共用）
     ├── doctor-state.ts          # 数据根权限、残留状态与本机启动文件探测
     ├── listener-probe.ts        # TCP 监听重叠与短时试探绑定
@@ -109,7 +111,7 @@ loader 需要严格校验、或内联契约再次变化时，才评估在 kernel
 但这两条路径会懒加载 `@napuketto/adapter` 的四个协议 schema，对**非空**协议段做与
 loader 装配同口径的字段校验（空段 = 不启用，跳过）。`config apply` 必须在写盘前完成
 同一层校验，否则非法协议段会落进主配置、演化成「apply 通过但启动 exit 78」。
-普通启动与 supervisor 不加载协议包。新增协议时要同步登记进
+普通启动与 supervisor 启动时不加载协议包，交互式 `reload` 校验时再加载。新增协议时要同步登记进
 `config/protocol-validate.ts`。
 
 各账号的 OB11、Milky、Satori 可配置 `media.localMediaRoots`。模板缺省空数组，
@@ -185,6 +187,32 @@ supervisor 与 `restart` 派生进程使用。终端与信号由 CLI 原有处�
   `-f` 使用文件字节 offset 读取完整新增行，文件截断或替换时从头跟进，Ctrl+C 释放文件和信号监听。
 
 ## runtime 进程治理口径
+
+### 运行期交互控制台
+
+默认启动与 `supervisor` 只在输入、输出均为 TTY，未指定 `--no-interactive`，
+`CI` 不为 `true`，有效日志格式为 `pretty`，且当前进程是顶层启动进程时启用控制台。
+其他形态沿用日志流、stdio 和退出码契约。启用后顶层独占终端输入，账号 boot 和自建
+宿主的 stdin 均设为 `ignore`，stdout 和 stderr 经现有的有界分行器转交顶层。
+
+控制台用 Node readline 保持输入和光标，日志记录、指令结果和二维码均在重绘提示符前
+整块写入。宽度达到 60 列时显示一行状态。CLI logger 的控制台目的地可挂接输出，
+文件目的地按原配置过滤。`focus`、`log pause` 与 `log level` 只控制终端显示，
+子进程的输出仍受各自日志配置约束。`NAPUTO_QR ` 由受管 boot 原样转发，顶层消费，
+按账号在内存保留最后一份 URL 与接收时间。二维码标记不进入日志或命令历史，账号退出
+时移除缓存。终端宽度不足时显示 URL 与账号二维码 PNG 路径。
+
+统一控制器提供 `help`、`status`、`qr`、`start`、`stop`、`restart`、
+`focus`、`log`、`reload` 和 `clear`。Tab 根据命令补全账号、待扫码账号和级别。
+历史仅留在内存并过滤敏感内容。首次 Ctrl+C 启动优雅关停，关停期间再次 Ctrl+C
+立即触发强制停止。单账号控制器管理当前宿主生命周期，配置重载由 supervisor 提供。
+
+带账号的 `stop` 取消待重启定时器，并持有手动停止状态直到显式 `start` 或
+`restart`；无参数的 `stop` 与 `stop all` 结束整个会话。重启清零退避，
+等待旧进程退出后再拉起。手动停止后可以在控制台重新启动账号；非交互启动的退避与
+空闲退出规则保持原契约。`reload` 对生效文件做只读解析、沙箱与协议校验，再计算
+启用账号差量。显式 `-q` 保持账号选择优先；内联配置只读。保留的子进程继续使用已
+装配配置，新增或重启账号加载新配置。
 
 - **`-q` 入口校验**：CLI 的 `-q`、主配置校验和脚手架共用 `config-template` 的纯函数 `qqInvalidReason`，
   只接受 5–11 位纯数字，拒绝内置占位值。`cli/program.ts` 在根命令解析 `-q` 并转交子命令，

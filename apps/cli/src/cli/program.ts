@@ -148,10 +148,16 @@ function registerSupervisorCommand(program: Command): void {
     program
         .command("supervisor")
         .description("多账号编排（读全局配置 accounts 拉起子进程）")
-        .action(async () => {
+        .option("--no-interactive", "禁用运行期交互控制台")
+        .action(async (opts: { interactive: boolean }) => {
             try {
-                const { dataDir, qqPath } = program.opts<{ dataDir?: string; qqPath?: string }>();
+                const { dataDir, qqPath, interactive } = program.opts<{
+                    dataDir?: string;
+                    qqPath?: string;
+                    interactive: boolean;
+                }>();
                 await runSupervisorCommand({
+                    noInteractive: !interactive || !opts.interactive,
                     ...(dataDir === undefined ? {} : { dataDir }),
                     ...(qqPath === undefined ? {} : { qqPath }),
                 });
@@ -228,9 +234,15 @@ function registerOpsCommands(program: Command): void {
 /** 注册主命令 action（-q 单账号 / 多 -q supervisor / 无 -q 读配置 supervisor 拉起）。 */
 function registerMainAction(program: Command): void {
     program.action(
-        async (opts: { qq?: string[]; dataDir?: string; qqPath?: string; stubDir?: string }) => {
+        async (opts: {
+            qq?: string[];
+            dataDir?: string;
+            qqPath?: string;
+            stubDir?: string;
+            interactive: boolean;
+        }) => {
             try {
-                await dispatchMainAction(opts);
+                await dispatchMainAction({ ...opts, noInteractive: !opts.interactive });
             } catch (err) {
                 handleActionError(err);
             }
@@ -254,7 +266,7 @@ export function main(): void {
             [],
         )
         .option("-d, --data-dir <dir>", "数据根目录（缺省 <项目根>/.napuketto）")
-        .option("--no-interactive", "禁用配置向导交互")
+        .option("--no-interactive", "禁用运行期控制台与配置向导交互")
         .option("--qq-path <path>", "QQ 安装路径（联调覆盖）")
         .option("--stub-dir <dir>", "Windows 启动用的 QQNT.dll stub 目录（默认使用内置文件）");
 

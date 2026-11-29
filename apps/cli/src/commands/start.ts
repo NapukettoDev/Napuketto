@@ -10,6 +10,7 @@ import { runSingleAccount } from "../runtime/boot.js";
 import { runSupervisor } from "../runtime/supervisor.js";
 
 export interface StartOptions {
+    noInteractive?: boolean;
     qq?: string[];
     dataDir?: string;
     qqPath?: string;
@@ -24,6 +25,7 @@ async function runSingleAccountBranch(opts: StartOptions, qqs: string[]): Promis
     }
     await runSingleAccount({
         qq: only,
+        ...(opts.noInteractive === undefined ? {} : { noInteractive: opts.noInteractive }),
         ...(opts.dataDir === undefined ? {} : { dataDir: opts.dataDir }),
         ...(opts.qqPath === undefined ? {} : { qqPath: opts.qqPath }),
         ...(opts.stubDir === undefined ? {} : { stubDir: opts.stubDir }),
@@ -43,6 +45,7 @@ async function autoStart(opts: StartOptions): Promise<void> {
         throw configError("主配置没有账号，请编辑 napuketto.toml 填写 [[accounts]] 段");
     }
     await runSupervisor({
+        ...(opts.noInteractive === undefined ? {} : { noInteractive: opts.noInteractive }),
         ...(opts.dataDir === undefined ? {} : { dataDir: opts.dataDir }),
         ...(opts.stubDir === undefined ? {} : { stubDir: opts.stubDir }),
         ...(opts.qqPath === undefined ? {} : { qqPath: opts.qqPath }),
@@ -78,6 +81,7 @@ export async function dispatchMainAction(opts: StartOptions): Promise<void> {
     }
     await runSupervisor({
         qqs,
+        ...(opts.noInteractive === undefined ? {} : { noInteractive: opts.noInteractive }),
         ...(opts.dataDir === undefined ? {} : { dataDir: opts.dataDir }),
         ...(opts.stubDir === undefined ? {} : { stubDir: opts.stubDir }),
         ...(opts.qqPath === undefined ? {} : { qqPath: opts.qqPath }),
@@ -86,11 +90,9 @@ export async function dispatchMainAction(opts: StartOptions): Promise<void> {
 
 /** supervisor 子命令用例（读主配置 accounts 批量拉起；-d / --qq-path 复用主命令 option）。 */
 export async function runSupervisorCommand(opts: {
+    noInteractive?: boolean;
     dataDir?: string;
     qqPath?: string;
 }): Promise<void> {
-    await runSupervisor({
-        ...(opts.dataDir === undefined ? {} : { dataDir: opts.dataDir }),
-        ...(opts.qqPath === undefined ? {} : { qqPath: opts.qqPath }),
-    });
+    await runSupervisor(opts);
 }

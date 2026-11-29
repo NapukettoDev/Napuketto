@@ -92,6 +92,38 @@ export function effectiveConsoleEnv(cfg: LogConfig): Record<string, string> {
     };
 }
 
+type ConsoleLogSink = (record: string) => void;
+
+let consoleSink: ConsoleLogSink | undefined;
+let interactiveLogger: CliLogger | undefined;
+
+/** 终端接管期间仍使用原有 pino 格式、脱敏及文件目的地。 */
+export function attachConsoleLogSink(sink: ConsoleLogSink): () => void {
+    const cfg = resolveCliLogConfig();
+    const write = (record: string): boolean => {
+        sink(record.replace(/\n$/, ""));
+        return true;
+    };
+    const destination = new Proxy(process.stdout, {
+        get(target, property, receiver) {
+            return property === "write" ? write : Reflect.get(target, property, receiver);
+        },
+    });
+    interactiveLogger = createLogger({
+        ...cliLoggerOptions(cfg),
+        level: "trace",
+        fileLevel: cfg.file?.level ?? cfg.levels.cli ?? cfg.level,
+        destination,
+    });
+    consoleSink = sink;
+    return () => {
+        if (consoleSink === sink) {
+            consoleSink = undefined;
+            interactiveLogger = undefined;
+        }
+    };
+}
+
 /** [log.file] 相对路径按数据根展开。 */
 function resolveLogFilePath(path: string): string {
     return resolveSandboxWritePath(
@@ -139,6 +171,9 @@ class LazyCliLogger implements CliLogger {
     #inner: CliLogger | null = null;
 
     #ensure(): CliLogger {
+        if (interactiveLogger !== undefined) {
+            return interactiveLogger;
+        }
         if (this.#inner === null) {
             this.#inner = createLogger(cliLoggerOptions(resolveCliLogConfig()));
         }

@@ -1,0 +1,58 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
+import { watchStopSentinel } from "@napuketto/loader";
+
+const optionValue = (name: string): string | undefined =>
+    process.argv[process.argv.indexOf(name) + 1];
+
+if (process.env["NAPUKETTO_SUPERVISOR_CHILD"] === "1") {
+    const account = optionValue("-q");
+    const dataRoot = optionValue("--data-dir");
+    if (account === undefined || dataRoot === undefined) {
+        throw new Error("Missing fixture account or data root");
+    }
+    process.stdout.write(`[12:00:00] INFO (fixture/${process.pid}): ready-${account}\n`);
+    process.stdout.write(
+        `NAPUTO_QR ${JSON.stringify({ qrcodeUrl: `https://example.invalid/qr/${account}` })}\n`,
+    );
+    if (process.env["TEST_CONSOLE_ACCOUNT_EXIT"] !== undefined) {
+        await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
+        process.exit(Number(process.env["TEST_CONSOLE_ACCOUNT_EXIT"]));
+    } else {
+        watchStopSentinel({
+            account,
+            dataRoot,
+            pollMs: 25,
+            onTrigger: () => {
+                if (process.env["TEST_CONSOLE_IGNORE_STOP"] !== "1") {
+                    process.exit(0);
+                }
+            },
+        });
+        setInterval(() => {
+            if (existsSync(join(dataRoot, `crash-${account}`))) {
+                process.exit(1);
+            }
+            if (existsSync(join(dataRoot, `log-${account}`))) {
+                process.stdout.write(`[12:00:00] WARN (fixture/${process.pid}): tick-${account}\n`);
+            }
+        }, 50);
+        await new Promise<void>(() => {
+            // 模拟 boot 常驻，实际退出由停止哨兵或崩溃触发。
+        });
+    }
+} else {
+    if (process.stdin.isTTY !== true && process.env["TEST_CONSOLE_PIPE_INPUT"] !== "1") {
+        Object.defineProperties(process.stdin, {
+            isTTY: { value: true },
+            setRawMode: { value: () => process.stdin },
+        });
+    }
+    if (process.stdout.isTTY !== true) {
+        Object.defineProperties(process.stdout, {
+            isTTY: { value: true },
+            columns: { value: Number(process.env["TEST_CONSOLE_COLUMNS"] ?? 28) },
+        });
+    }
+}

@@ -1,0 +1,206 @@
+import { spawn } from "node:child_process";
+import { unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import process from "node:process";
+import { stripVTControlCharacters } from "node:util";
+import { expect } from "vitest";
+import { isPidAlive, readAccountRuntime, readSupervisorRuntime } from "../../src/runtime/state.js";
+import { cliEntry, cliTest, inheritedEnv } from "../commands/support.js";
+
+const PRELOAD = new URL("./console-process-boundary.ts", import.meta.url).href;
+const FIRST = "10001";
+const SECOND = "10002";
+const THIRD = "10003";
+const QR_TITLE = `│ QQ ${FIRST} │`;
+
+function config(accounts: string): string {
+    return `autoRestart = true\nrestartDelayMs = 1500\n[log]\nbanner = false\ncolorize = false\n${accounts}`;
+}
+
+function account(uin: string, enabled = true): string {
+    return `[[accounts]]\nqq = "${uin}"\nenabled = ${enabled}\n`;
+}
+
+const env = { CI: "false", TERM: "xterm-256color", NODE_OPTIONS: `--import=${PRELOAD}` };
+
+function waitFor<T>(sample: () => T) {
+    return expect.poll(sample, { timeout: 5000, interval: 40 });
+}
+
+interface ConsolePaths {
+    root: string;
+    dataDir: string;
+    configPath: string;
+}
+
+function openConsole(cli: ConsolePaths, overrides: NodeJS.ProcessEnv = {}) {
+    const child = spawn(process.execPath, [cliEntry, "supervisor", "-d", cli.dataDir], {
+        cwd: cli.root,
+        env: { ...inheritedEnv, ...env, NAPUKETTO_CONFIG: cli.configPath, ...overrides },
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+    });
+    let stdout = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        stdout += chunk;
+    });
+    const closed = new Promise((resolve) => child.once("close", resolve));
+    return { child, stdout: () => stdout, closed };
+}
+
+cliTest(
+    "合流 CLI 日志，原子渲染和重打二维码，保留光标处的输入",
+    async ({ cli }) => {
+        await writeFile(cli.configPath, config(account(FIRST)));
+        const { child, stdout, closed } = openConsole(cli);
+        try {
+            await waitFor(stdout).toContain(QR_TITLE);
+            expect(stdout()).not.toContain("NAPUTO_QR");
+            const plain = stripVTControlCharacters(stdout());
+            expect(plain).toContain(
+                `${QR_TITLE}\n└──────────┘\nURL https://example.invalid/qr/${FIRST}\nPNG `,
+            );
+            expect(plain).not.toContain(`[${FIRST}] ${QR_TITLE}`);
+            expect(plain).not.toContain("log config");
+            child.stdin.write("qrx\x1b[D");
+            await waitFor(stdout).toContain("qrx\x1b[1D");
+            await writeFile(join(cli.dataDir, `log-${FIRST}`), "");
+            await waitFor(stdout).toMatch(/tick-10001.*> qrx/s);
+            child.stdin.write("\x1b[3~\r");
+            await waitFor(() => stdout().split(QR_TITLE).length - 1).toBe(2);
+            const wrapped = `help${" ".repeat(26)}statuX`;
+            child.stdin.write(`${wrapped}\x1b[D`);
+            await waitFor(stdout).toMatch(/tick-10001.*> help {26}statuX/s);
+            child.stdin.write("\x1b[3~s\r");
+            await waitFor(stdout).toContain("status [qq]（别名 ps、list）");
+            child.stdin.write("\x03");
+            await expect(closed).resolves.toBe(0);
+            expect(stdout()).toContain("停止全部账号");
+        } finally {
+            if (child.exitCode === null && child.signalCode === null) {
+                child.stdin.end();
+                await closed;
+            }
+        }
+    },
+    15_000,
+);
+
+cliTest(
+    "TERM=dumb 的 TTY 保留输入，第二次 Ctrl+C 强制终止子进程",
+    async ({ cli }) => {
+        await writeFile(cli.configPath, config(account(FIRST)));
+        const { child, stdout, closed } = openConsole(cli, {
+            TERM: "dumb",
+            TEST_CONSOLE_IGNORE_STOP: "1",
+        });
+        try {
+            await waitFor(stdout).toContain(QR_TITLE);
+            const pid = readAccountRuntime(cli.dataDir, FIRST)?.pid ?? 0;
+            expect(isPidAlive(pid)).toBe(true);
+            child.stdin.write("qrx\x1b[D");
+            await waitFor(stdout).toContain("qrx\x1b[1D");
+            await writeFile(join(cli.dataDir, `log-${FIRST}`), "");
+            await waitFor(stdout).toContain("qr\x1b7x\x1b8");
+            child.stdin.write("\x1b[3~\r");
+            await waitFor(() => stdout().split(QR_TITLE).length - 1).toBe(2);
+            child.stdin.write("\x03");
+            await waitFor(stdout).toContain("停止全部账号");
+            expect(isPidAlive(pid)).toBe(true);
+            child.stdin.write("\x03");
+            await expect(closed).resolves.toBe(0);
+            await waitFor(() => isPidAlive(pid)).toBe(false);
+        } finally {
+            if (child.exitCode === null && child.signalCode === null) {
+                child.stdin.write("\x03\x03");
+                child.stdin.end();
+                await closed;
+            }
+        }
+    },
+    15_000,
+);
+
+cliTest(
+    "停止取消待重启，手动启动恢复，重载只调整账号差量",
+    async ({ cli }) => {
+        await writeFile(cli.configPath, config(account(FIRST) + account(SECOND)));
+        const { child, stdout, closed } = openConsole(cli, { TEST_CONSOLE_COLUMNS: "80" });
+        const accountPid = (uin: string) => readAccountRuntime(cli.dataDir, uin)?.pid;
+        try {
+            await waitFor(stdout).toContain(`ready-${SECOND}`);
+            expect(stdout()).toContain("log config");
+            const firstPid = accountPid(FIRST);
+            const secondPid = accountPid(SECOND);
+            expect(firstPid).toBeDefined();
+            await writeFile(join(cli.dataDir, `crash-${FIRST}`), "");
+            await waitFor(stdout).toContain("指数退避后重启");
+            child.stdin.write(`stop ${FIRST}\r`);
+            await waitFor(stdout).toContain("并取消守护重启");
+            await unlink(join(cli.dataDir, `crash-${FIRST}`));
+            await new Promise((resolve) => setTimeout(resolve, 1650));
+            expect(accountPid(FIRST)).toBe(firstPid);
+            child.stdin.write(`start ${FIRST}\r`);
+            await waitFor(() => accountPid(FIRST)).not.toBe(firstPid);
+            const restartedPid = accountPid(FIRST);
+            child.stdin.write(`stop ${FIRST}\r`);
+            await waitFor(() => readAccountRuntime(cli.dataDir, FIRST)?.status).toBe("exited");
+            await new Promise((resolve) => setTimeout(resolve, 1650));
+            expect(accountPid(FIRST)).toBe(restartedPid);
+            child.stdin.write(`restart ${FIRST}\r`);
+            await waitFor(() => accountPid(FIRST)).not.toBe(restartedPid);
+            expect(readAccountRuntime(cli.dataDir, FIRST)?.restartCount).toBe(0);
+
+            await writeFile(cli.configPath, "[[accounts]\n");
+            child.stdin.write("reload\r");
+            await waitFor(stdout).toContain("配置重载失败，请检查配置");
+            expect(accountPid(SECOND)).toBe(secondPid);
+            expect(readAccountRuntime(cli.dataDir, SECOND)?.status).toBe("running");
+
+            await writeFile(
+                cli.configPath,
+                config(account(FIRST, false) + account(SECOND) + account(THIRD)),
+            );
+            child.stdin.write("reload\r");
+            await waitFor(stdout).toContain("新增 1 个账号，停止 1 个账号");
+            await waitFor(stdout).toContain(`ready-${THIRD}`);
+            await waitFor(() => readAccountRuntime(cli.dataDir, FIRST)?.status).toBe("exited");
+            expect(accountPid(SECOND)).toBe(secondPid);
+            expect(readSupervisorRuntime(cli.dataDir)?.accounts).toEqual([SECOND, THIRD]);
+            child.stdin.write("stop all\r");
+            await expect(closed).resolves.toBe(0);
+        } finally {
+            if (child.exitCode === null && child.signalCode === null) {
+                child.stdin.end();
+                await closed;
+            }
+        }
+    },
+    15_000,
+);
+
+cliTest(
+    "在 stdin 是管道、CI、JSON 和 --no-interactive 时关闭控制台并透传 78",
+    async ({ cli }) => {
+        await writeFile(cli.configPath, config(account(FIRST)));
+        const variants = [
+            { args: ["supervisor"], overrides: { TEST_CONSOLE_PIPE_INPUT: "1" } },
+            { args: ["supervisor"], overrides: { CI: "true" } },
+            { args: ["supervisor"], overrides: { NAPUKETTO_LOG_FORMAT: "json" } },
+            { args: ["--no-interactive", "supervisor"], overrides: {} },
+            { args: ["supervisor", "--no-interactive"], overrides: {} },
+            { args: ["--no-interactive"], overrides: {} },
+        ];
+        for (const { args, overrides } of variants) {
+            const result = await cli.run(args, {
+                ...env,
+                TEST_CONSOLE_ACCOUNT_EXIT: "78",
+                ...overrides,
+            });
+            expect(result.code).toBe(78);
+            expect(result.stdout).toContain(`ready-${FIRST}`);
+            expect(result.stdout).not.toMatch(/│ QQ|NAPUTO_QR|> /);
+        }
+    },
+    20_000,
+);
