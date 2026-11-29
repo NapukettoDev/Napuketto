@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import process from "node:process";
+import { stripVTControlCharacters } from "node:util";
 import { parseToml } from "@napuketto/kernel";
 import { expect } from "vitest";
 import { cliEntry, cliTest, inheritedEnv, ttyArgs } from "./support.js";
@@ -196,14 +197,16 @@ cliTest("新增账号避开端口冲突并以脱敏预览保存", async ({ cli }
         ["生成随机 Token", `${DOWN}${ENTER}`],
         ["输入 Token", `manual-fixture-token${ENTER}`],
         ["配置管理", `${DOWN.repeat(4)}${ENTER}`],
-        ["保存配置？", `y${ENTER}`],
+        ["保存配置？", `${DOWN}${ENTER}`],
+        ["保存配置？", ENTER],
     ]);
     expect(result.code, result.stderr).toBe(0);
-    expect(result.stdout).toContain("端口 3000 已被占用，建议使用 3002");
-    expect(result.stdout).toContain("非回环监听必须设置有效 Token");
-    expect(result.stdout).toContain("新增账号 20003");
-    expect(result.stdout).toContain('secret = "***"');
-    expect(result.stdout).not.toContain("fixture");
+    const plain = stripVTControlCharacters(result.stdout);
+    expect(plain).toContain("端口 3000 已被占用，建议使用 3002");
+    expect(plain).toContain("非回环监听必须设置有效 Token");
+    expect(plain).toContain("+ 20003 · onebot11 (0.0.0.0:3002, :3001, token=***)");
+    expect(plain).toContain('secret = "***"');
+    expect(plain).not.toContain("fixture");
     const saved = parseToml(await readFile(cli.configPath, "utf8"));
     expect(saved).toMatchObject({
         accounts: [
@@ -243,7 +246,8 @@ cliTest("保存时拦截协议校验错误并返回主菜单，最后一个账�
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("milky 段校验失败");
     expect(result.stdout).toContain("至少保留一个账号");
-    expect(result.stdout).not.toContain("配置预览");
+    expect(result.stdout).not.toContain("变更摘要");
+    expect(result.stdout).not.toContain("保存配置？");
     expect(await readFile(cli.configPath, "utf8")).toBe(original);
 });
 
@@ -296,11 +300,13 @@ cliTest("编辑启停、监听、Token、媒体和日志，删除账号后保留
         ["选择要删除的账号", `${DOWN}${ENTER}`],
         ["删除账号 20003？", `y${ENTER}`],
         ["配置管理", `${DOWN.repeat(3)}${ENTER}`],
-        ["保存配置？", `y${ENTER}`],
+        ["保存配置？", ENTER],
     ]);
     expect(result.code, result.stderr).toBe(0);
-    expect(result.stdout).toContain("删除账号 20003");
-    expect(result.stdout).not.toContain("old-fixture-token");
+    const plain = stripVTControlCharacters(result.stdout);
+    expect(plain).toContain("- 20003 · 无协议");
+    expect(plain).toContain("已停用");
+    expect(plain).not.toContain("old-fixture-token");
     const saved = parseToml(await readFile(cli.configPath, "utf8"));
     expect(saved).toMatchObject({
         autoRestart: false,
@@ -350,7 +356,7 @@ cliTest("增删协议时保留未编辑的协议段，并配置 Satori 和 KuroB
         ["KuroBot 服务端地址", `wss://kuro.example.invalid:25580${ENTER}`],
         ["生成随机 Token", `${DOWN.repeat(2)}${ENTER}`],
         ["配置管理", `${DOWN.repeat(3)}${ENTER}`],
-        ["保存配置？", `y${ENTER}`],
+        ["保存配置？", ENTER],
     ]);
     expect(result.code, result.stderr).toBe(0);
     const saved = parseToml(await readFile(cli.configPath, "utf8"));

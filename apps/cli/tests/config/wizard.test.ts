@@ -1,7 +1,12 @@
+import { stripVTControlCharacters } from "node:util";
 import { milkyConfigSchema } from "@napuketto/adapter";
 import { parseToml, stringifyToml } from "@napuketto/kernel";
 import { describe, expect, test } from "vitest";
-import { configOutputRecord, summarizeConfigChanges } from "../../src/config/preview.js";
+import {
+    configOutputRecord,
+    renderChangeSummary,
+    summarizeConfigChanges,
+} from "../../src/config/preview.js";
 import { parseCliConfig } from "../../src/config/schema.js";
 import {
     occupiedListenerPorts,
@@ -168,5 +173,98 @@ describe("向导配置预览", () => {
             "新增账号 20004",
             "删除账号 20003",
         ]);
+    });
+
+    test("变更摘要按账号增删改渲染语义行并脱敏", () => {
+        const next = parseCliConfig({
+            dataDir: previous.dataDir,
+            autoRestart: previous.autoRestart,
+            restartDelayMs: previous.restartDelayMs,
+            nativeMediaPatch: previous.nativeMediaPatch,
+            accounts: [
+                {
+                    qq: "20002",
+                    enabled: false,
+                    milky: {
+                        enabled: true,
+                        host: "0.0.0.0",
+                        port: 3002,
+                        token: "next-fixture-token",
+                    },
+                },
+                {
+                    qq: "20004",
+                    onebot11: {
+                        httpServers: [{ enabled: true }],
+                        wsServers: [{ enabled: true }],
+                    },
+                },
+            ],
+        });
+        const lines = renderChangeSummary(previous, next).map((line) =>
+            stripVTControlCharacters(line),
+        );
+        expect(lines).toEqual([
+            "~ 20002 · 已停用 · onebot11（已移除） · milky (0.0.0.0:3002, token=***)",
+            "+ 20004 · onebot11 (:3000, :3001)",
+            "- 20003 · 无协议",
+        ]);
+        expect(lines.join("\n")).not.toContain("fixture");
+        expect(renderChangeSummary(previous, structuredClone(previous))).toEqual([]);
+    });
+
+    test("全局与日志仅列改动键的新值，默认日志段不展开", () => {
+        const next = parseCliConfig({
+            dataDir: previous.dataDir,
+            autoRestart: false,
+            restartDelayMs: 2500,
+            nativeMediaPatch: false,
+            log: { level: "warn", format: "json" },
+            accounts: structuredClone(previous.accounts),
+        });
+        expect(
+            renderChangeSummary(previous, next).map((line) => stripVTControlCharacters(line)),
+        ).toEqual([
+            "~ autoRestart = false",
+            "~ restartDelayMs = 2500",
+            "~ nativeMediaPatch = false",
+            "~ log.level = warn",
+            "~ log.format = json",
+        ]);
+        const defaultLog = parseCliConfig({
+            dataDir: previous.dataDir,
+            autoRestart: previous.autoRestart,
+            restartDelayMs: previous.restartDelayMs,
+            nativeMediaPatch: previous.nativeMediaPatch,
+            log: {},
+            accounts: structuredClone(previous.accounts),
+        });
+        expect(
+            renderChangeSummary(previous, defaultLog).map((line) => stripVTControlCharacters(line)),
+        ).toEqual(["~ log = 默认配置"]);
+    });
+
+    test("TOML 草稿克隆不会把未改动的协议段误报为变更", () => {
+        const original = parseCliConfig(
+            parseToml(
+                [
+                    "[log]",
+                    "banner = false",
+                    "[[accounts]]",
+                    'qq = "20002"',
+                    "[accounts.milky]",
+                    "enabled = true",
+                    "port = 3000",
+                    "",
+                ].join("\n"),
+            ),
+        );
+        const draft = structuredClone(original);
+        draft.autoRestart = false;
+        const next = parseCliConfig(draft);
+        expect(summarizeConfigChanges(original, next)).toEqual(["更新 autoRestart"]);
+        expect(
+            renderChangeSummary(original, next).map((line) => stripVTControlCharacters(line)),
+        ).toEqual(["~ autoRestart = false"]);
     });
 });

@@ -121,7 +121,7 @@ export function suggestListenerPort(
 }
 
 /** 与协议 schema 一致，只确认数值回环 IP，避免依赖主机名解析结果。 */
-function isLoopbackHost(host: string): boolean {
+export function isLoopbackHost(host: string): boolean {
     const family = isIP(host);
     if (family === 4) {
         return host.startsWith("127.");

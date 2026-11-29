@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import process from "node:process";
-import { cancel, confirm, intro, log, note, outro, select, text } from "@clack/prompts";
+import { styleText } from "node:util";
+import { cancel, confirm, intro, log, outro, select, text } from "@clack/prompts";
 import {
     configError,
     errorMessage,
@@ -12,7 +13,7 @@ import {
     stringifyToml,
 } from "@napuketto/kernel";
 import { isInlineConfigActive } from "../config/inline.js";
-import { configOutputRecord, summarizeConfigChanges } from "../config/preview.js";
+import { configOutputRecord, renderChangeSummary } from "../config/preview.js";
 import { validateProtocolSections } from "../config/protocol-validate.js";
 import { validateSandboxConfigPaths } from "../config/sandbox.js";
 import { type CliAccountConfig, type CliConfig, parseCliConfig } from "../config/schema.js";
@@ -205,6 +206,36 @@ interface WizardSession {
     original: CliConfig;
 }
 
+type SaveChoice = "save" | "preview" | "back";
+
+/** 完整 TOML 只在用户要求时展开：淡灰缩进逐行输出，保持无外框排版。 */
+function showTomlPreview(preview: string): void {
+    log.step("完整脱敏 TOML");
+    log.message(
+        preview.split("\n").map((line) => (line === "" ? "" : styleText("gray", `  ${line}`))),
+    );
+}
+
+async function chooseSaveChoice(preview: string): Promise<SaveChoice> {
+    while (true) {
+        const choice = answer(
+            await select<SaveChoice>({
+                message: "保存配置？",
+                options: [
+                    { value: "save", label: "保存配置" },
+                    { value: "preview", label: "查看完整脱敏 TOML" },
+                    { value: "back", label: "返回继续编辑" },
+                ],
+                initialValue: "save",
+            }),
+        );
+        if (choice !== "preview") {
+            return choice;
+        }
+        showTomlPreview(preview);
+    }
+}
+
 async function confirmSave(session: WizardSession, draft: CliConfig): Promise<boolean> {
     let parsed: CliConfig;
     let preview: string;
@@ -217,14 +248,14 @@ async function confirmSave(session: WizardSession, draft: CliConfig): Promise<bo
         log.error(errorMessage(err));
         return false;
     }
-    const changes = summarizeConfigChanges(session.original, parsed);
-    if (changes.length === 0) {
+    const summary = renderChangeSummary(session.original, parsed);
+    if (summary.length === 0) {
         log.info("没有配置变更。");
         return false;
     }
-    note(changes.join("\n"), "变更摘要");
-    note(preview, "配置预览（凭据已脱敏）");
-    if (!answer(await confirm({ message: "保存配置？", initialValue: false }))) {
+    log.step("变更摘要");
+    log.message(summary.map((line) => `  ${line}`));
+    if ((await chooseSaveChoice(preview)) !== "save") {
         return false;
     }
     if ((await readSnapshot(session.store.path)) !== session.snapshot) {
@@ -235,11 +266,18 @@ async function confirmSave(session: WizardSession, draft: CliConfig): Promise<bo
     return true;
 }
 
+function accountListLines(accounts: readonly CliAccountConfig[]): string[] {
+    return accounts.length === 0
+        ? ["  还没有账号"]
+        : accounts.map((account) => `  ${accountLabel(account)}`);
+}
+
 async function runWizard(session: WizardSession): Promise<void> {
     const draft = structuredClone(session.original);
     intro("Napuketto 配置向导");
     while (true) {
-        note(draft.accounts.map(accountLabel).join("\n") || "还没有账号", "当前账号");
+        log.step("当前账号");
+        log.message(accountListLines(draft.accounts));
         const action = answer(
             await select({
                 message: "配置管理",
