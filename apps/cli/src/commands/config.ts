@@ -9,10 +9,7 @@ import { mkdirSync, readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import process from "node:process";
-import type { ConfigSchema } from "@napuketto/kernel";
 import {
-    ConfigBase,
-    configError,
     errorMessage,
     isRecord,
     kernelError,
@@ -24,11 +21,11 @@ import { type ConfigSource, parseInlineConfig } from "../config/inline.js";
 import { configOutputRecord } from "../config/preview.js";
 import { validateProtocolSections } from "../config/protocol-validate.js";
 import { validateSandboxConfigPaths } from "../config/sandbox.js";
-import { type CliConfig, parseCliConfig } from "../config/schema.js";
+import { parseCliConfig } from "../config/schema.js";
 import {
     CliConfigStore,
-    defaultCliConfig,
     ensureConfigTemplate,
+    readCliConfigFile,
     resolveCliConfigSource,
 } from "../config/store.js";
 import { logger } from "../logger.js";
@@ -145,30 +142,12 @@ export async function cmdConfigApply(file: string, opts: ConfigOutputOptions): P
     process.stdout.write(`${stringifyToml(configOutputRecord(next, opts.showSecrets))}\n`);
 }
 
-/** 读取配置文件文本（validate 纯只读：ENOENT 不落模板，按「配置缺失」报 ConfigError）。 */
-async function readConfigTextForValidate(path: string): Promise<string> {
-    try {
-        return await readFile(path, "utf8");
-    } catch (err) {
-        if (isRecord(err) && err["code"] === "ENOENT") {
-            throw configError(`配置文件不存在: ${path}`);
-        }
-        throw configError(`读取配置文件失败: ${path}`, { cause: err });
-    }
-}
-
 /**
  * 校验配置文件（与运行时同构：ConfigBase.parseText 反序列化 + 主配置校验，
  * 再补协议段 zod 校验；报错文案含路径且与 loadCliConfig 主路径逐字一致）。
  */
 async function validateConfigFile(path: string, dataRoot: string): Promise<void> {
-    const raw = await readConfigTextForValidate(path);
-    const store = new ConfigBase<CliConfig>({
-        path,
-        schema: { parse: parseCliConfig } satisfies ConfigSchema<CliConfig>,
-        defaults: defaultCliConfig(dataRoot),
-    });
-    const config = store.parseText(raw);
+    const config = await readCliConfigFile(path, dataRoot);
     validateSandboxConfigPaths(config, dataRoot);
     await validateProtocolSections(config);
 }

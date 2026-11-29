@@ -21,7 +21,9 @@ apps/cli/src/
 │   ├── config.ts                # config init/list/apply/validate/token
 │   ├── config-wizard.ts         # 交互菜单、草稿校验与保存确认
 │   ├── config-wizard-protocols.ts # 协议、监听与凭据提示
-│   └── ops.ts                   # status/stop/restart（-q 入口校验）
+│   ├── ops.ts                   # status/stop/restart（-q 入口校验）
+│   ├── doctor.ts                # 生效配置、监听、数据根与本机文件诊断
+│   └── logs.ts                  # [log.file] 末尾读取、账号过滤与增量跟踪
 ├── config/                      # 配置领域
 │   ├── schema.ts                # CliConfig 类型 + parseCliConfig + QQ 号校验（主配置/-q 共用）
 │   ├── inline.ts                # NAPUKETTO_CONFIG_JSON 文本/文档/严格解析
@@ -32,6 +34,9 @@ apps/cli/src/
 └── runtime/                     # 进程运行期
     ├── boot.ts                  # 单账号自建宿主启动（账号目录边界校验）
     ├── lines.ts                 # 子进程输出逐行切分（单行缓冲上限，boot/supervisor 共用）
+    ├── doctor-state.ts          # 数据根权限、残留状态与本机启动文件探测
+    ├── listener-probe.ts        # TCP 监听重叠与短时试探绑定
+    ├── log-tail.ts              # 按字节倒读日志末尾并按 offset 跟踪新增行
     ├── qr.ts                    # 终端二维码渲染（uqr 编码 + 白底黑块 ANSI）
     ├── supervisor.ts            # 多账号子进程编排（显式 -q 去重拒绝）
     ├── state.ts                 # runtime.json + pid/树杀/detached + 状态聚合（路径边界）
@@ -164,6 +169,20 @@ supervisor 与 `restart` 派生进程使用。终端与信号由 CLI 原有处�
 - `status --json` 与非 TTY 的 `status` 输出单个 JSON 对象，字段为 `supervisor` 和 `accounts`。
   无 Supervisor 记录时为 `null`，无匹配账号时为 `[]`。`-q` 只过滤账号，非法账号退出 `78`。
   `status` 的错误写到 stderr，stdout 保留给状态视图，状态读取独立于日志配置。
+
+## 运维诊断与文件日志
+
+- `doctor` 使用 `config validate` 的配置来源、主配置解析、沙箱路径及协议校验。独立检查 Node.js 版本、
+  POSIX 配置文件权限、启用账号的监听、运行时数据根及本机启动文件。配置校验失败时仍报告可以独立执行的检查，
+  报告不回显配置正文和可能包含凭据的解析器错误。数据根使用运行时相同的 `--data-dir` / `NAPUKETTO_DATA` 决议。
+- 监听诊断沿用配置向导的端口空间与有效 Token 规则。静态端口复用与实测绑定失败分别报告。每次试探使用 TCP，
+  成功绑定后立即关闭，端口 `0` 由操作系统动态分配。数据根权限通过文件系统权限探测，未创建的数据根给出告警。
+  实例锁使用 loader 的只读预检，停止哨兵超过 30 秒视为陈旧。QQ 原生文件沿用 loader 的本地探测顺序，关闭自动下载。
+- `doctor --json` 与 stdout 非 TTY 时输出一个包含 `status`、`summary` 和 `checks` 的 JSON 对象。TTY 使用
+  `styleText` 按类别显示检查项和修复建议。任一 `fail` 退出 `1`，包括配置校验失败。仅有 `pass` 或 `warn` 退出 `0`。
+- `logs` 沿用 CLI logger 的 `[log.file]` 解析与路径基准，直接输出日志原文。`-n` 默认 50，`0` 配合 `-f` 只看后续日志。
+  `-q` 复用 QQ 号校验，按 JSON 日志的 `account` 字段精确匹配，缺省时使用 `uin` 字段，先筛选再取末尾行数。
+  `-f` 使用文件字节 offset 读取完整新增行，文件截断或替换时从头跟进，Ctrl+C 释放文件和信号监听。
 
 ## runtime 进程治理口径
 

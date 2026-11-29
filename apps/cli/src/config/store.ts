@@ -4,13 +4,15 @@
  * 与来源日志，config 子命令只消费其导出接口。
  */
 import { mkdirSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import process from "node:process";
 import type { ConfigSchema } from "@napuketto/kernel";
 import {
     CONFIG_FILE_MODE,
     ConfigBase,
+    configError,
+    getErrorCode,
     isRecord,
     resolveConfigPath,
     resolveDataRoot,
@@ -74,6 +76,22 @@ export class CliConfigStore extends ConfigBase<CliConfig> {
             defaults: defaultCliConfig(dataRoot),
         });
     }
+}
+
+/** 只读解析配置文件，沿用 ConfigBase 的按扩展名解析与主配置校验。 */
+export async function readCliConfigFile(path: string, dataRoot: string): Promise<CliConfig> {
+    let text: string;
+    try {
+        text = await readFile(path, "utf8");
+    } catch (err) {
+        const message = getErrorCode(err) === "ENOENT" ? "配置文件不存在" : "读取配置文件失败";
+        throw configError(`${message}: ${path}`, { cause: err });
+    }
+    return new ConfigBase<CliConfig>({
+        path,
+        schema: { parse: parseCliConfig },
+        defaults: defaultCliConfig(dataRoot),
+    }).parseText(text);
 }
 
 /** 读取主配置（缺失自动落模板；loadCliConfigWithSource 文件分支内部用）。 */

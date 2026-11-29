@@ -13,6 +13,8 @@ import {
     cmdConfigValidate,
 } from "../commands/config.js";
 import { cmdConfigWizard, configWizardUnavailableReason } from "../commands/config-wizard.js";
+import { cmdDoctor } from "../commands/doctor.js";
+import { cmdLogs } from "../commands/logs.js";
 import { cmdRestart, cmdStatus, cmdStop } from "../commands/ops.js";
 import { dispatchMainAction, runSupervisorCommand } from "../commands/start.js";
 import { resolveCliLogConfig } from "../logger.js";
@@ -181,8 +183,28 @@ function opsAction<Options extends { qq?: string }>(
     };
 }
 
-/** 注册运维子命令（status/stop/restart）。 */
+/** 注册运维子命令。 */
 function registerOpsCommands(program: Command): void {
+    program
+        .command("doctor")
+        .description("只读诊断生效配置、监听端口与本机启动条件")
+        .configureHelp({ showGlobalOptions: true })
+        .option("--json", "以 JSON 输出（stdout 非终端时默认启用）")
+        .action(async (opts: { json?: boolean }) => {
+            try {
+                const overrides = program.opts<{ qqPath?: string; stubDir?: string }>();
+                await cmdDoctor({ ...rootDataDir(program), ...overrides, ...opts });
+            } catch (err) {
+                handleActionError(err, "stderr");
+            }
+        });
+    program
+        .command("logs")
+        .description("查看或跟踪配置的文件日志（可用 -q 过滤账号）")
+        .configureHelp({ showGlobalOptions: true })
+        .option("-n, --lines <lines>", "输出最后 N 行", "50")
+        .option("-f, --follow", "持续跟踪新日志，按 Ctrl+C 退出")
+        .action(opsAction(program, cmdLogs, (err) => handleActionError(err, "stderr")));
     program
         .command("status")
         .description("查看 Supervisor 与各账号的运行状态")
@@ -236,10 +258,10 @@ export function main(): void {
         .option("--qq-path <path>", "QQ 安装路径（联调覆盖）")
         .option("--stub-dir <dir>", "Windows 启动用的 QQNT.dll stub 目录（默认使用内置文件）");
 
-    // 在 logger 首次使用前按已解析的 -d 缓存日志配置；status 直接输出状态视图。
+    // 独立输出的命令自行处理配置问题，避免 logger 预读阻止命令生成报告。
     program.hook("preAction", (_command, actionCommand) => {
         const name = actionCommand.name();
-        if (name === "status" || name === "config" || name === "edit" || name === "token") {
+        if (["status", "doctor", "logs", "config", "edit", "token"].includes(name)) {
             return;
         }
         const cfg = resolveCliLogConfig(rootDataDir(program).dataDir);

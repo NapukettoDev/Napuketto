@@ -100,6 +100,12 @@ function resolveLogFilePath(path: string): string {
     );
 }
 
+/** 使用写入端相同的配置与路径基准读取文件日志。 */
+export function resolveCliLogFile(dataDir: string): string | undefined {
+    const { file } = resolveCliLogConfig(dataDir);
+    return file === undefined ? undefined : resolveLogFilePath(file.path);
+}
+
 /**
  * 窄接口注解（避免 TS2883：createLogger 返回 pino.Logger，cli 不直接依赖 pino，
  * declaration emit 无法命名该类型；pino.Logger 结构兼容本接口）。
