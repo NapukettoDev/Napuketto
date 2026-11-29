@@ -1,0 +1,172 @@
+import { milkyConfigSchema } from "@napuketto/adapter";
+import { parseToml, stringifyToml } from "@napuketto/kernel";
+import { describe, expect, test } from "vitest";
+import { configOutputRecord, summarizeConfigChanges } from "../../src/config/preview.js";
+import { parseCliConfig } from "../../src/config/schema.js";
+import {
+    occupiedListenerPorts,
+    protocolListeners,
+    requiresListenerToken,
+    suggestListenerPort,
+} from "../../src/config/wizard-listeners.js";
+
+describe("向导监听配置", () => {
+    test("合并各账号启用的入站监听并使用协议缺省端口", () => {
+        const config = parseCliConfig({
+            accounts: [
+                {
+                    qq: "20002",
+                    onebot11: {
+                        httpServers: [{ enabled: true }, { enabled: false, port: 4000 }],
+                        wsServers: [{ enabled: true, port: 0 }],
+                        wsReverseUrls: [{ enabled: true, url: "ws://127.0.0.1:6000" }],
+                    },
+                    milky: { enabled: true },
+                    kurobot: { url: "ws://127.0.0.1:25580" },
+                },
+                {
+                    qq: "20003",
+                    satori: {
+                        httpServers: [{ enabled: true }],
+                        wsServers: [{ enabled: true, port: 3002 }],
+                    },
+                },
+                { qq: "20004", enabled: false, milky: { enabled: true, port: 4001 } },
+                { qq: "20005", milky: { port: 4002 } },
+            ],
+        });
+        const occupied = occupiedListenerPorts(config.accounts);
+        expect(occupied).toEqual(new Set([3000, 3001, 3002, 5500]));
+        expect(suggestListenerPort(3000, occupied)).toBe(3003);
+        expect(suggestListenerPort(5501, occupied)).toBe(5501);
+        expect(suggestListenerPort(65534, new Set([65534]))).toBe(65535);
+        expect(suggestListenerPort(65534, new Set([65534, 65535]))).toBeUndefined();
+        expect(suggestListenerPort(0, occupied)).toBe(0);
+    });
+
+    test("编辑时只排除目标监听，重复的其他账号端口仍然算占用", () => {
+        const ref = { protocol: "onebot11", field: "httpServers", index: 0 } as const;
+        const account = {
+            qq: "20002",
+            onebot11: {
+                httpServers: [{ enabled: true }, { enabled: true, port: 3999 }],
+                wsServers: [{ enabled: true }],
+            },
+        };
+        const editing = { qq: account.qq, ref };
+        expect(occupiedListenerPorts([account], editing)).toEqual(new Set([3999, 3001]));
+        expect(
+            occupiedListenerPorts(
+                [account, { qq: "20003", milky: { enabled: true, port: 3000 } }],
+                editing,
+            ),
+        ).toEqual(new Set([3999, 3001, 3000]));
+    });
+
+    test("实例 Token 优先，显式空串覆盖协议级 Token", () => {
+        const listeners = protocolListeners("satori", {
+            token: "protocol-fixture-token",
+            httpServers: [
+                { enabled: true, host: "0.0.0.0" },
+                { enabled: true, host: "0.0.0.0", token: "" },
+            ],
+            wsServers: [{ enabled: true, host: "::", token: "instance-fixture-token" }],
+        });
+        expect(listeners.map(({ host, token }) => requiresListenerToken(host, token))).toEqual([
+            false,
+            true,
+            false,
+        ]);
+    });
+
+    test.each([
+        { host: "127.10.20.30", missing: false },
+        { host: "::1", missing: false },
+        { host: "0:0:0:0:0:0:0:1", missing: false },
+        { host: "::ffff:127.11.0.1", missing: false },
+        { host: "::ffff:10.0.0.1", missing: true },
+        { host: "0.0.0.0", missing: true },
+        { host: "::", missing: true },
+        { host: "localhost", missing: true },
+        { host: "127.0.0.1.example", missing: true },
+    ])("$host 的鉴权提示与协议校验一致", ({ host, missing }) => {
+        for (const token of [
+            undefined,
+            "",
+            "   ",
+            " CHANGE-ME ",
+            "changeme",
+            "REPLACE_WITH_RANDOM_TOKEN",
+        ]) {
+            expect(requiresListenerToken(host, token)).toBe(missing);
+            expect(milkyConfigSchema.safeParse({ enabled: true, host, token }).success).toBe(
+                !missing,
+            );
+        }
+        expect(requiresListenerToken(host, "fixture-token")).toBe(false);
+    });
+});
+
+describe("向导配置预览", () => {
+    const previous = parseCliConfig({
+        accounts: [
+            {
+                qq: "20002",
+                onebot11: {
+                    token: "previous-fixture-token",
+                    httpServers: [{ secret: "nested-fixture-secret", token: "" }],
+                    wsServers: [{ accessToken: "nested-fixture-access-token" }],
+                },
+            },
+            { qq: "20003" },
+        ],
+    });
+
+    test("递归脱敏并保留空串，原始配置可继续写盘", () => {
+        const rendered = stringifyToml(configOutputRecord(previous));
+        expect(rendered).not.toContain("fixture");
+        expect(parseToml(rendered)).toMatchObject({
+            accounts: [
+                {
+                    onebot11: {
+                        token: "***",
+                        httpServers: [{ secret: "***", token: "" }],
+                        wsServers: [{ accessToken: "***" }],
+                    },
+                },
+                { qq: "20003" },
+            ],
+        });
+        expect(configOutputRecord(previous, true)).toEqual(previous);
+        expect(previous.accounts[0]?.onebot11?.["token"]).toBe("previous-fixture-token");
+    });
+
+    test("Token 轮换在预览相同的情况下仍出现在变更摘要", () => {
+        const updated = structuredClone(previous);
+        const onebot11 = updated.accounts[0]?.onebot11;
+        if (onebot11 === undefined) throw new Error("测试账号缺少 OneBot 11 段");
+        onebot11["token"] = "replacement-fixture-token";
+        expect(configOutputRecord(updated)).toEqual(configOutputRecord(previous));
+        expect(summarizeConfigChanges(previous, updated)).toEqual(["更新账号 20002（onebot11）"]);
+        expect(summarizeConfigChanges(previous, structuredClone(previous))).toEqual([]);
+    });
+
+    test("摘要覆盖全局字段和账号增删、启停及协议变动", () => {
+        const next = parseCliConfig({
+            autoRestart: false,
+            restartDelayMs: 2500,
+            nativeMediaPatch: false,
+            log: { level: "warn", format: "json" },
+            accounts: [{ qq: "20002", enabled: false, milky: { enabled: true } }, { qq: "20004" }],
+        });
+        expect(summarizeConfigChanges(previous, next)).toEqual([
+            "更新 autoRestart",
+            "更新 restartDelayMs",
+            "更新 nativeMediaPatch",
+            "更新 log",
+            "更新账号 20002（停用、onebot11、milky）",
+            "新增账号 20004",
+            "删除账号 20003",
+        ]);
+    });
+});

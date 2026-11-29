@@ -233,6 +233,9 @@ importers:
 
   apps/cli:
     dependencies:
+      '@clack/prompts':
+        specifier: ^1.9.0
+        version: 1.9.0
       '@napuketto/adapter':
         specifier: workspace:*
         version: link:../../packages/adapter

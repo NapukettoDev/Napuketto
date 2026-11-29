@@ -20,14 +20,15 @@ export function qqInvalidReason(qq: string): QqInvalidReason | undefined {
     return;
 }
 
-const PROTOCOL_TEMPLATES = {
+export const PROTOCOL_NAMES = ["onebot11", "satori", "kurobot", "milky"] as const;
+export type ProtocolName = (typeof PROTOCOL_NAMES)[number];
+
+const PROTOCOL_TEMPLATES: Record<ProtocolName, string> = {
     onebot11: onebot11Template,
     satori: satoriTemplate,
     kurobot: kurobotTemplate,
     milky: milkyTemplate,
 };
-
-export type ProtocolName = keyof typeof PROTOCOL_TEMPLATES;
 
 export interface AccountTemplateInput {
     qq: string;

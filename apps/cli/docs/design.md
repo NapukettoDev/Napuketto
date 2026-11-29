@@ -18,12 +18,16 @@ apps/cli/src/
 │   └── error.ts                 # handleActionError：ConfigError -> 78，其余 -> 1；预期错误单行日志
 ├── commands/                    # 用例实现（不 import commander）
 │   ├── start.ts                 # 默认动作：-q 单账号 / 多 -q / 无 -q 读配置（-q 入口校验）
-│   ├── config.ts                # config init/list/apply/validate（输出脱敏）
+│   ├── config.ts                # config init/list/apply/validate/token
+│   ├── config-wizard.ts         # 交互菜单、草稿校验与保存确认
+│   ├── config-wizard-protocols.ts # 协议、监听与凭据提示
 │   └── ops.ts                   # status/stop/restart（-q 入口校验）
 ├── config/                      # 配置领域
 │   ├── schema.ts                # CliConfig 类型 + parseCliConfig + QQ 号校验（主配置/-q 共用）
 │   ├── inline.ts                # NAPUKETTO_CONFIG_JSON 文本/文档/严格解析
 │   ├── template.ts              # 纯 TOML 片段的零依赖渲染入口
+│   ├── preview.ts               # 配置变更摘要与输出脱敏
+│   ├── wizard-listeners.ts      # 监听实例、端口占用与鉴权检查
 │   └── store.ts                 # CliConfigStore + 默认值 + 模板落盘 + 来源决议/加载
 └── runtime/                     # 进程运行期
     ├── boot.ts                  # 单账号自建宿主启动（账号目录边界校验）
@@ -43,7 +47,7 @@ apps/cli/src/
 ```text
 index        -> cli
 cli          -> commands, config (仅类型), logger
-commands     -> config, runtime, logger
+commands     -> config, runtime, logger, @clack/prompts（仅配置向导）
 runtime      -> config, logger, @napuketto/kernel, @napuketto/loader, uqr（仅 qr.ts）
 config       -> logger, @napuketto/kernel
 logger       -> @napuketto/kernel, config/inline（只读叶子）
@@ -115,6 +119,25 @@ OB11 模板列出账号级 `media.messageBudget`，CLI 配置检查复用 OB11 s
 `AccountTemplateInput.kurobotUrl` 覆盖 KuroBot 的 `url`，`listenerToken` 给入站协议设置独立凭据，
 通用 `token` 仍可用于各协议。Docker 示例使用 `docker` 预设，
 容器监听使用 `0.0.0.0` 并在配置随机 token 前保持关闭。`pnpm config:sync` 直接从源码模板同步示例。
+
+## 交互式配置管理
+
+`config` 和 `config edit` 在 stdin 与 stdout 都是 TTY、且未指定 `--no-interactive` 或
+`CI=true` 时打开向导。禁用交互时，`config` 输出帮助，`config edit` 提示改用
+`config apply <file>` 并退出 `1`。生效来源为 `NAPUKETTO_CONFIG_JSON` 时，向导报告
+配置只读并退出 `1`。`config token` 独立输出 24 随机字节的 Base64URL 字符串和换行。
+
+向导按生效路径读取文件，配置缺失或仍是 `config init` 的原始模板时从空账号草稿开始。
+主菜单展示账号与协议，支持增加账号、编辑账号、删除账号和全局日志设置。账号支持启停、
+增删协议、修改监听、轮换凭据和调整适用协议的媒体出站策略。KuroBot 作为主动连接客户端，
+配置 WebSocket 服务端地址及配套 Token。账号启用的监听使用 TCP，新增和修改时将其他活跃
+监听的端口视为已占用，从模板端口或原端口向上建议可用值。非回环监听必须具有有效 Token，
+向导提供随机生成和隐藏输入，也按实例覆盖协议级 Token 的优先级判断有效凭据。
+
+草稿保留未编辑的协议与日志字段，最后一个账号不可删除。保存前依次校验主配置、沙箱写入路径
+及四协议段。失败时显示具体问题并返回菜单。变更摘要能标识凭据轮换，TOML 预览共用配置命令的
+脱敏规则。用户确认后由 `CliConfigStore.save()` 原子写入，POSIX 权限为 `0o600`。
+确认前离开保留原文件。确认时若文件内容已被其他进程修改，向导退出并提示重新打开。
 
 ## 仓库外调试沙箱
 

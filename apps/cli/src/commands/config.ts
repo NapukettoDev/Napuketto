@@ -1,12 +1,14 @@
 /**
- * cli config 子命令：init / list / apply / validate（全局单配置文件 `<项目根>/napuketto.toml`，
+ * cli config 子命令：init / list / apply / validate / token（全局单配置文件 `<项目根>/napuketto.toml`，
  * 一个 QQ 账号一个 [[accounts]] 段、协议段嵌在账号内；TOML + smol-toml，本机配置不入库）。
  * 路径解析见 kernel `resolveConfigPath`（NAPUKETTO_CONFIG 显式 > 项目根探测 > 数据根兜底）。
  */
+import { randomBytes } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { mkdirSync, readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
+import process from "node:process";
 import type { ConfigSchema } from "@napuketto/kernel";
 import {
     ConfigBase,
@@ -19,6 +21,7 @@ import {
     stringifyToml,
 } from "@napuketto/kernel";
 import { type ConfigSource, parseInlineConfig } from "../config/inline.js";
+import { configOutputRecord } from "../config/preview.js";
 import { validateProtocolSections } from "../config/protocol-validate.js";
 import { validateSandboxConfigPaths } from "../config/sandbox.js";
 import { type CliConfig, parseCliConfig } from "../config/schema.js";
@@ -30,53 +33,12 @@ import {
 } from "../config/store.js";
 import { logger } from "../logger.js";
 
-/**
- * CliConfig → 普通对象（smol-toml stringify 入参）。
- * 显式逐字段映射：直接强转 Record 会让新增字段静默漏进/漏出 TOML，
- * 这里让编译期强制维护映射。
- */
-function toRecord(config: CliConfig): Record<string, unknown> {
-    return {
-        dataDir: config.dataDir,
-        autoRestart: config.autoRestart,
-        restartDelayMs: config.restartDelayMs,
-        accounts: config.accounts,
-        nativeMediaPatch: config.nativeMediaPatch,
-        ...(config.log === undefined ? {} : { log: config.log }),
-    };
+export function generateConfigToken(): string {
+    return randomBytes(24).toString("base64url");
 }
 
-/** stdout 敏感字段默认脱敏（协议段 token 等；`--show-secrets` 才输出明文）。 */
-const SENSITIVE_KEY_RE = /^(?:token|access[_-]?token|secret|password)$/i;
-/** 脱敏占位（保持 TOML 字符串类型，便于脚本继续 parse）。 */
-const SECRET_MASK = "***";
-
-/** 深度复制并脱敏敏感字段（空串 = 未配置凭据，保持原样）。 */
-function maskSecrets(value: unknown): unknown {
-    if (Array.isArray(value)) {
-        return value.map(maskSecrets);
-    }
-    if (!isRecord(value)) {
-        return value;
-    }
-    const out: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(value)) {
-        const isSecret = SENSITIVE_KEY_RE.test(key) && typeof val === "string" && val !== "";
-        out[key] = isSecret ? SECRET_MASK : maskSecrets(val);
-    }
-    return out;
-}
-
-/** stdout 输出用配置对象（默认脱敏；写盘始终用未脱敏原对象）。 */
-function toOutputRecord(
-    config: CliConfig,
-    showSecrets: boolean | undefined,
-): Record<string, unknown> {
-    const record = toRecord(config);
-    if (showSecrets === true) {
-        return record;
-    }
-    return maskSecrets(record) as Record<string, unknown>;
+export function cmdConfigToken(): void {
+    process.stdout.write(`${generateConfigToken()}\n`);
 }
 
 /** 配置命令选项（`--show-secrets` 仅影响 stdout，不影响落盘）。 */
@@ -112,7 +74,7 @@ export async function cmdConfigList(opts: ConfigOutputOptions): Promise<void> {
     const config = await store.load();
     logger.info({ dataRoot }, "数据根");
     logger.info({ path: store.path }, "全局配置");
-    process.stdout.write(`${stringifyToml(toOutputRecord(config, opts.showSecrets))}\n`);
+    process.stdout.write(`${stringifyToml(configOutputRecord(config, opts.showSecrets))}\n`);
     // 账号目录（数据根下的子目录）
     let entries: Dirent[];
     try {
@@ -180,7 +142,7 @@ export async function cmdConfigApply(file: string, opts: ConfigOutputOptions): P
     await store.save(next);
     logger.info({ path: store.path }, "全局配置已更新");
     // TOML 内容为功能输出（机器可读），保持原样 stdout，不做日志包装；凭据默认脱敏
-    process.stdout.write(`${stringifyToml(toOutputRecord(next, opts.showSecrets))}\n`);
+    process.stdout.write(`${stringifyToml(configOutputRecord(next, opts.showSecrets))}\n`);
 }
 
 /** 读取配置文件文本（validate 纯只读：ENOENT 不落模板，按「配置缺失」报 ConfigError）。 */

@@ -9,8 +9,10 @@ import {
     cmdConfigApply,
     cmdConfigInit,
     cmdConfigList,
+    cmdConfigToken,
     cmdConfigValidate,
 } from "../commands/config.js";
+import { cmdConfigWizard, configWizardUnavailableReason } from "../commands/config-wizard.js";
 import { cmdRestart, cmdStatus, cmdStop } from "../commands/ops.js";
 import { dispatchMainAction, runSupervisorCommand } from "../commands/start.js";
 import { resolveCliLogConfig } from "../logger.js";
@@ -39,9 +41,40 @@ function rootDataDir(program: Command): { dataDir?: string } {
     return dataDir === undefined ? {} : { dataDir };
 }
 
-/** 注册 config 子命令（init/list/apply；-d 复用主命令 option）。 */
+function registerConfigWizard(config: Command, program: Command): void {
+    async function openWizard(explicit: boolean): Promise<void> {
+        const unavailable = configWizardUnavailableReason(
+            program.opts<{ interactive: boolean }>().interactive,
+        );
+        if (unavailable !== undefined) {
+            if (explicit) {
+                process.stderr.write(`${unavailable}\n`);
+                process.exitCode = 1;
+            } else {
+                config.outputHelp();
+            }
+            return;
+        }
+        try {
+            await cmdConfigWizard(rootDataDir(program));
+        } catch (err) {
+            handleActionError(err, "stderr");
+        }
+    }
+
+    config.action(() => openWizard(false));
+    config
+        .command("edit")
+        .description("打开交互式配置向导")
+        .action(() => openWizard(true));
+    config.command("token").description("生成随机 Token").action(cmdConfigToken);
+}
+
+/** 注册 config 子命令，沿用主命令 -d 选项。 */
 function registerConfigCommands(program: Command): void {
     const configCmd = program.command("config").description("全局配置管理（napuketto.toml）");
+    configCmd.configureHelp({ showGlobalOptions: true });
+    registerConfigWizard(configCmd, program);
     configCmd
         .command("init")
         .description("生成默认全局配置")
@@ -199,13 +232,14 @@ export function main(): void {
             [],
         )
         .option("-d, --data-dir <dir>", "数据根目录（缺省 <项目根>/.napuketto）")
+        .option("--no-interactive", "禁用配置向导交互")
         .option("--qq-path <path>", "QQ 安装路径（联调覆盖）")
         .option("--stub-dir <dir>", "Windows 启动用的 QQNT.dll stub 目录（默认使用内置文件）");
 
     // 在 logger 首次使用前按已解析的 -d 缓存日志配置；status 直接输出状态视图。
     program.hook("preAction", (_command, actionCommand) => {
         const name = actionCommand.name();
-        if (name === "status") {
+        if (name === "status" || name === "config" || name === "edit" || name === "token") {
             return;
         }
         const cfg = resolveCliLogConfig(rootDataDir(program).dataDir);

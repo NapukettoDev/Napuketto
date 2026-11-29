@@ -5,15 +5,14 @@
  */
 import { configError, errorMessage } from "@napuketto/kernel";
 import type { CliAccountConfig, CliConfig } from "./schema.js";
+import { PROTOCOL_NAMES, type ProtocolName } from "./template.js";
 
 /** 校验器最小面（与 kernel ConfigSchema 同形；不把 zod 类型引入 cli）。 */
 interface ProtocolSchema {
     parse(input: unknown): unknown;
 }
 
-const PROTOCOL_KEYS = ["onebot11", "satori", "kurobot", "milky"] as const;
-type ProtocolKey = (typeof PROTOCOL_KEYS)[number];
-type ProtocolSchemas = Record<ProtocolKey, ProtocolSchema>;
+type ProtocolSchemas = Record<ProtocolName, ProtocolSchema>;
 
 /** 懒加载四个协议的 zod schema（adapter 根入口已导出）。 */
 async function loadProtocolSchemas(): Promise<ProtocolSchemas> {
@@ -32,7 +31,7 @@ async function loadProtocolSchemas(): Promise<ProtocolSchemas> {
  * 必填只在段非空时生效；zod 错误压成单行，归 ConfigError 78 一族）。
  */
 function validateAccountSections(account: CliAccountConfig, schemas: ProtocolSchemas): void {
-    for (const key of PROTOCOL_KEYS) {
+    for (const key of PROTOCOL_NAMES) {
         const section = account[key];
         if (section === undefined || Object.keys(section).length === 0) {
             continue;
