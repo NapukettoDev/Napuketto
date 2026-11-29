@@ -1,0 +1,18 @@
+# Napuketto 全局配置
+# 一个 QQ 账号使用一个 [[accounts]] 段，至少填写一个账号。
+# OneBot 11、Satori、KuroBot 与 Milky 的配置都放在各自账号下。省略某协议段时，该账号不装配该协议。
+# 多个账号启用监听服务时，为共用监听地址的服务分别配置端口。
+# 修改后重启生效。含真实账号和 token 的配置应保存在本机。
+
+# 数据根目录存放账号目录、日志、缓存与 QQ 数据。缺省为项目根下的 .napuketto。
+# 支持绝对路径、~/ 前缀（用户主目录）和相对启动目录的路径。
+#? dataDir = ".napuketto"
+
+# 多账号模式下，账号进程崩溃后是否自动重启以及重启延迟（毫秒）。
+autoRestart = true
+restartDelayMs = 2000
+
+# 在无头宿主中放行 QQ 原生收图管线。补丁只作用于内存，版本特征失配时自动降级。
+# 多账号模式下设为 false 可关闭补丁。使用 -q 直跑时用 NAPUKETTO_DISABLE_MEDIA_PATCH=1。
+# 关闭后 QQ 入站图片不自动落盘，协议层只暴露可用 URL 或空路径。
+nativeMediaPatch = true

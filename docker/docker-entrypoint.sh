@@ -28,7 +28,7 @@ if [ ! -f "$CONFIG" ]; then
 没有现成配置时，可从模板开始（仓库 docker/napuketto.toml.example）：
   cp napuketto.toml.example napuketto.toml
 
-使用模板的容器监听地址 0.0.0.0 时，请替换 token 占位值。
+请替换 token 占位值，再把所需 HTTP / WS 监听的 enabled 改为 true。
 宿主机发布到 127.0.0.1 时，同网络容器仍可能直连。
 EOF
     exit 78

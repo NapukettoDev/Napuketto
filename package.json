@@ -37,7 +37,8 @@
         "start": "node --experimental-strip-types tooling/sandbox/index.ts run",
         "config": "node --experimental-strip-types tooling/sandbox/index.ts config",
         "sandbox": "node --experimental-strip-types tooling/sandbox/index.ts init",
-        "check": "biome check . && tsc --noEmit",
+        "config:sync": "node tooling/sync-docker-config.ts",
+        "check": "biome check . && tsc --noEmit && pnpm test:quiet",
         "fix": "biome check --write . && tsc --noEmit",
         "format": "biome format --write .",
         "lint": "biome lint .",
@@ -56,6 +57,7 @@
     },
     "devDependencies": {
         "@napuketto/adapter": "workspace:*",
+        "@napuketto/cli": "workspace:*",
         "@napuketto/kernel": "workspace:*",
         "@types/node": "catalog:",
         "@vitest/coverage-v8": "catalog:",
@@ -63,6 +65,7 @@
         "@biomejs/biome": "^2.6.8",
         "@changesets/cli": "^3.0.3",
         "fallow": "^3.44.0",
-        "typescript": "^7.0.2"
+        "typescript": "^7.0.2",
+        "zod": "catalog:"
     }
 }

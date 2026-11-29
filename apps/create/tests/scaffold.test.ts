@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderConfig } from "../../cli/src/config/template.js";
 
 import {
     checkDirStatus,
@@ -128,7 +129,7 @@ describe("resolveTargetDir", () => {
 });
 
 describe("scaffoldProject 产物（真实落盘）", () => {
-    it("生成 package.json + napuketto.toml（渲染占位符，无 {{}} 残留）", async () => {
+    it("生成 package.json，napuketto.toml 与 CLI 默认模板一致", async () => {
         stubRegistry("9.9.9");
         const result = await scaffoldProject("my-bot");
         expect(result.packageName).toBe("my-bot");
@@ -144,9 +145,7 @@ describe("scaffoldProject 产物（真实落盘）", () => {
         const deps = pkg["dependencies"] as Record<string, string>;
         expect(deps["@napuketto/cli"]).toBe("^9.9.9");
         const toml = readFileSync(path.join(result.dir, "napuketto.toml"), "utf8");
-        expect(toml).toContain("[[accounts]]");
-        expect(toml).toContain('qq = "123456"');
-        expect(toml).not.toMatch(/\{\{\w+\}\}/);
+        expect(toml).toBe(renderConfig());
         // 默认（pnpm）不写 yarn.lock
         expect(existsSync(path.join(result.dir, "yarn.lock"))).toBe(false);
     });

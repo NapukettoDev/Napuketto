@@ -20,7 +20,7 @@
    `pnpm-workspace.yaml` 或 `package.json`，取根下 `napuketto.toml`。
 4. 数据根兜底：`<dataRoot>/napuketto.toml`。
 
-文件来源且缺失时自动写入带注释模板，全文见 [template.ts](../../apps/cli/src/config/template.ts)。
+文件来源且缺失时自动写入带注释模板。各段的字段与说明见 [TOML 片段](../../apps/cli/templates/)。
 
 ### 内联配置 `NAPUKETTO_CONFIG_JSON`
 

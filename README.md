@@ -70,7 +70,7 @@ pnpm start
 curl -fsSL https://raw.githubusercontent.com/NapukettoDev/Napuketto/main/docker/compose.yaml -o compose.yaml
 curl -fsSL https://raw.githubusercontent.com/NapukettoDev/Napuketto/main/docker/napuketto.toml.example -o napuketto.toml
 
-# 编辑 napuketto.toml 修改 qq 与 token（容器内监听地址保持 0.0.0.0）
+# 编辑 napuketto.toml，填写 qq 与随机 token，再启用所需的 HTTP / WS 监听
 docker compose up -d
 docker compose logs -f      # 首次启动：下载官方包 → 解包 → 渲染二维码
 ```

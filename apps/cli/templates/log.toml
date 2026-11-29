@@ -1,0 +1,18 @@
+# 日志格式缺省按 TTY 自动选择。嵌入式宿主可用 single-line 或 json，配合 warn 与文件日志。
+# NAPUKETTO_LOG_LEVEL、NAPUKETTO_LOG_FORMAT 和 NAPUKETTO_NO_BANNER 优先于文件配置。
+#? [log]
+#? format = "pretty"           # pretty | single-line | json（NDJSON）
+#? level = "info"              # trace | debug | info | warn | error | fatal | silent
+#? banner = true               # 启动字符画
+#? timestamp = "local"         # local | iso8601 | elapsed；JSON 固定为 ISO 8601
+#? unboundReceive = true       # false 隐藏未绑定频道的接收行，KuroBot 握手后生效
+
+# 按模块覆盖控制台级别，可配置 cli、kernel、loader、ob11。
+#? [log.levels]
+#? loader = "debug"            # 查看接收行
+#? ob11 = "debug"              # 查看协议校准数据，包括原始 hex
+
+# 独立文件日志的级别可低于控制台。相对路径以数据根为基准。
+#? [log.file]
+#? path = "logs/napuketto-console.log"
+#? level = "debug"

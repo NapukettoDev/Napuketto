@@ -23,7 +23,7 @@ apps/cli/src/
 ├── config/                      # 配置领域
 │   ├── schema.ts                # CliConfig 类型 + parseCliConfig + QQ 号校验（主配置/-q 共用）
 │   ├── inline.ts                # NAPUKETTO_CONFIG_JSON 文本/文档/严格解析
-│   ├── template.ts              # TOML 模板文本
+│   ├── template.ts              # 纯 TOML 片段的零依赖渲染入口
 │   └── store.ts                 # CliConfigStore + 默认值 + 模板落盘 + 来源决议/加载
 └── runtime/                     # 进程运行期
     ├── boot.ts                  # 单账号自建宿主启动（账号目录边界校验）
@@ -107,6 +107,12 @@ loader 装配同口径的字段校验（空段 = 不启用，跳过）。`config
 
 OB11 模板列出账号级 `media.messageBudget`，CLI 配置检查复用 OB11 schema 校验项数及字节上限。
 
+`apps/cli/templates/` 保存全局、日志和四套协议的 TOML 片段。`#? ` 标记可展开的配置行；
+普通生成时这些行保持注释，契约测试展开后对照主配置和协议 schema 双向检查字段。
+`config init`、首次生成和脚手架都使用 `full` 预设，默认只启用 OneBot 11。
+`custom` 按账号选择协议、监听地址与鉴权 token。Docker 示例使用 `docker` 预设，
+容器监听使用 `0.0.0.0` 并在配置随机 token 前保持关闭。`pnpm config:sync` 直接从源码模板同步示例。
+
 ## 仓库外调试沙箱
 
 仓库根的调试入口在加载 CLI 前设置沙箱 cwd、绝对配置路径与数据根，并通过
@@ -173,7 +179,8 @@ supervisor 与 `restart` 派生进程使用。终端与信号由 CLI 原有处�
 ## 类型检查与构建
 
 包级 `tsconfig.json` 继承根编译选项，独立检查 `src`。`tsc -p apps/cli` 沿用
-`noEmit`，发布入口 `dist/index.mjs` 和声明 `dist/index.d.mts` 由 tsdown 生成。
+`noEmit`。tsdown 分别构建 CLI 入口和 `@napuketto/cli/config-template` 子路径，
+把 TOML 片段内联到产物。子路径独立加载，无需 CLI 的运行时依赖。
 
 ## 测试布局
 测试收拢在包根 `tests/` 下。`tests/config/` 覆盖 schema 与协议配置校验，

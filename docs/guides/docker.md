@@ -47,7 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/NapukettoDev/Napuketto/main/docker/
 curl -fsSL https://raw.githubusercontent.com/NapukettoDev/Napuketto/main/docker/compose.yaml -o compose.yaml
 ```
 
-1. 改 `napuketto.toml`：`qq` 换成你的号、`token` 换成随机串、监听地址保持 `0.0.0.0`
+1. 在 `napuketto.toml` 中填写 `qq` 和随机 `token`，把所需 HTTP、WS 监听的 `enabled` 改为 `true`，地址保持 `0.0.0.0`。
    （容器内的 `127.0.0.1` 是容器自己的回环，宿主机访问不到）。
 2. `docker compose up -d`，再用 `docker compose logs -f` 看首启进度。
 3. 扫码：终端里渲染 ANSI 二维码，或打开 `./.napuketto/<QQ号>/cache/qrcode.png`；过期时
@@ -142,7 +142,7 @@ docker build --platform linux/amd64 --build-arg NAPUKETTO_VERSION="$version" --b
 | `gnutls_free` undefined symbol | 自建镜像补 `libgnutls30` |
 | `libX11.so.6` 缺失 | 补 `libx11-6` 等 X11 客户端库 |
 | 语音/视频报 ffmpeg 不可用 | 换默认 tag，或 `WITH_FFMPEG=true` |
-| 宿主机连不上 3000/3001 | 改 `host = "0.0.0.0"`，核对端口映射 |
+| 宿主机连不上 3000/3001 | 核对监听已启用、`host = "0.0.0.0"` 及端口映射 |
 | 反复重启且日志有 `exit 78` | 配置校验失败，修 `napuketto.toml` |
 | 首启卡住 / 下载失败 | 查 `qqdl.gtimg.cn` 出网，或挂载 `/opt/QQ` |
 | `EACCES` / 写文件失败 | 数据卷属主错，`chown -R 1000:1000` |

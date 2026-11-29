@@ -2,11 +2,25 @@ import { readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseToml } from "@napuketto/kernel";
 import { expect } from "vitest";
+import { renderConfig } from "../../src/config/template.js";
 import { cliTest } from "./support.js";
 
 const FILE_CONFIG = 'autoRestart = false\n[[accounts]]\nqq = "20002"\nenabled = false\n';
 const INLINE_CONFIG = JSON.stringify({ accounts: [{ qq: "10001", enabled: false }] });
 const TOML_ONLY = { NAPUKETTO_LOG_LEVEL: "warn" };
+
+cliTest("config init 与首次启动写入同一份默认模板", async ({ cli }) => {
+    const expected = renderConfig();
+    const init = await cli.run(["config", "init"]);
+    expect(init.code, init.stdout + init.stderr).toBe(0);
+    expect(await readFile(cli.configPath, "utf8")).toBe(expected);
+
+    await unlink(cli.configPath);
+    const startup = await cli.run([]);
+    expect(startup.code, startup.stdout + startup.stderr).toBe(78);
+    expect(startup.stdout).toContain("模板占位值");
+    expect(await readFile(cli.configPath, "utf8")).toBe(expected);
+});
 
 cliTest("默认启动优先读取合法内联配置，保留既有 TOML 且不生成缺失的 TOML", async ({ cli }) => {
     const invalidFile = '[[accounts]]\nqq = "invalid-file-account"\n';

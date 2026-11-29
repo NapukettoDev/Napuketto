@@ -1,0 +1,51 @@
+[accounts.onebot11]
+
+# 协议级 token 可由每个网络实例覆盖。非回环监听必须配置真实随机 token。
+# 客户端可用 Authorization: Bearer <token>、裸 token 或 URL 参数 ?access_token=<token>。
+#? token = ""
+
+# meta 心跳间隔（毫秒），0 关闭心跳。
+heartbeatInterval = 3000
+reportSelfMessage = false      # 按 OneBot 11 规范默认不上报自己发的消息
+messagePostFormat = "array"   # array 为消息段数组，string 为 CQ 码字符串
+groupUploadAsNotice = false    # false 上报带 file 段的 message，true 改报 group_upload notice
+
+# 远程媒体默认仅允许公网地址。受信任的局域网部署可显式设为 compat。
+#? [accounts.onebot11.media]
+#? outboundPolicy = "public-only"
+#? localMediaRoots = []         # 默认拒绝本地文件，可填写专用导出目录
+#? [accounts.onebot11.media.messageBudget]
+#? maxItems = 16                # 每条消息 1–256 项
+#? maxBytes = 125829120         # 每条消息 1–536870912 字节
+
+# HTTP 反向服务器接收第三方 POST 请求，可配置多个。
+[[accounts.onebot11.httpServers]]
+enabled = true
+host = "127.0.0.1"             # 0.0.0.0 监听所有 IPv4 网卡，须设置随机 token
+port = 3000
+#? token = ""                  # 留整行注释可继承协议级 token
+
+# HTTP 正向上报向第三方 Webhook 发送事件，可配置多个。
+#? [[accounts.onebot11.httpPostUrls]]
+#? enabled = true
+#? url = "http://127.0.0.1:8080/onebot"
+#? token = ""                  # 可选覆盖协议级 token
+#? timeoutMs = 5000             # 上报超时（毫秒，包含排队），缺省 5 秒
+
+# WS 反向服务器接受外部 WS 客户端连接，可配置多个。
+[[accounts.onebot11.wsServers]]
+enabled = true
+host = "127.0.0.1"
+port = 3001
+#? token = ""                  # 留整行注释可继承协议级 token
+#? heartbeatInterval = 30000   # WS ping 间隔（毫秒）
+
+# WS 正向客户端主动连接第三方的 ws:// 或 wss:// 地址，可配置多个。
+#? [[accounts.onebot11.wsReverseUrls]]
+#? enabled = true
+#? url = "ws://127.0.0.1:8081/ws"
+#? token = ""                  # 可选覆盖协议级 token
+#? reconnectDelayMs = 5000      # 断线重连延迟（毫秒）
+#? maxReconnectAttempts = 10    # 缺省无限重连
+#? rejectUnauthorized = true   # wss:// 证书校验，自签证书可显式设为 false
+#? heartbeatInterval = 30000   # WS ping 间隔（毫秒）

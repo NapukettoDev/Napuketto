@@ -1,0 +1,23 @@
+# Satori 协议级 token 可由监听实例覆盖。非回环监听必须配置真实随机 token。
+[accounts.satori]
+#? token = ""
+#? cacheDir = "cache"          # 图片、语音、视频和文件的下载缓存目录
+
+# 远程媒体默认仅允许公网地址。受信任的局域网部署可显式设为 compat。
+#? [accounts.satori.media]
+#? outboundPolicy = "public-only"
+#? localMediaRoots = []         # 默认拒绝本地文件，可填写专用导出目录
+
+# HTTP RPC（POST /v1/{resource}.{method}），可配置多个。
+[[accounts.satori.httpServers]]
+enabled = true
+host = "127.0.0.1"
+port = 5500
+#? token = ""                  # 留整行注释可继承协议级 token
+
+# WS 事件服务（/v1/events），可配置多个。
+[[accounts.satori.wsServers]]
+enabled = true
+host = "127.0.0.1"
+port = 5501
+#? token = ""                  # 留整行注释可继承协议级 token

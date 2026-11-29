@@ -1,22 +1,18 @@
 /**
  * create-napuketto 脚手架核心：模板渲染 + 目标目录创建 + 文件写入。
  *
- * 模板为独立文件（templates/ 目录，运行时读取），不硬编码在源码里；
- * 需要插值的占位符用 {{key}} 标记（见 renderTemplate）。
- * 依赖极轻（node:fs/promises / node:os / node:path / node:process）。
+ * TOML 配置与 CLI 共用渲染器，构建时内联到脚手架入口。
  * 生成的用户项目依赖发布版的 @napuketto/cli，用户 install 后经 cli → loader
  * 自建宿主启动。
  */
 
 import { readFileSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 
 import path from "node:path";
 import process from "node:process";
+import { renderConfig } from "@napuketto/cli/config-template";
 import { isRecord } from "./guards.js";
-
-/** 模板目录（相对本文件：src 与 dist 都在包根下，../templates 均指向包根/templates）。 */
-const TEMPLATES = new URL("../templates/", import.meta.url);
 
 /** npm registry 查询超时（毫秒；兜底链路，超时不阻塞脚手架）。 */
 const REGISTRY_TIMEOUT_MS = 3000;
@@ -160,29 +156,10 @@ async function emptyDir(dir: string): Promise<void> {
     }
 }
 
-/** 读取模板文件（templates/ 目录，UTF-8）。 */
-function readTemplate(file: string): Promise<string> {
-    return readFile(new URL(file, TEMPLATES), "utf8");
-}
-
-/**
- * 占位符渲染：把 {{key}} 替换为 vars[key]。
- * 模板中出现未提供的占位符 → 抛错（防漏插值写出半成品）。
- */
-function renderTemplate(content: string, vars: Record<string, string>): string {
-    return content.replace(/\{\{(\w+)\}\}/g, (match, key: string) => {
-        const value = vars[key];
-        if (value === undefined) {
-            throw new Error(`模板占位符未提供：{{${key}}}（模板 ${match} 无法渲染）`);
-        }
-        return value;
-    });
-}
-
 /**
  * 生成 Napuketto 项目骨架到当前目录下的 <dirName>/。
  * 目标目录已存在且非空：overwrite=false → 抛错；overwrite=true → 清空后生成。
- * 模板与写入目标一一对应（同文件名）。pm 为调用方包管理器：yarn 时额外生成
+ * pm 为调用方包管理器：yarn 时额外生成
  * 空 yarn.lock 把用户项目隔离成独立项目——yarn install 会向上探测父目录的
  * package.json/yarn.lock，若用户父目录（如 ~）恰好有这些文件，yarn 会把生成
  * 目录误当作其 workspace 子包并报「nearest package directory doesn't seem to
@@ -206,20 +183,23 @@ export async function scaffoldProject(
         await emptyDir(dir);
     }
 
-    // 渲染变量（napuketto.toml 模板不再插值 dataDir——缺省 = 项目根/.napuketto，跨平台）
-    const vars: Record<string, string> = {
-        packageName,
-        cliVersion: await cliVersionRange(),
+    const manifest = {
+        name: packageName,
+        version: "0.0.1",
+        private: true,
+        type: "module",
+        description: "Napuketto 机器人项目（OneBot 11）",
+        scripts: { start: "napuketto" },
+        dependencies: { "@napuketto/cli": await cliVersionRange() },
     };
-    // 用户项目是「运行壳」：不开发代码，只需 package.json（依赖 + start）+ napuketto.toml（配置）
-    // 模板文件为 templates/<name>.tmpl（.tmpl 后缀避免 TOML/JSON 语言服务把占位符当非法语法）
-    const files = ["package.json", "napuketto.toml"];
 
     await mkdir(dir, { recursive: true });
-    for (const file of files) {
-        const rendered = renderTemplate(await readTemplate(`${file}.tmpl`), vars);
-        await writeFile(path.join(dir, file), rendered, "utf8");
-    }
+    await writeFile(
+        path.join(dir, "package.json"),
+        `${JSON.stringify(manifest, null, 2)}\n`,
+        "utf8",
+    );
+    await writeFile(path.join(dir, "napuketto.toml"), renderConfig({ preset: "full" }), "utf8");
 
     // yarn：写空 yarn.lock 隔离成独立项目（见函数 JSDoc）。yarn install 会重写
     // 该文件为真实锁文件；空文件只用于阻断向上探测，无运行时副作用。

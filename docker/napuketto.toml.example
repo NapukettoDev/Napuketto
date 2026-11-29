@@ -1,58 +1,32 @@
-# ============================================================
 # Napuketto Docker 部署配置示例
-# ============================================================
-# 用法：cp napuketto.toml.example napuketto.toml，改 qq / token / 端口，
-#      然后 docker compose up -d。
-# 完整字段说明见 docs/guides/configuration.md。
-#
-# 在容器内绑定 0.0.0.0 才能接收示例端口映射的流量。即使宿主机只发布到
-# 127.0.0.1，同网络容器仍可能直连，所以启用的服务必须配置真实 token。
+# 复制为 napuketto.toml 后填写 QQ 号。为入站服务生成随机 token，替换占位值后将所需监听的 enabled 改为 true。
+# 容器内绑定 0.0.0.0 才能接收 Compose 映射的流量。同网络容器也可能直连，客户端须配置相同 token。
+# 使用 docker compose up -d 启动。正向 WS、端口映射和其他部署选项见 docs/guides/docker.md。
 
 autoRestart = true
 restartDelayMs = 2000
 
+nativeMediaPatch = true
+
 [[accounts]]
-# 替换为你的 QQ 号（5-11 位纯数字）
-qq = "123456789"
+qq = "123456"  # 必须替换为真实 QQ 号，否则启动校验失败
+enabled = true  # 是否启用此账号，缺省 true
 
 [accounts.onebot11]
-# 必须替换成新生成的随机 token，并同步到 HTTP/WS 客户端。
+
 token = "REPLACE_WITH_RANDOM_TOKEN"
 
+heartbeatInterval = 3000
+reportSelfMessage = false      # 按 OneBot 11 规范默认不上报自己发的消息
+messagePostFormat = "array"   # array 为消息段数组，string 为 CQ 码字符串
+groupUploadAsNotice = false    # false 上报带 file 段的 message，true 改报 group_upload notice
+
 [[accounts.onebot11.httpServers]]
-enabled = true
-# 0.0.0.0 = 监听容器内所有网卡（宿主机经 -p 映射访问）
-host = "0.0.0.0"
+enabled = false
+host = "0.0.0.0"             # 0.0.0.0 监听所有 IPv4 网卡，须设置随机 token
 port = 3000
 
 [[accounts.onebot11.wsServers]]
-enabled = true
+enabled = false
 host = "0.0.0.0"
 port = 3001
-# token = "REPLACE_WITH_RANDOM_TOKEN"  # 可选，替换为该实例独立的随机 token
-
-# ---- 其他协议按需启用（不写段 = 不启用） ----
-# [accounts.satori]
-# token = "REPLACE_WITH_RANDOM_TOKEN"  # 启用以下服务前替换
-# [[accounts.satori.httpServers]]
-# enabled = true
-# host = "0.0.0.0"
-# port = 5500
-# [[accounts.satori.wsServers]]
-# enabled = true
-# host = "0.0.0.0"
-# port = 5501
-
-# [accounts.milky]
-# enabled = true
-# host = "0.0.0.0"
-# port = 3002
-# token = "REPLACE_WITH_RANDOM_TOKEN"  # 启用前替换，按需增加宿主机端口映射
-
-# ---- 正向 WS（机器人主动连出去，适合连 Koishi：无需映射端口） ----
-# Linux 原生 Docker 需 compose.yaml 的 extra_hosts 才能解析 host.docker.internal；
-# 对端暂时未启动时机器人会 warn 并在后台重连，不会退出。
-# [[accounts.onebot11.wsReverseUrls]]
-# enabled = true
-# url = "ws://host.docker.internal:5140/onebot"
-# token = "REPLACE_WITH_RANDOM_TOKEN"  # 对端要求鉴权时使用对端配置的 token

@@ -1,7 +1,7 @@
 # Napuketto 官方镜像的 Compose 部署示例（Linux / Docker Desktop 均可）
 #
 # 首次部署：
-#   cp napuketto.toml.example napuketto.toml   # 改 qq / token / 端口
+#   cp napuketto.toml.example napuketto.toml   # 填写 qq / 随机 token，启用所需监听
 #   docker compose up -d
 #   docker compose logs -f                     # 看首启：下载 QQ → 解包 → 二维码
 #

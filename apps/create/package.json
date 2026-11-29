@@ -35,8 +35,7 @@
         "provenance": true
     },
     "files": [
-        "dist",
-        "templates"
+        "dist"
     ],
     "bin": {
         "create-napuketto": "./dist/index.mjs"

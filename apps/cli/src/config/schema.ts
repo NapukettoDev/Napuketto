@@ -11,9 +11,7 @@ import {
     parseLogConfig,
     resolveDataRoot,
 } from "@napuketto/kernel";
-
-/** 保留占位 QQ 号（模板默认值）：必须替换为真实 QQ 号，否则启动校验报错。 */
-export const RESERVED_PLACEHOLDER_QINS = ["123456", "654321"] as const;
+import { type ProtocolName, RESERVED_PLACEHOLDER_QINS } from "./template.js";
 
 /** 默认自动重启。 */
 const DEFAULT_AUTO_RESTART = true;
@@ -54,9 +52,6 @@ export function parseCliQq(qq: string): string {
     return qq;
 }
 
-/** 协议段键（宽松对象，装配时 zod 严格校验）。 */
-type ProtocolKey = "onebot11" | "satori" | "kurobot" | "milky";
-
 /** 账号配置项（qq 必填；协议段缺省 = 该账号不启用对应协议；boot 装配时按登录 uin 从 accounts 取段作 seed）。 */
 export interface CliAccountConfig {
     qq: string;
@@ -93,7 +88,7 @@ export interface CliConfig {
 /** 解析账号内协议段（宽松对象，装配时由 zod schema 严格校验）。 */
 function parseProtocolSection(
     raw: Record<string, unknown>,
-    key: ProtocolKey,
+    key: ProtocolName,
 ): Record<string, unknown> | undefined {
     const section = raw[key];
     if (section === undefined) {

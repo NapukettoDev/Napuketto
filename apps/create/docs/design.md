@@ -22,16 +22,11 @@
 包级 `tsconfig.json` 继承根编译选项，独立检查 `src`。`tsc -p apps/create`
 沿用 `noEmit`，发布的 bin 入口由 tsdown 生成。
 
-### 模板随包发布与生成
+### 项目文件生成
 
-- 模板是包内独立文件 `templates/`：`package.json` 的 `files` 含 `templates`，随 npm 包发布；
-  运行时按 `new URL("../templates/", import.meta.url)` 定位（src 与 dist 同级，均指向包根）。
-- 模板后缀统一 `.tmpl`（`package.json.tmpl`、`napuketto.toml.tmpl`）：避免编辑器 JSON/TOML 语言服务
-  把 `{{...}}` 当非法语法；`scaffold.ts` 的 `files` 数组显式映射模板名 → 输出名（去掉 `.tmpl`）。
-- `renderTemplate` 替换 `{{key}}`，未提供的占位符直接抛错（防写出半成品）。变量只有两个：
-  `{{packageName}}`（文件夹名小写、空格 → `-`）、`{{cliVersion}}`（见「跨包契约」）。
-  `napuketto.toml` 不插值 `dataDir`：缺省 `<项目根>/.napuketto`，跨平台。
-- 模板内容与 `apps/cli/src/config/template.ts` 的 `configTemplate()` 保持一致（双维护，极少变更）。
+- `package.json` 由对象序列化。包名取文件夹名（小写、空格转 `-`），CLI 版本范围按「跨包契约」解析。
+- `napuketto.toml` 由 `@napuketto/cli/config-template` 的 `full` 预设渲染。
+  tsdown 把渲染器和 TOML 片段内联到 `dist/index.mjs`。
 
 ### CLI 参数与交互流
 
@@ -75,7 +70,7 @@ create-napuketto -h             # 打印 usage 退出
 ```text
 <目标目录>/
 ├── package.json      # name=派生名；scripts.start="napuketto"；dependencies: @napuketto/cli
-├── napuketto.toml    # 与 cli configTemplate 同款；账号段留占位 qq + 注释
+├── napuketto.toml    # 与 napuketto config init 相同；账号段留占位 qq + 注释
 └── yarn.lock         # 仅 yarn：空文件，隔离父目录 workspace
 ```
 
@@ -105,13 +100,13 @@ parseArgs → detectPackageManager → intro
 
 ## 跨包契约
 
-- 对 `@napuketto/cli` 只声明依赖范围，不在运行时依赖它：cli 放 `devDependencies`（`workspace:*`），
-  脚手架不 import cli，install 时不会先拉 cli→adapter→network→media→kernel 整棵生产依赖树。
+- `@napuketto/cli` 放在 `devDependencies`（`workspace:*`），供构建时解析零依赖的模板子路径。
+  发布后的脚手架仅依赖 `@clack/prompts`。
 - `cliVersionRange()` 运行时自读脚手架自身 `package.json`：先 `devDependencies["@napuketto/cli"]`、
   再 `dependencies`，非 `workspace:*` 即原样使用；否则查 registry `@napuketto/cli/latest`
   （3s 超时）拼 `^<version>`；仍失败兜底 `^0.0.1`。发版由 changesets 升版本、发布链改写
   `workspace:*` 为实际版本，范围自动跟随，**源码里没有需要手动同步的版本常量**。
-- 生成项目的对外形态由 `templates/package.json.tmpl` 固定：`private: true`、`type: module`、
+- 生成项目的 `package.json` 固定包含 `private: true`、`type: module`、
   `scripts.start = "napuketto"`（经 `node_modules/.bin`）、依赖只有 `@napuketto/cli`。
 - 错误传播：脚手架自身异常 → `log.error` + 退出码 1；install 非 0 → 手动指引 + 退出码 1；
   用户取消 → 退出码 0，且确认前不清空任何文件。
@@ -122,11 +117,6 @@ parseArgs → detectPackageManager → intro
 
 - **不默认 pnpm**：install/start 跟随调用方包管理器；写死 pnpm 会把 yarn/npm 用户带进不匹配的
   命令链，属缺陷而非简化。
-- **模板与 cli 模板同步**：`templates/napuketto.toml.tmpl` 与 `configTemplate()` 是两份事实，
-  改默认值或注释必须两边同时改；cli 启动时发现配置已存在不会覆盖，生成物即用户长期配置。
-- **版本锁定**：生成项目固定 `^<当前 cli 范围>`，不交互选版本、不追 latest 漂移；脚手架自身不
-  import cli，只从自身 `package.json` 读范围。
+- **配置所有权**：脚手架生成后，CLI 启动时会保留已存在的用户配置。
 - **功能边界**：只做「生成可运行壳 + 引导填配置」——不下载 QQ 资源、不装配协议、不自动启动、
   不生成 readme/.gitignore；新增能力落在 cli，不落在脚手架。
-- **模板发布白名单**：新增模板必须同时改 `scaffold.ts` 的 `files` 数组与 `package.json` 的
-  `files`，否则发布产物缺文件（本地 workspace 直跑测不出来）。

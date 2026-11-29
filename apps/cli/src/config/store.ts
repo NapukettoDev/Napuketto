@@ -23,7 +23,7 @@ import {
 } from "./inline.js";
 import { validateSandboxConfigPaths } from "./sandbox.js";
 import { type CliConfig, parseCliConfig } from "./schema.js";
-import { configTemplate } from "./template.js";
+import { renderConfig } from "./template.js";
 
 /** 主配置默认值（dataRoot 为当前解析的数据根 = 项目根/.napuketto）。 */
 export function defaultCliConfig(dataRoot: string): CliConfig {
@@ -50,7 +50,7 @@ export interface LoadCliConfigOptions {
 export async function ensureConfigTemplate(path: string): Promise<boolean> {
     mkdirSync(dirname(path), { recursive: true });
     try {
-        await writeFile(path, `${configTemplate()}\n`, {
+        await writeFile(path, renderConfig(), {
             encoding: "utf8",
             flag: "wx",
             ...(process.platform === "win32" ? {} : { mode: CONFIG_FILE_MODE }),

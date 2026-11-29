@@ -1,0 +1,14 @@
+# Milky 的 API（POST /api/<动作>）与事件（GET /event）共用一个 HTTP 端口。
+[accounts.milky]
+enabled = true                # 配置此段时仍需显式启用，缺省 false
+host = "127.0.0.1"
+port = 3002                    # 与示例中的 OneBot 11 WS 端口分开
+#? token = ""                  # access_token，非回环监听必须设置真实随机 token
+#? eventModes = ["sse", "ws"] # /event 允许的连接形式
+#? webhooks = []                # 额外接收事件 POST 的 URL 列表
+#? cacheDir = "cache"           # 下载远程媒体的缓存目录，缺省不下载
+
+# 远程媒体默认仅允许公网地址。受信任的局域网部署可显式设为 compat。
+#? [accounts.milky.media]
+#? outboundPolicy = "public-only"
+#? localMediaRoots = []         # 默认拒绝本地文件，可填写专用导出目录
