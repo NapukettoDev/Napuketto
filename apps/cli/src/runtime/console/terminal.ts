@@ -2,7 +2,8 @@ import { join } from "node:path";
 import process from "node:process";
 import { clearScreenDown, cursorTo, type Interface, moveCursor, promises } from "node:readline";
 import { stripVTControlCharacters, styleText } from "node:util";
-import { attachConsoleLogSink, effectiveConsoleFormat, resolveCliLogConfig } from "../logger.js";
+import { attachConsoleLogSink, effectiveConsoleFormat, resolveCliLogConfig } from "../../logger.js";
+import { accountDir, SUPERVISOR_CHILD_ENV } from "../state/index.js";
 import {
     type ConsoleCommand,
     type ConsoleController,
@@ -11,9 +12,8 @@ import {
     keepConsoleHistory,
     parseConsoleCommand,
     renderConsoleHelp,
-} from "./console-commands.js";
+} from "./commands.js";
 import { parseQrLine, QR_LINE_PREFIX, renderQrAnsi } from "./qr.js";
-import { accountDir, SUPERVISOR_CHILD_ENV } from "./state.js";
 
 export const CONSOLE_CHILD_ENV = "NAPUKETTO_CONSOLE_CHILD";
 

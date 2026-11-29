@@ -12,13 +12,13 @@ import {
     parseLogConfig,
     stringifyToml,
 } from "@napuketto/kernel";
-import { isInlineConfigActive } from "../config/inline.js";
-import { configOutputRecord, renderChangeSummary } from "../config/preview.js";
-import { validateProtocolSections } from "../config/protocol-validate.js";
-import { validateSandboxConfigPaths } from "../config/sandbox.js";
-import { type CliAccountConfig, type CliConfig, parseCliConfig } from "../config/schema.js";
-import { CliConfigStore, resolveCliConfigSource } from "../config/store.js";
-import { type ProtocolName, qqInvalidReason, renderConfig } from "../config/template.js";
+import { isInlineConfigActive } from "../../config/inline.js";
+import { validateProtocolSections } from "../../config/protocol-validate.js";
+import { validateSandboxConfigPaths } from "../../config/sandbox.js";
+import { type CliAccountConfig, type CliConfig, parseCliConfig } from "../../config/schema.js";
+import { CliConfigStore, resolveCliConfigSource } from "../../config/store.js";
+import { type ProtocolName, qqInvalidReason, renderConfig } from "../../config/template.js";
+import { configOutputRecord, renderChangeSummary } from "../../config/wizard/preview.js";
 import {
     accountProtocols,
     answer,
@@ -26,7 +26,7 @@ import {
     chooseAccountProtocols,
     editAccountProtocol,
     PROTOCOL_LABELS,
-} from "./config-wizard-protocols.js";
+} from "./wizard-protocols.js";
 
 const INLINE_READ_ONLY = "NAPUKETTO_CONFIG_JSON 当前为只读内联配置，无法写盘。";
 

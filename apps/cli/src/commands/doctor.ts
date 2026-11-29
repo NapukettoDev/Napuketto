@@ -7,14 +7,18 @@ import { validateProtocolSections } from "../config/protocol-validate.js";
 import { validateSandboxConfigPaths } from "../config/sandbox.js";
 import type { CliConfig } from "../config/schema.js";
 import { readCliConfigFile, resolveCliConfigSource } from "../config/store.js";
-import { requiresListenerToken } from "../config/wizard-listeners.js";
+import { requiresListenerToken } from "../config/wizard/listeners.js";
 import {
     type DoctorFinding,
     inspectDataRoot,
     inspectLocalQq,
     inspectStub,
-} from "../runtime/doctor-state.js";
-import { activeListeners, overlappingPorts, probeListener } from "../runtime/listener-probe.js";
+} from "../runtime/diagnostics/doctor-state.js";
+import {
+    activeListeners,
+    overlappingPorts,
+    probeListener,
+} from "../runtime/diagnostics/listener-probe.js";
 
 export interface DoctorOptions {
     dataDir?: string;

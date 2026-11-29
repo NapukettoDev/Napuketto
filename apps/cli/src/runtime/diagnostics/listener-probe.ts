@@ -1,7 +1,11 @@
 import { createServer } from "node:net";
 import { getErrorCode } from "@napuketto/kernel";
-import type { CliAccountConfig } from "../config/schema.js";
-import { listenerKey, protocolListeners, type WizardListener } from "../config/wizard-listeners.js";
+import type { CliAccountConfig } from "../../config/schema.js";
+import {
+    listenerKey,
+    protocolListeners,
+    type WizardListener,
+} from "../../config/wizard/listeners.js";
 
 export interface AccountListener extends WizardListener {
     label: string;

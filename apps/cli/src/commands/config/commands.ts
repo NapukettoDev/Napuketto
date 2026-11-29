@@ -17,18 +17,18 @@ import {
     resolveDataRoot,
     stringifyToml,
 } from "@napuketto/kernel";
-import { type ConfigSource, parseInlineConfig } from "../config/inline.js";
-import { configOutputRecord } from "../config/preview.js";
-import { validateProtocolSections } from "../config/protocol-validate.js";
-import { validateSandboxConfigPaths } from "../config/sandbox.js";
-import { parseCliConfig } from "../config/schema.js";
+import { type ConfigSource, parseInlineConfig } from "../../config/inline.js";
+import { validateProtocolSections } from "../../config/protocol-validate.js";
+import { validateSandboxConfigPaths } from "../../config/sandbox.js";
+import { parseCliConfig } from "../../config/schema.js";
 import {
     CliConfigStore,
     ensureConfigTemplate,
     readCliConfigFile,
     resolveCliConfigSource,
-} from "../config/store.js";
-import { logger } from "../logger.js";
+} from "../../config/store.js";
+import { configOutputRecord } from "../../config/wizard/preview.js";
+import { logger } from "../../logger.js";
 
 export function generateConfigToken(): string {
     return randomBytes(24).toString("base64url");

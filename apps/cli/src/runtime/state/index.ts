@@ -3,12 +3,13 @@ export {
     type KillProcessTreeOptions,
     killProcessTree,
     spawnDetached,
-} from "./process-control.js";
+} from "./control.js";
 export {
     checkProcessIdentity,
     type ProcessIdentity,
     selfArgvFingerprint,
-} from "./process-identity.js";
+} from "./identity.js";
+export { type AccountStatusRow, aggregateStatus } from "./status-view.js";
 export {
     type AccountRuntime,
     type AccountRuntimePatch,
@@ -23,5 +24,4 @@ export {
     supervisorStatePath,
     writeAccountRuntime,
     writeSupervisorRuntime,
-} from "./state-store.js";
-export { type AccountStatusRow, aggregateStatus } from "./status-view.js";
+} from "./store.js";

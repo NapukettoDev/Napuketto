@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import process from "node:process";
 import { stripVTControlCharacters } from "node:util";
 import { expect } from "vitest";
-import type { AccountRuntime, SupervisorRuntime } from "../../src/runtime/state-store.js";
+import type { AccountRuntime, SupervisorRuntime } from "../../src/runtime/state/store.js";
 import { bannerStart, cliEntry, cliTest, inheritedEnv, ttyArgs } from "./support.js";
 
 const UIN = "10001";

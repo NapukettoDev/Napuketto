@@ -1,8 +1,8 @@
 import { isDeepStrictEqual, styleText } from "node:util";
 import { isRecord, parseLogConfig } from "@napuketto/kernel";
-import type { CliAccountConfig, CliConfig } from "./schema.js";
-import { PROTOCOL_NAMES, type ProtocolName } from "./template.js";
-import { isLoopbackHost, protocolListeners, type WizardListener } from "./wizard-listeners.js";
+import type { CliAccountConfig, CliConfig } from "../schema.js";
+import { PROTOCOL_NAMES, type ProtocolName } from "../template.js";
+import { isLoopbackHost, protocolListeners, type WizardListener } from "./listeners.js";
 
 const SENSITIVE_KEY = /^(?:token|access[_-]?token|secret|password)$/i;
 

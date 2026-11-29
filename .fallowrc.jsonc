@@ -49,7 +49,7 @@
     ],
     // 动态解析 / 运行时读取 package.json 的依赖
     "ignoreDependencies": [
-        "@napuketto/network", // cli/boot.ts 通过 import.meta.resolve 动态加载
+        "@napuketto/network", // apps/cli/src/runtime/process/boot.ts 通过 import.meta.resolve 动态加载
         "@napuketto/cli" // create-napuketto/scaffold.ts 读取自身依赖范围
     ],
     // 本文件已使用的导出不再报未使用（省掉 isOB11MessageSegment / isRawMessage 手写豁免）
@@ -229,11 +229,37 @@
                     "packages/adapter/src/index.ts"
                 ]
             },
-            // 应用层
+            // 应用层：CLI 内部按「入口 / 日志 / 用例 / 运行期 / 配置」分层。
+            // 首个匹配的 zone 生效，子目录模式必须完整覆盖 apps/cli/src。
             {
-                "name": "cli",
+                "name": "cli-entry",
                 "patterns": [
-                    "apps/cli/src/**"
+                    "apps/cli/src/index.ts",
+                    "apps/cli/src/cli/**"
+                ]
+            },
+            {
+                "name": "cli-logger",
+                "patterns": [
+                    "apps/cli/src/logger.ts"
+                ]
+            },
+            {
+                "name": "cli-commands",
+                "patterns": [
+                    "apps/cli/src/commands/**"
+                ]
+            },
+            {
+                "name": "cli-runtime",
+                "patterns": [
+                    "apps/cli/src/runtime/**"
+                ]
+            },
+            {
+                "name": "cli-config",
+                "patterns": [
+                    "apps/cli/src/config/**"
                 ]
             },
             {
@@ -365,15 +391,47 @@
                     "adapter-kurobot"
                 ]
             },
-            // 应用层单向向下
+            // CLI 内部单向向下：入口 -> 用例 -> 运行期/配置；配置与日志是运行期的下层。
             {
-                "from": "cli",
+                "from": "cli-entry",
                 "allow": [
+                    "cli-commands",
+                    "cli-config",
+                    "cli-logger",
                     "kernel-entry",
                     "network",
                     "loader",
+                    "adapter-entry"
+                ]
+            },
+            {
+                "from": "cli-commands",
+                "allow": [
+                    "cli-config",
+                    "cli-runtime",
+                    "cli-logger",
+                    "kernel-entry",
+                    "network",
+                    "loader",
+                    "adapter-entry"
+                ]
+            },
+            {
+                "from": "cli-runtime",
+                "allow": [
+                    "cli-config",
+                    "cli-logger",
+                    "kernel-entry",
+                    "loader"
+                ]
+            },
+            {
+                "from": "cli-config",
+                "allow": [
+                    "kernel-entry",
+                    // protocol-validate 懒加载 @napuketto/adapter 根入口，
+                    // 根 barrel 会解析到四套协议的 schema 模块。
                     "adapter-entry",
-                    "adapter-framework",
                     "adapter-onebot11",
                     "adapter-satori",
                     "adapter-milky",
@@ -381,9 +439,16 @@
                 ]
             },
             {
+                "from": "cli-logger",
+                "allow": [
+                    "cli-config",
+                    "kernel-entry"
+                ]
+            },
+            {
                 "from": "create",
                 "allow": [
-                    "cli"
+                    "cli-config"
                 ]
             },
             // 测试文件允许直接访问已经归层的实现。
@@ -405,7 +470,11 @@
                     "adapter-milky",
                     "adapter-kurobot",
                     "adapter-entry",
-                    "cli",
+                    "cli-entry",
+                    "cli-logger",
+                    "cli-commands",
+                    "cli-runtime",
+                    "cli-config",
                     "create"
                 ]
             }

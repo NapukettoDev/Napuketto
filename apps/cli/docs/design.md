@@ -18,31 +18,44 @@ apps/cli/src/
 │   └── error.ts                 # handleActionError：ConfigError -> 78，其余 -> 1；预期错误单行日志
 ├── commands/                    # 用例实现（不 import commander）
 │   ├── start.ts                 # 默认动作：-q 单账号 / 多 -q / 无 -q 读配置（-q 入口校验）
-│   ├── config.ts                # config init/list/apply/validate/token
-│   ├── config-wizard.ts         # 交互菜单、草稿校验与保存确认
-│   ├── config-wizard-protocols.ts # 协议、监听与凭据提示
 │   ├── ops.ts                   # status/stop/restart（-q 入口校验）
 │   ├── doctor.ts                # 生效配置、监听、数据根与本机文件诊断
-│   └── logs.ts                  # [log.file] 末尾读取、账号过滤与增量跟踪
+│   ├── logs.ts                  # [log.file] 末尾读取、账号过滤与增量跟踪
+│   └── config/                  # config 子命令家族
+│       ├── commands.ts          # config init/list/apply/validate/token
+│       ├── wizard.ts            # 交互菜单、草稿校验与保存确认
+│       └── wizard-protocols.ts  # 协议、监听与凭据提示
 ├── config/                      # 配置领域
 │   ├── schema.ts                # CliConfig 类型 + parseCliConfig + QQ 号校验（主配置/-q 共用）
+│   ├── store.ts                 # CliConfigStore + 默认值 + 模板落盘 + 来源决议/加载
 │   ├── inline.ts                # NAPUKETTO_CONFIG_JSON 文本/文档/严格解析
-│   ├── template.ts              # 纯 TOML 片段的零依赖渲染入口
-│   ├── preview.ts               # 配置变更摘要与输出脱敏
-│   ├── wizard-listeners.ts      # 监听实例、端口占用与鉴权检查
-│   └── store.ts                 # CliConfigStore + 默认值 + 模板落盘 + 来源决议/加载
-└── runtime/                     # 进程运行期
-    ├── boot.ts                  # 单账号自建宿主启动（账号目录边界校验）
-    ├── console.ts               # 顶层终端、日志显示与二维码缓存
-    ├── console-commands.ts      # 控制器契约、指令解析与补全
-    ├── lines.ts                 # 子进程输出逐行切分（单行缓冲上限，boot/supervisor 共用）
-    ├── doctor-state.ts          # 数据根权限、残留状态与本机启动文件探测
-    ├── listener-probe.ts        # TCP 监听重叠与短时试探绑定
-    ├── log-tail.ts              # 按字节倒读日志末尾并按 offset 跟踪新增行
-    ├── qr.ts                    # 终端二维码渲染（uqr 编码 + 白底黑块 ANSI）
-    ├── supervisor.ts            # 多账号子进程编排（显式 -q 去重拒绝）
-    ├── state.ts                 # runtime.json + pid/树杀/detached + 状态聚合（路径边界）
-    └── status-view.ts           # supervisor 与账号状态聚合、终端面板渲染
+│   ├── sandbox.ts               # 沙箱写入路径校验
+│   ├── protocol-validate.ts     # config validate/apply 的协议段懒加载校验
+│   ├── template.ts              # 纯 TOML 片段渲染入口（tsdown 独立入口，路径固定）
+│   ├── raw.d.ts                 # *.toml?raw 模块声明
+│   └── wizard/                  # 向导专用纯逻辑
+│       ├── preview.ts           # 配置变更摘要与输出脱敏
+│       └── listeners.ts         # 监听实例、端口占用与鉴权检查
+└── runtime/                     # 进程运行期（四个职责子域）
+    ├── process/                 # 进程编排与宿主启动
+    │   ├── boot.ts              # 单账号自建宿主启动（账号目录边界校验）
+    │   ├── supervisor.ts        # 多账号子进程编排与守护重启
+    │   ├── supervisor-config.ts # 配置重载时的受管账号差量
+    │   └── lines.ts             # 子进程输出逐行切分（单行缓冲上限，boot/supervisor 共用）
+    ├── state/                   # 运行时状态、PID 校验、树杀与状态视图
+    │   ├── index.ts             # 兼容门面：显式具名导出（禁止 export *）
+    │   ├── store.ts             # runtime.json / supervisor.json 读写与路径边界
+    │   ├── control.ts           # pid 存活检测、树杀与 detached 拉起
+    │   ├── identity.ts          # PID 命令行指纹校验
+    │   └── status-view.ts       # supervisor 与账号状态聚合、终端面板渲染
+    ├── console/                 # 类 MC 运行期控制台
+    │   ├── terminal.ts          # 顶层终端、日志显示与二维码缓存
+    │   ├── commands.ts          # 控制器契约、指令解析与补全
+    │   └── qr.ts                # 终端二维码渲染（uqr 编码 + 白底黑块 ANSI）
+    └── diagnostics/             # 只读诊断与日志尾随（供 doctor / logs 消费）
+        ├── doctor-state.ts      # 数据根权限、残留状态与本机启动文件探测
+        ├── listener-probe.ts    # TCP 监听重叠与短时试探绑定
+        └── log-tail.ts          # 按字节倒读日志末尾并按 offset 跟踪新增行
 ```
 
 顶层只允许 `index.ts` 与 `logger.ts`。`logger.ts` 是唯一的跨切面单例：
@@ -52,19 +65,24 @@ apps/cli/src/
 ## 各层允许的依赖
 
 ```text
-index        -> cli
-cli          -> commands, config (仅类型), logger
-commands     -> config, runtime, logger, @clack/prompts（仅配置向导）
-runtime      -> config, logger, @napuketto/kernel, @napuketto/loader, uqr（仅 qr.ts）
-config       -> logger, @napuketto/kernel
-logger       -> @napuketto/kernel, config/inline（只读叶子）
+index               -> cli
+cli                 -> commands, config（仅类型）, logger
+commands            -> config, runtime, logger, @clack/prompts（仅配置向导）
+commands/config     -> config, logger
+runtime/process     -> config, logger, runtime/console, runtime/state, @napuketto/kernel, @napuketto/loader
+runtime/console     -> logger, runtime/state, @napuketto/loader（经 qr）
+runtime/state       -> @napuketto/kernel, @napuketto/loader
+runtime/diagnostics -> config, @napuketto/kernel, @napuketto/loader
+config              -> @napuketto/kernel, @napuketto/adapter（仅 protocol-validate 懒加载）
+config/wizard       -> config（schema/template 与同层 listeners）
+logger              -> @napuketto/kernel, config/inline（只读叶子）
 ```
 
-**终端二维码为什么自己画**（`runtime/qr.ts`）：uqr 自带的 `renderANSI` 每模块占一个
+**终端二维码为什么自己画**（`runtime/console/qr.ts`）：uqr 自带的 `renderANSI` 每模块占一个
 全角空格（U+3000），宽度翻倍，登录 URL 编码出的 40+ 模块在 80 列终端里折行即废码；
 `renderUnicodeCompact` 用默认前景色画亮模块，极性跟着终端主题走（浅色主题下反色）。
 所以只取 uqr 的 `encode`，按旧 qrcode `terminal + small` 的白底黑块 half-block 自行
-绘制：与主题无关、宽度 = 模块数。`runtime/qr.test.ts` 把渲染结果解析回矩阵做
+绘制：与主题无关、宽度 = 模块数。`tests/runtime/qr-route.test.ts` 把渲染结果解析回矩阵做
 roundtrip 断言，替代此前无法测试的第三方渲染路径。
 
 **版本号为什么读文件**（`cli/version.ts`）：`--version` 曾经是 `program.version("0.0.1")`
@@ -79,6 +97,8 @@ roundtrip 断言，替代此前无法测试的第三方渲染路径。
 - `config` -> `cli` / `commands` / `runtime`
 - `runtime` -> `commands` / `cli`
 - `commands` -> `cli`（用例层不得反向依赖 commander）
+- `runtime` 子域单向：`process` -> `console` / `state`，`console` -> `state`；
+  `state` 与 `diagnostics` 不反向依赖 `process` / `console`
 - 任何模块 import `index.ts`
 - `config/inline.ts` import `store.ts` / `logger.ts`（保持叶子，避免 logger 环）
 
@@ -219,8 +239,8 @@ supervisor 与 `restart` 派生进程使用。终端与信号由 CLI 原有处�
 - **`-q` 入口校验**：CLI 的 `-q`、主配置校验和脚手架共用 `config-template` 的纯函数 `qqInvalidReason`，
   只接受 5–11 位纯数字，拒绝内置占位值。`cli/program.ts` 在根命令解析 `-q` 并转交子命令，
   运维命令只接受一个目标；`commands/start.ts` 与 `commands/ops.ts` 在执行前校验账号，
-  启动时拒绝重复账号。`runtime/state.ts` 的 `accountDir` 再做一次数据根边界
-  防御（拒绝绝对路径/分隔符/越界），`boot.ts` 拒绝停止哨兵保留值 `all`——否则
+  启动时拒绝重复账号。`runtime/state/index.ts` 的 `accountDir` 再做一次数据根边界
+  防御（拒绝绝对路径/分隔符/越界），`runtime/process/boot.ts` 拒绝停止哨兵保留值 `all`——否则
   `-q ../../x` 会把 runtime.json 写出数据根、`-q all` 会污染全局 `napuketto.stop`。
 - **退出码透传**（issue #144）：单账号 boot 等待 self-host 退出时，非停止状态下的异常
   退出码（含 `78`）必须透传给 boot 进程；收到停止请求恒 `0`。supervisor 依赖 `78` 判定
@@ -232,15 +252,15 @@ supervisor 与 `restart` 派生进程使用。终端与信号由 CLI 原有处�
 - **`--qq-path` 透传**：无 `-q` / 多 `-q` / `supervisor` 子命令进入编排时，
   `SupervisorOptions.qqPath` 必须随子进程参数（`--qq-path`）与 runtime.json cmdline
   指纹一起透传；多账号共用同一份 QQ 原生文件覆盖，不能静默回退本机安装/下载来源。
-- **子进程输出行上限**：boot / supervisor 统一走 `runtime/lines.ts`，不用无上限的
+- **子进程输出行上限**：boot / supervisor 统一走 `runtime/process/lines.ts`，不用无上限的
   readline 单行缓冲；单行超过 64 KiB 截断并补 `…[truncated]`，避免原生层无换行异常
   输出把内存打满。
 - **守护重启退避**（issue #144）：子进程运行不足 30s 视为连续秒退，重启延迟按
   `restartDelayMs × 2^n` 增长、60s 封顶；稳定运行超过 30s 清零退避计数。日志打印连续
   失败次数与下次延迟，避免登录后秒退演变成高频循环重登（易触发 QQ 风控）。
-- `runtime/state.ts` 汇出兼容接口。状态文件读写与路径边界在 `state-store.ts`，
-  进程生命周期操作在 `process-control.ts`，PID 身份校验在 `process-identity.ts`，
-  `status-view.ts` 组合磁盘状态与进程存活结果供 `status` 使用。
+- `runtime/state/index.ts` 汇出兼容接口。状态文件读写与路径边界在 `runtime/state/store.ts`，
+  进程生命周期操作在 `runtime/state/control.ts`，PID 身份校验在 `runtime/state/identity.ts`，
+  `runtime/state/status-view.ts` 组合磁盘状态与进程存活结果供 `status` 使用。
 - **runtime.json 写入权责**：supervisor 与受管 boot 共享同一账号状态文件，supervisor
   拥有 `kind`/`restartCount`/启动时间与 boot pid，受管 boot 通过
   `SUPERVISOR_CHILD_ENV`（supervisor spawn 时注入）识别托管模式，只以
@@ -269,9 +289,9 @@ supervisor 与 `restart` 派生进程使用。终端与信号由 CLI 原有处�
 把 TOML 片段内联到产物。子路径独立加载，无需 CLI 的运行时依赖。
 
 ## 测试布局
-测试收拢在包根 `tests/` 下。`tests/config/` 覆盖 schema 与协议配置校验，
-`tests/commands/` 在临时目录用独立 Node 进程执行发布入口 `dist/index.mjs`，
-运行前需构建 CLI 及其工作区依赖。
+测试收拢在包根 `tests/` 下。`tests/config/` 覆盖 schema、协议配置校验与向导纯逻辑，
+`tests/runtime/` 覆盖控制台指令、二维码路由与真实进程边界，`tests/commands/` 在临时目录用
+独立 Node 进程执行发布入口 `dist/index.mjs`，运行前需构建 CLI 及其工作区依赖。
 
 - 配置命令验证生效来源、退出码、stdout 与 TOML 文件内容。QQ 号格式等字段规则归 schema 测试。
 - 运维命令读取真实状态文件并探测测试创建的进程，Windows 和 Linux 校验实际命令行。
@@ -284,7 +304,9 @@ supervisor 与 `restart` 派生进程使用。终端与信号由 CLI 原有处�
 - [ ] 新文件归属明确；顶层不再新增散落模块
 - [ ] `cli/` 只做参数/帮助/输出/退出码，不写业务编排
 - [ ] `commands/` 不 import commander
-- [ ] `config/` 不 import runtime/commands/cli
+- [ ] `config/` 不 import runtime/commands/cli；向导专用纯逻辑放 `config/wizard/`
+- [ ] `runtime/` 新文件归入 process/state/console/diagnostics 四子域之一
+- [ ] `runtime/state/index.ts` 只做显式具名导出，不用 `export *`
 - [ ] 新增配置读取前先读「配置来源口径」，确认 strict/lenient 口径
 - [ ] `pnpm check`、`pnpm exec vitest run`、`pnpm exec fallow audit --base origin/main` 全绿
 - [ ] 对外 CLI 契约（命令/选项/stdout/退出码）无变化时不需要 changeset

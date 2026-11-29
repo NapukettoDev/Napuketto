@@ -4,7 +4,11 @@ import { join } from "node:path";
 import process from "node:process";
 import { stripVTControlCharacters } from "node:util";
 import { expect } from "vitest";
-import { isPidAlive, readAccountRuntime, readSupervisorRuntime } from "../../src/runtime/state.js";
+import {
+    isPidAlive,
+    readAccountRuntime,
+    readSupervisorRuntime,
+} from "../../src/runtime/state/index.js";
 import { cliEntry, cliTest, inheritedEnv } from "../commands/support.js";
 
 const PRELOAD = new URL("./console-process-boundary.ts", import.meta.url).href;

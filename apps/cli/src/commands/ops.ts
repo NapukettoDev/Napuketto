@@ -20,8 +20,8 @@ import {
     listAccountRuntimes,
     readSupervisorRuntime,
     spawnDetached,
-} from "../runtime/state.js";
-import { readStatus, renderStatusPanel } from "../runtime/status-view.js";
+} from "../runtime/state/index.js";
+import { readStatus, renderStatusPanel } from "../runtime/state/status-view.js";
 
 export interface OpsOptions {
     dataDir?: string;

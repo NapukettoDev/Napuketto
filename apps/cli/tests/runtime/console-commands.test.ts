@@ -3,8 +3,8 @@ import {
     completeConsoleCommand,
     keepConsoleHistory,
     parseConsoleCommand,
-} from "../../src/runtime/console-commands.js";
-import { diffSupervisorAccounts } from "../../src/runtime/supervisor-config.js";
+} from "../../src/runtime/console/commands.js";
+import { diffSupervisorAccounts } from "../../src/runtime/process/supervisor-config.js";
 
 describe("运行期控制台指令", () => {
     it("解析斜杠、别名、账号、日志级别，并拒绝多余参数", () => {

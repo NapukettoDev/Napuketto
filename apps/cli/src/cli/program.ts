@@ -11,8 +11,8 @@ import {
     cmdConfigList,
     cmdConfigToken,
     cmdConfigValidate,
-} from "../commands/config.js";
-import { cmdConfigWizard, configWizardUnavailableReason } from "../commands/config-wizard.js";
+} from "../commands/config/commands.js";
+import { cmdConfigWizard, configWizardUnavailableReason } from "../commands/config/wizard.js";
 import { cmdDoctor } from "../commands/doctor.js";
 import { cmdLogs } from "../commands/logs.js";
 import { cmdRestart, cmdStatus, cmdStop } from "../commands/ops.js";

@@ -7,29 +7,28 @@ import { type ChildProcess, spawn } from "node:child_process";
 import process from "node:process";
 import { configError, EXIT_CONFIG_INVALID, resolveDataRoot } from "@napuketto/kernel";
 import { watchStopSentinel, writeAccountStopSentinel, writeStopSentinel } from "@napuketto/loader";
-import { validateProtocolSections } from "../config/protocol-validate.js";
-import { validateSandboxConfigPaths } from "../config/sandbox.js";
+import { validateProtocolSections } from "../../config/protocol-validate.js";
+import { validateSandboxConfigPaths } from "../../config/sandbox.js";
 import {
     type CliAccountConfig,
     type CliConfig,
     DEFAULT_RESTART_DELAY_MS,
     parseCliQq,
-} from "../config/schema.js";
+} from "../../config/schema.js";
 import {
     loadCliConfigWithSource,
     readCliConfigFile,
     resolveCliConfigSource,
-} from "../config/store.js";
+} from "../../config/store.js";
 import {
     effectiveConsoleEnv,
     effectiveConsoleFormat,
     logger,
     resolveCliLogConfig,
-} from "../logger.js";
-import { CONSOLE_CHILD_ENV, shouldEnableConsole, TerminalConsole } from "./console.js";
-import type { ConsoleController } from "./console-commands.js";
-import { forwardLines } from "./lines.js";
-import { QR_LINE_PREFIX, renderQrLine } from "./qr.js";
+} from "../../logger.js";
+import type { ConsoleController } from "../console/commands.js";
+import { QR_LINE_PREFIX, renderQrLine } from "../console/qr.js";
+import { CONSOLE_CHILD_ENV, shouldEnableConsole, TerminalConsole } from "../console/terminal.js";
 import {
     type AccountRuntime,
     killProcessTree,
@@ -39,8 +38,9 @@ import {
     selfArgvFingerprint,
     writeAccountRuntime,
     writeSupervisorRuntime,
-} from "./state.js";
-import { readStatus, renderStatusPanel } from "./status-view.js";
+} from "../state/index.js";
+import { readStatus, renderStatusPanel } from "../state/status-view.js";
+import { forwardLines } from "./lines.js";
 import { diffSupervisorAccounts } from "./supervisor-config.js";
 
 /** 退出轮询间隔（毫秒）。 */

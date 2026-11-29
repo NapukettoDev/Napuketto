@@ -19,11 +19,10 @@ import {
     watchStopSentinel,
     writeAccountStopSentinel,
 } from "@napuketto/loader";
-import { isInlineConfigActive } from "../config/inline.js";
-import { effectiveConsoleEnv, logger, resolveCliLogConfig } from "../logger.js";
-import { CONSOLE_CHILD_ENV, shouldEnableConsole, TerminalConsole } from "./console.js";
-import { forwardLines } from "./lines.js";
-import { QR_LINE_PREFIX, renderQrLine } from "./qr.js";
+import { isInlineConfigActive } from "../../config/inline.js";
+import { effectiveConsoleEnv, logger, resolveCliLogConfig } from "../../logger.js";
+import { QR_LINE_PREFIX, renderQrLine } from "../console/qr.js";
+import { CONSOLE_CHILD_ENV, shouldEnableConsole, TerminalConsole } from "../console/terminal.js";
 import {
     type AccountRuntime,
     accountDir,
@@ -32,8 +31,9 @@ import {
     SUPERVISOR_CHILD_ENV,
     selfArgvFingerprint,
     writeAccountRuntime,
-} from "./state.js";
-import { readStatus, renderStatusPanel } from "./status-view.js";
+} from "../state/index.js";
+import { readStatus, renderStatusPanel } from "../state/status-view.js";
+import { forwardLines } from "./lines.js";
 
 export interface BootOptions {
     noInteractive?: boolean;

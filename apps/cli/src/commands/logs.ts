@@ -3,7 +3,7 @@ import process from "node:process";
 import { getErrorCode, isRecord, kernelError } from "@napuketto/kernel";
 import { parseCliQq } from "../config/schema.js";
 import { resolveCliLogFile } from "../logger.js";
-import { tailLog } from "../runtime/log-tail.js";
+import { tailLog } from "../runtime/diagnostics/log-tail.js";
 
 export interface LogsOptions {
     qq?: string;

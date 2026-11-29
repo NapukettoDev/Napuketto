@@ -1,11 +1,11 @@
 import { styleText } from "node:util";
-import { isPidAlive } from "./process-control.js";
+import { isPidAlive } from "./control.js";
 import {
     type AccountRuntime,
     listAccountRuntimes,
     readSupervisorRuntime,
     type SupervisorRuntime,
-} from "./state-store.js";
+} from "./store.js";
 
 /** 状态聚合视图（status 命令输出）。 */
 export interface AccountStatusRow {

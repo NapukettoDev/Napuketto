@@ -2,18 +2,18 @@ import { stripVTControlCharacters } from "node:util";
 import { milkyConfigSchema } from "@napuketto/adapter";
 import { parseToml, stringifyToml } from "@napuketto/kernel";
 import { describe, expect, test } from "vitest";
-import {
-    configOutputRecord,
-    renderChangeSummary,
-    summarizeConfigChanges,
-} from "../../src/config/preview.js";
 import { parseCliConfig } from "../../src/config/schema.js";
 import {
     occupiedListenerPorts,
     protocolListeners,
     requiresListenerToken,
     suggestListenerPort,
-} from "../../src/config/wizard-listeners.js";
+} from "../../src/config/wizard/listeners.js";
+import {
+    configOutputRecord,
+    renderChangeSummary,
+    summarizeConfigChanges,
+} from "../../src/config/wizard/preview.js";
 
 describe("向导监听配置", () => {
     test("合并各账号启用的入站监听并使用协议缺省端口", () => {

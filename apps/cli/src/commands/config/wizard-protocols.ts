@@ -8,8 +8,8 @@ import {
     text,
 } from "@clack/prompts";
 import { configError, isRecord, parseToml } from "@napuketto/kernel";
-import type { CliAccountConfig } from "../config/schema.js";
-import { PROTOCOL_NAMES, type ProtocolName, renderConfig } from "../config/template.js";
+import type { CliAccountConfig } from "../../config/schema.js";
+import { PROTOCOL_NAMES, type ProtocolName, renderConfig } from "../../config/template.js";
 import {
     DEFAULT_LISTENER_HOST,
     type ListenerRef,
@@ -19,8 +19,8 @@ import {
     requiresListenerToken,
     suggestListenerPort,
     type WizardListener,
-} from "../config/wizard-listeners.js";
-import { generateConfigToken } from "./config.js";
+} from "../../config/wizard/listeners.js";
+import { generateConfigToken } from "./commands.js";
 
 export const PROTOCOL_LABELS: Record<ProtocolName, string> = {
     onebot11: "OneBot 11",

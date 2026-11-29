@@ -1,4 +1,4 @@
-import type { CliAccountConfig } from "../config/schema.js";
+import type { CliAccountConfig } from "../../config/schema.js";
 
 interface AccountDelta {
     added: CliAccountConfig[];

@@ -6,8 +6,8 @@ import { configError } from "@napuketto/kernel";
 import { parseCliQq } from "../config/schema.js";
 import { loadCliConfigWithSource } from "../config/store.js";
 import { logger } from "../logger.js";
-import { runSingleAccount } from "../runtime/boot.js";
-import { runSupervisor } from "../runtime/supervisor.js";
+import { runSingleAccount } from "../runtime/process/boot.js";
+import { runSupervisor } from "../runtime/process/supervisor.js";
 
 export interface StartOptions {
     noInteractive?: boolean;

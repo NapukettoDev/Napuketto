@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { routeBootLine } from "../../src/runtime/boot.js";
-import { QR_LINE_PREFIX, renderQrAnsi } from "../../src/runtime/qr.js";
+import { QR_LINE_PREFIX, renderQrAnsi } from "../../src/runtime/console/qr.js";
+import { routeBootLine } from "../../src/runtime/process/boot.js";
 
 it("受管 boot 原样透传二维码，独立日志模式保留 ANSI 渲染", () => {
     const url = "https://example.invalid/synthetic-qr";

@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { isRecord } from "@napuketto/kernel";
-import type { CliAccountConfig } from "./schema.js";
+import type { CliAccountConfig } from "../schema.js";
 
 export type MultiListenerProtocol = "onebot11" | "satori";
 export type ListenerProtocol = MultiListenerProtocol | "milky";
