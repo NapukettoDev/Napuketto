@@ -9,6 +9,9 @@ const tracePath = process.env["CLI_TEST_TRACE"];
 const fixturePids = process.env["CLI_TEST_PIDS"];
 assert.ok(tracePath && fixturePids !== undefined);
 const allowedPids = new Set(fixturePids.split(",").map(Number));
+const exitedPids = new Set(
+    process.env["CLI_TEST_EXITED_PIDS"]?.split(",").filter(Boolean).map(Number),
+);
 
 const recordTermination = (pid: number, ...args: string[]): void => {
     assert.ok(allowedPids.has(Math.abs(pid)), `Unexpected termination target ${pid}`);
@@ -18,6 +21,9 @@ const recordTermination = (pid: number, ...args: string[]): void => {
 const probe = process.kill.bind(process);
 mock.method(process, "kill", (pid: number, signal?: string | number): true => {
     if (signal === 0) {
+        if (exitedPids.has(pid)) {
+            throw Object.assign(new Error("Fixture process has exited"), { code: "ESRCH" });
+        }
         return probe(pid, signal);
     }
     recordTermination(pid, String(signal));

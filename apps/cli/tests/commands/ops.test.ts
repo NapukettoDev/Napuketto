@@ -82,6 +82,12 @@ const opsTest = cliTest.extend<{ ops: OpsFixture }>({
                     const env = {
                         CLI_TEST_TRACE: tracePath,
                         CLI_TEST_PIDS: targets.map(({ child }) => child.pid).join(","),
+                        CLI_TEST_EXITED_PIDS: targets
+                            .filter(
+                                ({ child }) => child.exitCode !== null || child.signalCode !== null,
+                            )
+                            .map(({ child }) => child.pid)
+                            .join(","),
                     };
                     const args = qq === undefined ? [command] : [command, "-q", qq];
                     const result = await cli.run(args, env, ["--import", PRELOAD]);
@@ -291,8 +297,8 @@ opsTest(
     "stop 在 boot 已退出时跳过无指纹的 self-host",
     { timeout: 40_000, concurrent: true },
     async ({ ops }) => {
-        const pid = await ops.target(true);
         const selfHostPid = await ops.target();
+        const pid = await ops.target(true);
         await ops.account(pid, { selfHostPid });
 
         const { stdout, actions } = await ops.run("stop");
