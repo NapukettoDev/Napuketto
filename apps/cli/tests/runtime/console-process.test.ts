@@ -127,8 +127,16 @@ cliTest(
         await writeFile(cli.configPath, config(account(FIRST) + account(SECOND)));
         const { child, stdout, closed } = openConsole(cli, { TEST_CONSOLE_COLUMNS: "80" });
         const accountPid = (uin: string) => readAccountRuntime(cli.dataDir, uin)?.pid;
+        const ready = (uin: string, previousPid?: number): boolean => {
+            const pid = accountPid(uin);
+            return (
+                pid !== undefined &&
+                pid !== previousPid &&
+                stdout().includes(`(fixture/${pid}): ready-${uin}`)
+            );
+        };
         try {
-            await waitFor(stdout).toContain(`ready-${SECOND}`);
+            await waitFor(() => ready(FIRST) && ready(SECOND)).toBe(true);
             expect(stdout()).toContain("log config");
             const firstPid = accountPid(FIRST);
             const secondPid = accountPid(SECOND);
@@ -141,14 +149,14 @@ cliTest(
             await new Promise((resolve) => setTimeout(resolve, 1650));
             expect(accountPid(FIRST)).toBe(firstPid);
             child.stdin.write(`start ${FIRST}\r`);
-            await waitFor(() => accountPid(FIRST)).not.toBe(firstPid);
+            await waitFor(() => ready(FIRST, firstPid)).toBe(true);
             const restartedPid = accountPid(FIRST);
             child.stdin.write(`stop ${FIRST}\r`);
             await waitFor(() => readAccountRuntime(cli.dataDir, FIRST)?.status).toBe("exited");
             await new Promise((resolve) => setTimeout(resolve, 1650));
             expect(accountPid(FIRST)).toBe(restartedPid);
             child.stdin.write(`restart ${FIRST}\r`);
-            await waitFor(() => accountPid(FIRST)).not.toBe(restartedPid);
+            await waitFor(() => ready(FIRST, restartedPid)).toBe(true);
             expect(readAccountRuntime(cli.dataDir, FIRST)?.restartCount).toBe(0);
 
             await writeFile(cli.configPath, "[[accounts]\n");
@@ -163,7 +171,7 @@ cliTest(
             );
             child.stdin.write("reload\r");
             await waitFor(stdout).toContain("新增 1 个账号，停止 1 个账号");
-            await waitFor(stdout).toContain(`ready-${THIRD}`);
+            await waitFor(() => ready(THIRD)).toBe(true);
             await waitFor(() => readAccountRuntime(cli.dataDir, FIRST)?.status).toBe("exited");
             expect(accountPid(SECOND)).toBe(secondPid);
             expect(readSupervisorRuntime(cli.dataDir)?.accounts).toEqual([SECOND, THIRD]);
@@ -176,7 +184,7 @@ cliTest(
             }
         }
     },
-    15_000,
+    25_000,
 );
 
 cliTest(
