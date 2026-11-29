@@ -14,7 +14,6 @@ import { parseCliQq } from "../config/schema.js";
 import { logger } from "../logger.js";
 import {
     type AccountRuntime,
-    aggregateStatus,
     checkProcessIdentity,
     isPidAlive,
     killProcessTree,
@@ -22,11 +21,16 @@ import {
     readSupervisorRuntime,
     spawnDetached,
 } from "../runtime/state.js";
+import { readStatus, renderStatusPanel } from "../runtime/status-view.js";
 
 export interface OpsOptions {
     dataDir?: string;
     /** 目标账号（stop/restart 指定；status 过滤）。 */
     qq?: string;
+}
+
+export interface StatusOptions extends OpsOptions {
+    json?: boolean;
 }
 
 /** 优雅停等待上限（毫秒）：哨兵后子进程链自行退出，超时树杀兜底。 */
@@ -56,44 +60,14 @@ async function waitForPidsExit(pids: number[]): Promise<number[]> {
 }
 
 /** status：聚合输出各账号运行状态（含 supervisor 自身）。 */
-export function cmdStatus(dataRoot: string, opts: OpsOptions): void {
+export function cmdStatus(dataRoot: string, opts: StatusOptions): void {
     assertOpsQq(opts);
-    const supervisor = readSupervisorRuntime(dataRoot);
-    if (supervisor !== null) {
-        logger.info(
-            {
-                pid: supervisor.pid,
-                alive: isPidAlive(supervisor.pid),
-                accounts: supervisor.accounts,
-                startedAt: supervisor.startedAt,
-            },
-            "supervisor",
-        );
-    } else {
-        logger.info("supervisor 未运行（无状态文件）");
-    }
-    const runtimes = listAccountRuntimes(dataRoot).filter(
-        (r) => opts.qq === undefined || r.uin === opts.qq,
-    );
-    if (runtimes.length === 0) {
-        logger.warn({ dataRoot }, "没有账号运行时状态（从未启动或数据根不含 runtime.json）");
-        return;
-    }
-    for (const row of aggregateStatus(runtimes)) {
-        logger.info(
-            {
-                uin: row.uin,
-                alive: row.alive,
-                pid: row.pid,
-                ...(row.selfHostPid !== undefined ? { selfHostPid: row.selfHostPid } : {}),
-                kind: row.kind,
-                startedAt: row.startedAt,
-                restartCount: row.restartCount,
-                ...(row.exitCode !== undefined ? { exitCode: row.exitCode } : {}),
-            },
-            "账号状态",
-        );
-    }
+    const status = readStatus(dataRoot, opts.qq);
+    const output =
+        opts.json === true || process.stdout.isTTY !== true
+            ? JSON.stringify(status, null, 2)
+            : renderStatusPanel(status, process.stdout.columns);
+    process.stdout.write(`${output}\n`);
 }
 
 /**

@@ -3,7 +3,7 @@
  * （参数/帮助/输出/退出码），禁止在此写业务逻辑；用例实现见 commands/。
  */
 import process from "node:process";
-import { resolveDataRoot } from "@napuketto/kernel";
+import { configError, resolveDataRoot } from "@napuketto/kernel";
 import { Command } from "commander";
 import {
     cmdConfigApply,
@@ -126,40 +126,48 @@ function registerSupervisorCommand(program: Command): void {
         });
 }
 
-/** 运维子命令公共壳：解析数据根 + 可选 -q 参数，统一 handleActionError 出口。 */
-function opsAction(
+/** 运维子命令公共壳：解析数据根并分发选项。 */
+function opsAction<Options extends { qq?: string }>(
     program: Command,
-    run: (dataRoot: string, arg: { qq?: string }) => void | Promise<void>,
-): (opts: { qq?: string }) => Promise<void> {
+    run: (dataRoot: string, opts: Options) => void | Promise<void>,
+    onError: (err: unknown) => void = handleActionError,
+): (opts: Options) => Promise<void> {
     return async (opts) => {
         try {
+            // Commander 在根命令消费全局 -q，位置可在子命令前后。
+            const { qq = [] } = program.opts<{ qq?: string[] }>();
+            if (qq.length > 1) {
+                throw configError("运维命令的 -q/--qq 只接受一个 QQ 号");
+            }
+            const [uin] = qq;
             const dataRoot = resolveDataRoot(rootDataDir(program).dataDir);
-            await run(dataRoot, opts.qq !== undefined ? { qq: opts.qq } : {});
+            await run(dataRoot, uin === undefined ? opts : { ...opts, qq: uin });
         } catch (err) {
-            handleActionError(err);
+            onError(err);
         }
     };
 }
 
-/** 注册运维子命令（status/stop/restart；-q 复用主命令 option）。 */
+/** 注册运维子命令（status/stop/restart）。 */
 function registerOpsCommands(program: Command): void {
     program
         .command("status")
-        .description("查看各账号运行状态（读 runtime.json + 进程存活检测）")
-        .option("-q, --qq <uin>", "只看指定账号")
-        .action(opsAction(program, (dataRoot, arg) => cmdStatus(dataRoot, arg)));
+        .description("查看 Supervisor 与各账号的运行状态")
+        .configureHelp({ showGlobalOptions: true })
+        .option("--json", "以 JSON 输出（stdout 非终端时默认启用）")
+        .action(opsAction(program, cmdStatus, (err) => handleActionError(err, "stderr")));
     program
         .command("stop")
         .description(
             "停止账号进程树（无 -q 停 supervisor 全部；-q 停单账号，supervisor 守护时会自动拉起）",
         )
-        .option("-q, --qq <uin>", "目标账号（缺省停 supervisor + 全部账号）")
-        .action(opsAction(program, (dataRoot, arg) => cmdStop(dataRoot, arg)));
+        .configureHelp({ showGlobalOptions: true })
+        .action(opsAction(program, cmdStop));
     program
         .command("restart")
         .description("重启账号（无 -q 重启 supervisor 全量；-q 重启单账号；detached 拉起）")
-        .option("-q, --qq <uin>", "目标账号（缺省重启 supervisor 全量）")
-        .action(opsAction(program, (dataRoot, arg) => cmdRestart(dataRoot, arg)));
+        .configureHelp({ showGlobalOptions: true })
+        .action(opsAction(program, cmdRestart));
 }
 
 /** 注册主命令 action（-q 单账号 / 多 -q supervisor / 无 -q 读配置 supervisor 拉起）。 */
@@ -181,28 +189,31 @@ export function main(): void {
     program
         .name("napuketto")
         .version(cliVersion())
-        .description("Napuketto 机器人框架（OneBot 11 兼容）");
+        .description("Napuketto QQ 机器人框架（Milky、OneBot 11、Satori、KuroBot）");
 
     program
         .option(
             "-q, --qq <uin>",
-            "QQ 号（可重复；多个时 supervisor 拉起多账号子进程）",
+            "QQ 号（启动时可重复；运维命令只接受一个目标账号）",
             collectQq,
             [],
         )
         .option("-d, --data-dir <dir>", "数据根目录（缺省 <项目根>/.napuketto）")
         .option("--qq-path <path>", "QQ 安装路径（联调覆盖）")
-        .option(
-            "--stub-dir <dir>",
-            "stub QQNT.dll 目录（自建宿主 PATH 前置，缺省 loader/native/prebuilt/win32-x64，Git Submodule）",
-        );
+        .option("--stub-dir <dir>", "Windows 启动用的 QQNT.dll stub 目录（默认使用内置文件）");
 
-    // 启动字符画（每次 cli 启动、首个 action 前打印；受 [log].banner / NAPUKETTO_NO_BANNER
-    // 控制——supervisor 派生的子进程被注入 NO_BANNER，每树至多一次）。preAction 时机
-    // 才能拿到已解析的 -d 数据根（banner 决策需读对配置文件）。
-    program.hook("preAction", () => {
+    // 在 logger 首次使用前按已解析的 -d 缓存日志配置；status 直接输出状态视图。
+    program.hook("preAction", (_command, actionCommand) => {
+        const name = actionCommand.name();
+        if (name === "status") {
+            return;
+        }
         const cfg = resolveCliLogConfig(rootDataDir(program).dataDir);
-        if (cfg.banner) {
+        if (
+            (actionCommand === program || name === "supervisor") &&
+            process.stdout.isTTY === true &&
+            cfg.banner
+        ) {
             process.stdout.write(`${BANNER}\n`);
         }
     });

@@ -1,7 +1,7 @@
 /**
  * cli 进程级 logger：复用 kernel `createLogger`，输出格式/级别/时间戳/颜色由 napuketto.toml [log] 段 +
  * 环境变量决定（kernel parseLogConfig 单一解析源；env 优先级高于 toml）。
- * 懒构造：preAction 钩子先 resolveCliLogConfig 缓存（banner 决策），首个日志调用时按缓存构造。
+ * 懒构造：使用进程日志的命令在 preAction 中按数据根缓存配置，首个日志调用时按缓存构造。
  */
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";

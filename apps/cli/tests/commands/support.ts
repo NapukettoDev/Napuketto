@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { test } from "vitest";
 
 export const cliEntry = fileURLToPath(new URL("../../dist/index.mjs", import.meta.url));
+export const ttyArgs = ["--import", new URL("./tty-boundary.ts", import.meta.url).href];
+export const bannerStart = "    _   __                  __        __  __";
 
 export const inheritedEnv = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !/^(NAPUKETTO_|NODE_OPTIONS$)/i.test(key)),
@@ -44,7 +46,6 @@ export const cliTest = test.extend("cli", async ({ onTestFinished }): Promise<Cl
                         env: {
                             ...inheritedEnv,
                             NAPUKETTO_CONFIG: configPath,
-                            NAPUKETTO_NO_BANNER: "1",
                             ...env,
                         },
                         timeout: 35_000,

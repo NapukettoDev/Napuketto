@@ -1,8 +1,8 @@
 # @napuketto/cli 模块设计
 
 > 本文件记录 `apps/cli/src` 的目录边界与依赖规则，是后续迭代的架构护栏。新增文件先确认
-> 归属目录；跨目录依赖先对照「配置来源口径」。命令/选项/stdout/退出码/配置优先级以源码与
-> `docs/guides/configuration.md` 为准，本文件不重复。
+> 归属目录；跨目录依赖先对照「配置来源口径」。完整命令帮助与配置选项以源码和
+> `docs/guides/configuration.md` 为准。
 
 运行时和构建统一使用 Node.js 24.11.0 及以上版本，见[运行链路](../../../docs/architecture/runtime.md#nodejs-版本契约)。
 
@@ -30,7 +30,8 @@ apps/cli/src/
     ├── lines.ts                 # 子进程输出逐行切分（单行缓冲上限，boot/supervisor 共用）
     ├── qr.ts                    # 终端二维码渲染（uqr 编码 + 白底黑块 ANSI）
     ├── supervisor.ts            # 多账号子进程编排（显式 -q 去重拒绝）
-    └── state.ts                 # runtime.json + pid/树杀/detached + 状态聚合（路径边界）
+    ├── state.ts                 # runtime.json + pid/树杀/detached + 状态聚合（路径边界）
+    └── status-view.ts           # supervisor 与账号状态聚合、终端面板渲染
 ```
 
 顶层只允许 `index.ts` 与 `logger.ts`。`logger.ts` 是唯一的跨切面单例：
@@ -131,11 +132,22 @@ supervisor 与 `restart` 派生进程使用。终端与信号由 CLI 原有处�
 - **落盘权限**：主配置文件在 POSIX 以 `0o600` 写入（kernel `CONFIG_FILE_MODE`），
   避免协议 token 被同机其他用户读取；Windows 以 ACL 为准，忽略 mode 位。
 
+## 命令输出口径
+
+- 启动字符画仅在默认启动和 `supervisor` 的 stdout 是 TTY，且有效 `[log].banner` 为真时输出。
+  `NAPUKETTO_NO_BANNER` 仍可关闭字符画。配置和运维命令的 stdout 留给命令结果。
+- `status` 在 TTY 上默认使用 `node:util` 的 `styleText` 渲染 Supervisor 摘要与账号表格，
+  窄终端缩短列标题和间距，宽度不足时逐项显示。运行时长基于同一采样时间，已停止或时间未知时显示 `-`。
+- `status --json` 与非 TTY 的 `status` 输出单个 JSON 对象，字段为 `supervisor` 和 `accounts`。
+  无 Supervisor 记录时为 `null`，无匹配账号时为 `[]`。`-q` 只过滤账号，非法账号退出 `78`。
+  `status` 的错误写到 stderr，stdout 保留给状态视图，状态读取独立于日志配置。
+
 ## runtime 进程治理口径
 
 - **`-q` 入口校验**：CLI 的 `-q`、主配置校验和脚手架共用 `config-template` 的纯函数 `qqInvalidReason`，
-  只接受 5–11 位纯数字，拒绝内置占位值。`commands/start.ts` 与 `commands/ops.ts`
-  在分发前校验并拒绝重复值；`runtime/state.ts` 的 `accountDir` 再做一次数据根边界
+  只接受 5–11 位纯数字，拒绝内置占位值。`cli/program.ts` 在根命令解析 `-q` 并转交子命令，
+  运维命令只接受一个目标；`commands/start.ts` 与 `commands/ops.ts` 在执行前校验账号，
+  启动时拒绝重复账号。`runtime/state.ts` 的 `accountDir` 再做一次数据根边界
   防御（拒绝绝对路径/分隔符/越界），`boot.ts` 拒绝停止哨兵保留值 `all`——否则
   `-q ../../x` 会把 runtime.json 写出数据根、`-q all` 会污染全局 `napuketto.stop`。
 - **退出码透传**（issue #144）：单账号 boot 等待 self-host 退出时，非停止状态下的异常

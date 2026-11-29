@@ -63,7 +63,11 @@ function reportError(err: unknown): void {
 }
 
 /** 统一 catch 出口：打印错误并按类型设置进程退出码（78 = 配置校验失败）。 */
-export function handleActionError(err: unknown): void {
-    reportError(err);
+export function handleActionError(err: unknown, output: "log" | "stderr" = "log"): void {
+    if (output === "stderr") {
+        process.stderr.write(`${errorChainText(err)}\n`);
+    } else {
+        reportError(err);
+    }
     process.exitCode = err instanceof ConfigError ? EXIT_CONFIG_INVALID : 1;
 }
