@@ -109,8 +109,10 @@ OB11 模板列出账号级 `media.messageBudget`，CLI 配置检查复用 OB11 s
 
 `apps/cli/templates/` 保存全局、日志和四套协议的 TOML 片段。`#? ` 标记可展开的配置行；
 普通生成时这些行保持注释，契约测试展开后对照主配置和协议 schema 双向检查字段。
-`config init`、首次生成和脚手架都使用 `full` 预设，默认只启用 OneBot 11。
-`custom` 按账号选择协议、监听地址与鉴权 token。Docker 示例使用 `docker` 预设，
+`config init` 和首次生成使用 `full` 预设，默认只启用 OneBot 11。脚手架可选择任一预设。
+`custom` 按账号选择协议、监听地址、鉴权 token 和 KuroBot 服务端 URL。
+`AccountTemplateInput.kurobotUrl` 覆盖 KuroBot 的 `url`，`listenerToken` 给入站协议设置独立凭据，
+通用 `token` 仍可用于各协议。Docker 示例使用 `docker` 预设，
 容器监听使用 `0.0.0.0` 并在配置随机 token 前保持关闭。`pnpm config:sync` 直接从源码模板同步示例。
 
 ## 仓库外调试沙箱
@@ -131,8 +133,8 @@ supervisor 与 `restart` 派生进程使用。终端与信号由 CLI 原有处�
 
 ## runtime 进程治理口径
 
-- **`-q` 入口校验**：`-q` 不是自由文本账号名，必须复用 `config/schema.ts` 的 QQ 号
-  规则（5-11 位纯数字、拒绝模板占位值）。`commands/start.ts` 与 `commands/ops.ts`
+- **`-q` 入口校验**：CLI 的 `-q`、主配置校验和脚手架共用 `config-template` 的纯函数 `qqInvalidReason`，
+  只接受 5–11 位纯数字，拒绝内置占位值。`commands/start.ts` 与 `commands/ops.ts`
   在分发前校验并拒绝重复值；`runtime/state.ts` 的 `accountDir` 再做一次数据根边界
   防御（拒绝绝对路径/分隔符/越界），`boot.ts` 拒绝停止哨兵保留值 `all`——否则
   `-q ../../x` 会把 runtime.json 写出数据根、`-q all` 会污染全局 `napuketto.stop`。

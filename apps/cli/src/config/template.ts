@@ -7,6 +7,19 @@ import satoriTemplate from "../../templates/satori.toml?raw";
 
 export const RESERVED_PLACEHOLDER_QINS = ["123456", "654321"] as const;
 
+export type QqInvalidReason = "format" | "placeholder";
+
+/** QQ 号必须是 5–11 位纯数字，并避开模板占位值。 */
+export function qqInvalidReason(qq: string): QqInvalidReason | undefined {
+    if (!/^\d{5,11}$/.test(qq)) {
+        return "format";
+    }
+    if (RESERVED_PLACEHOLDER_QINS.some((placeholder) => placeholder === qq)) {
+        return "placeholder";
+    }
+    return;
+}
+
 const PROTOCOL_TEMPLATES = {
     onebot11: onebot11Template,
     satori: satoriTemplate,
@@ -25,6 +38,10 @@ export interface AccountTemplateInput {
     host?: string;
     /** 协议级鉴权 token。展开可选项时，实例级 token 示例也使用此值。 */
     token?: string;
+    /** 入站协议的鉴权 token，优先于 token。 */
+    listenerToken?: string;
+    /** KuroBot 服务端地址，仅应用于 KuroBot。 */
+    kurobotUrl?: string;
 }
 
 export interface RenderConfigOptions {
@@ -58,8 +75,14 @@ function renderProtocol(
     docker: boolean,
 ): string {
     const host = account.host ?? (docker ? "0.0.0.0" : undefined);
-    const token = account.token ?? (docker ? "REPLACE_WITH_RANDOM_TOKEN" : undefined);
+    const configuredToken =
+        protocol === "kurobot" ? account.token : (account.listenerToken ?? account.token);
+    const token = configuredToken ?? (docker ? "REPLACE_WITH_RANDOM_TOKEN" : undefined);
     let text = PROTOCOL_TEMPLATES[protocol];
+    if (protocol === "kurobot" && account.kurobotUrl !== undefined) {
+        const url = tomlString(account.kurobotUrl);
+        text = text.replace(/^url = "[^"]*"/m, () => `url = ${url}`);
+    }
     if (host !== undefined) {
         text = text.replace(/^host = "[^"]*"/gm, () => `host = ${tomlString(host)}`);
     }
@@ -70,7 +93,7 @@ function renderProtocol(
             .replace(/^#\? token = "[^"]*"/gm, () => `#? ${assignment}`);
     }
     // 非回环监听只有配置真实 token 才能启用，示例的占位值不能用于鉴权。
-    if (docker && account.token === undefined) {
+    if (docker && configuredToken === undefined) {
         text = text.replace(/^enabled = true/gm, "enabled = false");
     }
     return text;

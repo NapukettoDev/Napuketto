@@ -2,7 +2,8 @@
 
 > 职责：npm 脚手架 `create-napuketto`，生成用户项目骨架（`package.json` + `napuketto.toml`）并按
 > 调用方包管理器装依赖；不管运行时（业务与协议装配在 `@napuketto/cli`），生成后由 cli → loader
-> 自建宿主启动。源码入口 `src/index.ts`（参数/交互）与 `src/scaffold.ts`（模板/目录/包管理器检测）。
+> 自建宿主启动。`src/index.ts` 编排创建，`src/options.ts` 解析参数，`src/configuration.ts` 决定预设与向导输入，
+> `src/scaffold.ts` 负责模板落盘、目标目录和包管理器检测。
 
 运行时和构建统一使用 Node.js 24.11.0 及以上版本，见[运行链路](../../../docs/architecture/runtime.md#nodejs-版本契约)。
 
@@ -24,27 +25,31 @@
 
 ### 项目文件生成
 
-- `package.json` 由对象序列化。包名取文件夹名（小写、空格转 `-`），CLI 版本范围按「跨包契约」解析。
-- `napuketto.toml` 由 `@napuketto/cli/config-template` 的 `full` 预设渲染。
-  tsdown 把渲染器和 TOML 片段内联到 `dist/index.mjs`。
+- `package.json` 由对象序列化。包名取文件夹名（小写、空格转 `-`），描述列出四套协议，CLI 版本范围按「跨包契约」解析。
+- `napuketto.toml` 由 `@napuketto/cli/config-template` 渲染。tsdown 把渲染器、QQ 号校验和 TOML 片段内联到 `dist/index.mjs`。
+- POSIX 创建 `napuketto.toml` 时指定 `0o600`，Windows 使用文件系统 ACL。
 
 ### CLI 参数与交互流
 
 ```bash
-create-napuketto                # 交互问部署文件夹名（默认 Napuketto）
-create-napuketto my-bot         # 位置参数指定文件夹名，跳过命名交互
-create-napuketto my-bot -f      # 目标目录非空时强制清空覆盖
-create-napuketto -y             # 全默认：命名用默认值（不隐式清空已有目录）
-create-napuketto -h             # 打印 usage 退出
+create-napuketto                         # 询问目录与配置方式
+create-napuketto my-bot --preset docker  # 使用 Docker 部署模板
+create-napuketto my-bot -y --no-install
+create-napuketto my-bot --no-interactive --preset custom --qq 10001 --protocol onebot11,milky --host 0.0.0.0
 ```
 
-- 参数手写解析（flag 仅三个，不引 yargs-parser）：未知 flag / 多余位置参数抛错，退出码 1。
-- 交互层 `@clack/prompts`：`intro`（品牌色标题 + 自身版本号）、`text`（文件夹名，placeholder 为
-  淡灰默认名，回车即默认、键入即自定义，空输入不报错）、`confirm`（是否清空，
-  `initialValue: false`）、`spinner`（生成骨架）、`log.info/warn/error/success/step/message`、
-  `outro`、`cancel`。
-- 校验 `validateProjectName`：非空、非 `.`/`..`、不含 `\/:*?"<>|`。命名交互返回非字符串
-  （Ctrl+C / 取消）→ `cancel` + 退出码 0；源码没有非 TTY 默认值兜底，CI 请用 `-y` 或位置参数。
+- 使用 Node 参数解析，支持 `-h` / `--help`、`-f` / `--forced`、`-y` / `--yes`、`--no-interactive`、
+  `--preset <full|docker|custom>`、`--qq <uin>`、`--protocol <list>`、`--host <ip>`、`--no-install`。
+  协议参数为逗号分隔的 `onebot11,milky,satori,kurobot`，可选项适用于 `custom`，省略预设时自动选择 `custom`。
+  无交互的 `custom` 要求 QQ 号和至少一个协议。KuroBot 沿用模板自带的服务端地址，可在生成后编辑。
+- 标准输入或输出缺少 TTY、`CI=true` 或显式指定无交互时，默认目录名为 `Napuketto`，预设为 `full`。
+  包管理器安装时关闭标准输入，`--no-install` 跳过安装并打印手动命令。
+- 交互使用 `@clack/prompts` 和 `styleText` 16 色。目录名校验通过后检查非空并确认，随后选择配置方式，
+  默认快速向导，也可选完整注释模板或 Docker 部署模板。显式预设跳过方式选择。
+- 向导按 QQ 号、协议多选、KuroBot WebSocket 服务端地址、监听地址的顺序询问。QQ 号逐次编辑时校验，
+  复用 CLI 的 5–11 位纯数字与占位值规则。选择监听协议时默认 `127.0.0.1`，可选 `0.0.0.0`。
+  绑定 `127.0.0.1` 时询问是否生成 Token（默认生成），其他显式监听 IP 自动生成 24 字节 base64url Token。
+  无交互时默认回环且无需 Token。监听 Token 仅写入 OneBot 11、Milky 和 Satori，KuroBot 使用服务端的凭据。
 
 ### 包管理器自动检测
 
@@ -52,8 +57,8 @@ create-napuketto -h             # 打印 usage 退出
   其余（含空值、直接 `node dist/index.mjs`）→ pnpm 兜底。
 - 生成项目与包管理器无关（只有依赖 + scripts），差异只在 install/start 命令与品牌色：
   pnpm 黄 / yarn 蓝 / npm 红（`node:util` `styleText`，非 TTY 或 `NO_COLOR` 退化为纯文本）。
-- Windows 下 bin 带 `.cmd`（`pmBin`；CreateProcess 不认无扩展名 shim）；`runInteractive` 在 win32
-  走 `shell: true` 经 cmd.exe 并按 MSVCRT 规则转义参数，POSIX 直接 bin + args。
+- Windows 下 bin 带 `.cmd`（`pmBin`；CreateProcess 不认无扩展名 shim），通过 cmd.exe 执行固定的安装命令。
+  POSIX 直接传 bin 与参数。Yarn 首次安装允许填充生成的空锁文件。
 - **yarn dlx 的 PnP 注入**：`yarn create` 实为 `yarn dlx`，脚手架跑在临时 PnP 项目里，PnP 钩子经
   `NODE_OPTIONS` 注入并会被 install 子进程继承，corepack 解析 yarn 版本时
   `require("corepack/package.json")` 被 PnP 拦截报错。`subprocessEnv()` 只剥掉 NODE_OPTIONS 里的
@@ -70,30 +75,29 @@ create-napuketto -h             # 打印 usage 退出
 ```text
 <目标目录>/
 ├── package.json      # name=派生名；scripts.start="napuketto"；dependencies: @napuketto/cli
-├── napuketto.toml    # 与 napuketto config init 相同；账号段留占位 qq + 注释
+├── napuketto.toml    # 按选择生成账号配置或带占位 QQ 号的模板
 └── yarn.lock         # 仅 yarn：空文件，隔离父目录 workspace
 ```
 
 - 默认两个文件（yarn 三个）。用户项目是「运行壳」：生成后不写代码、不 `git init`，因此不生成
   `readme` / `.gitignore`（无人读、不 init 即死文件）。
-- 目标目录：不存在 / 为空 → 直接生成；已存在且非空 → `log.warn` + `confirm`（`-f` 跳过确认；
-  `-y` 不隐式清空，仍需确认或显式 `-f`）；清空只删目录内容、保留目录本身；取消 → outro + 退出码 0。
-- 写入前 `mkdir -p`；模板渲染完再逐文件写盘，全部在 `spinner` 期间完成。
+- 目标目录不存在或为空时直接生成。非空目录在交互环境下确认清空，无交互时须显式传入 `-f`。
+  配置选择完成、模板渲染成功后才清空目录内容。取消返回退出码 0。
 
 ### 启动序列
 
 ```text
-parseArgs → detectPackageManager → intro
-  → 问文件夹名（位置参数 / -y 跳过）→ validateProjectName → 目标目录准备
-  → spinner: scaffoldProject（渲染模板 + 写文件）→ 打印文件树
-  → <pm> install（stdio 继承，用户可见进度）
-      └ 失败 → log.error + `cd <dir> && <pm> install` 指引 + 退出码 1
-  → 打开 napuketto.toml（系统默认编辑器）+ 打印启动指引 `cd <dir> && <pm> start`
+参数解析 → 目录名和非空确认 → 配置方式和向导
+  → scaffoldProject（渲染模板 + 写文件）→ 打印文件树与脱敏配置摘要
+  → <pm> install（可跳过，用户可见进度）
+      └ 失败 → 标明目录和手动安装命令 + 退出码 1
+  → 打印启动指引 → 在桌面 TTY 的模板模式确认是否打开 napuketto.toml
   → outro
 ```
 
-- **不自动启动**：占位账号（`qq = "123456"`）启动无意义，且自动前台运行占用终端；改为打开配置
-  文件供填 QQ 号 + 打印指引，由用户自行 `start`。
+- 摘要只显示 QQ 号与生成 Token 的末四位，KuroBot 地址仅显示配置状态。完整和 Docker 模板提示用户填写 QQ 号。
+- 桌面编辑器提示仅在 `full` / `docker` 且允许交互时出现。排除 SSH 会话，Linux 检查图形会话变量。
+- 用户自行运行 `start`。首次启动时，本机未安装 QQ NT 且没有缓存时会自动下载并缓存所需组件。
 - 打开文件尽力而为。Windows 直接启动系统 Windows PowerShell，固定脚本通过环境变量获取完整路径，
   用系统文件关联打开。macOS 调用 `open`，其他平台调用 `xdg-open`，路径各自作为一个参数。
   Windows 等待短时启动器返回，其他平台等待进程启动后解除引用。打开失败时保留生成的配置与手动编辑指引。

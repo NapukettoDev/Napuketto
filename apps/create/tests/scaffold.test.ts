@@ -7,7 +7,7 @@
  * 覆盖语义（overwrite true/false）、cliVersionRange 兜底链（自身 package.json
  * workspace:* → registry → ^0.0.1，fetch 全部 mock 不触网）。
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -140,6 +140,9 @@ describe("scaffoldProject 产物（真实落盘）", () => {
         expect(pkg["name"]).toBe("my-bot");
         expect(pkg["private"]).toBe(true);
         expect(pkg["type"]).toBe("module");
+        expect(pkg["description"]).toBe(
+            "Napuketto 机器人项目（Milky / Satori / OneBot 11 / KuroBot）",
+        );
         const scripts = pkg["scripts"] as Record<string, string>;
         expect(scripts["start"]).toBe("napuketto");
         const deps = pkg["dependencies"] as Record<string, string>;
@@ -148,6 +151,18 @@ describe("scaffoldProject 产物（真实落盘）", () => {
         expect(toml).toBe(renderConfig());
         // 默认（pnpm）不写 yarn.lock
         expect(existsSync(path.join(result.dir, "yarn.lock"))).toBe(false);
+    });
+
+    it.runIf(process.platform !== "win32")("POSIX 为含凭据的配置文件设置 0o600", async () => {
+        stubRegistry(null);
+        const token = "fixture-listener-token";
+        const result = await scaffoldProject("private-config", false, "pnpm", {
+            preset: "custom",
+            accounts: [{ qq: "10001", protocols: ["milky"], listenerToken: token }],
+        });
+        const file = path.join(result.dir, "napuketto.toml");
+        expect(readFileSync(file, "utf8")).toContain(`token = "${token}"`);
+        expect(statSync(file).mode & 0o777).toBe(0o600);
     });
 
     it("文件夹名派生包名：小写 + 空格转 -", async () => {

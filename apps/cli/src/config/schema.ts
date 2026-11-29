@@ -11,7 +11,7 @@ import {
     parseLogConfig,
     resolveDataRoot,
 } from "@napuketto/kernel";
-import { type ProtocolName, RESERVED_PLACEHOLDER_QINS } from "./template.js";
+import { type ProtocolName, qqInvalidReason } from "./template.js";
 
 /** 默认自动重启。 */
 const DEFAULT_AUTO_RESTART = true;
@@ -19,23 +19,6 @@ const DEFAULT_AUTO_RESTART = true;
 const DEFAULT_NATIVE_MEDIA_PATCH = true;
 /** 默认重启延迟（毫秒；supervisor 显式 -q 场景复用，避免两处常量漂移）。 */
 export const DEFAULT_RESTART_DELAY_MS = 2000;
-
-/** QQ 号格式：纯数字 5-11 位（QQ 号合法范围，勿写死 11 位）。 */
-const QQ_IN_FORMAT_RE = /^\d{5,11}$/;
-
-/** QQ 号非法原因（主配置与 CLI -q 共用同一判定，避免两套规则漂移）。 */
-type QqInvalidReason = "format" | "placeholder";
-
-/** 判定 QQ 号是否非法（undefined = 合法）。主配置校验与 CLI `-q` 入口共用。 */
-function qqInvalidReason(qq: string): QqInvalidReason | undefined {
-    if (!QQ_IN_FORMAT_RE.test(qq)) {
-        return "format";
-    }
-    if (RESERVED_PLACEHOLDER_QINS.some((placeholder) => placeholder === qq)) {
-        return "placeholder";
-    }
-    return;
-}
 
 /**
  * CLI `-q/--qq` 入口校验（复用主配置 QQ 号规则）：非法格式 / 模板占位值 /

@@ -18,6 +18,18 @@ export type StartOpener = (
     options: SpawnOptions,
 ) => ChildProcess;
 
+export function hasDesktopSession(): boolean {
+    const { platform, env } = process;
+    if (env["SSH_CONNECTION"] || env["SSH_CLIENT"] || env["SSH_TTY"]) {
+        return false;
+    }
+    return (
+        platform === "win32" ||
+        platform === "darwin" ||
+        Boolean(env["DISPLAY"] || env["WAYLAND_DISPLAY"])
+    );
+}
+
 export async function openConfig(
     file: string,
     platform: NodeJS.Platform = process.platform,

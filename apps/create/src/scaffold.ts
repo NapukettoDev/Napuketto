@@ -7,11 +7,11 @@
  */
 
 import { readFileSync } from "node:fs";
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 
 import path from "node:path";
 import process from "node:process";
-import { renderConfig } from "@napuketto/cli/config-template";
+import { type RenderConfigOptions, renderConfig } from "@napuketto/cli/config-template";
 import { isRecord } from "./guards.js";
 
 /** npm registry 查询超时（毫秒；兜底链路，超时不阻塞脚手架）。 */
@@ -77,6 +77,7 @@ async function cliVersionRange(): Promise<string> {
 
 /** 默认部署文件夹名（用户交互回车缺省值）。 */
 export const DEFAULT_PROJECT_NAME = "Napuketto";
+export const CONFIG_FILE = "napuketto.toml";
 
 /** 用户可用的包管理器（npm_config_user_agent 检测）。 */
 export type PackageManager = "pnpm" | "yarn" | "npm";
@@ -140,19 +141,27 @@ export type DirStatus = "missing" | "empty" | "nonempty";
 
 /** 检测目标目录状态（供交互层决定是否询问清空）。 */
 export async function checkDirStatus(dir: string): Promise<DirStatus> {
-    let entries: string[] = [];
     try {
-        entries = await readdir(dir);
-    } catch {
-        return "missing";
+        if (!(await lstat(dir)).isDirectory()) {
+            throw new Error(`目标必须是普通目录：${dir}`);
+        }
+        return (await readdir(dir)).length === 0 ? "empty" : "nonempty";
+    } catch (error) {
+        if (isRecord(error) && error["code"] === "ENOENT") {
+            return "missing";
+        }
+        throw error;
     }
-    return entries.length === 0 ? "empty" : "nonempty";
 }
 
 /** 清空目录内容（保留目录本身）。 */
 async function emptyDir(dir: string): Promise<void> {
-    for (const entry of await readdir(dir)) {
-        await rm(path.join(dir, entry), { recursive: true, force: true });
+    const target = await realpath(dir);
+    if (path.dirname(target) !== (await realpath(process.cwd()))) {
+        throw new Error(`无法清空当前目录之外的目标：${dir}`);
+    }
+    for (const entry of await readdir(target)) {
+        await rm(path.join(target, entry), { recursive: true, force: true });
     }
 }
 
@@ -170,10 +179,22 @@ export async function scaffoldProject(
     dirName: string,
     overwrite = false,
     pm: PackageManager = "pnpm",
+    config: RenderConfigOptions = {},
 ): Promise<ScaffoldResult> {
     const name = validateProjectName(dirName);
     const packageName = derivePackageName(name);
     const dir = resolveTargetDir(name);
+
+    const toml = renderConfig(config);
+    const manifest = {
+        name: packageName,
+        version: "0.0.1",
+        private: true,
+        type: "module",
+        description: "Napuketto 机器人项目（Milky / Satori / OneBot 11 / KuroBot）",
+        scripts: { start: "napuketto" },
+        dependencies: { "@napuketto/cli": await cliVersionRange() },
+    };
 
     const status = await checkDirStatus(dir);
     if (status === "nonempty" && !overwrite) {
@@ -183,28 +204,21 @@ export async function scaffoldProject(
         await emptyDir(dir);
     }
 
-    const manifest = {
-        name: packageName,
-        version: "0.0.1",
-        private: true,
-        type: "module",
-        description: "Napuketto 机器人项目（OneBot 11）",
-        scripts: { start: "napuketto" },
-        dependencies: { "@napuketto/cli": await cliVersionRange() },
-    };
-
     await mkdir(dir, { recursive: true });
-    await writeFile(
-        path.join(dir, "package.json"),
-        `${JSON.stringify(manifest, null, 2)}\n`,
-        "utf8",
-    );
-    await writeFile(path.join(dir, "napuketto.toml"), renderConfig({ preset: "full" }), "utf8");
+    await writeFile(path.join(dir, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`, {
+        encoding: "utf8",
+        flag: "wx",
+    });
+    await writeFile(path.join(dir, CONFIG_FILE), toml, {
+        encoding: "utf8",
+        flag: "wx",
+        mode: 0o600,
+    });
 
     // yarn：写空 yarn.lock 隔离成独立项目（见函数 JSDoc）。yarn install 会重写
     // 该文件为真实锁文件；空文件只用于阻断向上探测，无运行时副作用。
     if (pm === "yarn") {
-        await writeFile(path.join(dir, "yarn.lock"), "", "utf8");
+        await writeFile(path.join(dir, "yarn.lock"), "", { flag: "wx" });
     }
 
     return { dir, packageName };

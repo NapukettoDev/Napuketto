@@ -15,6 +15,7 @@ import {
 } from "../apps/cli/src/config/schema.js";
 import {
     type ProtocolName,
+    qqInvalidReason,
     RESERVED_PLACEHOLDER_QINS,
     renderConfig,
 } from "../apps/cli/src/config/template.js";
@@ -209,6 +210,31 @@ describe("模板语法与配置校验", () => {
         expect(Object.keys(account ?? {}).sort()).toEqual(["enabled", "qq", protocol].sort());
     });
 
+    it("仅替换 KuroBot 的 URL，并将入站 Token 留在监听协议", () => {
+        const kurobotUrl = 'wss://kurobot.example/ws?value="$&"';
+        const text = renderConfig({
+            preset: "custom",
+            accounts: [
+                {
+                    qq: "10001",
+                    protocols: ["onebot11", "milky", "kurobot"],
+                    kurobotUrl,
+                    listenerToken: "fixture-listener-token",
+                },
+                { qq: "10002", protocols: ["kurobot"], token: "fixture-server-token" },
+            ],
+        });
+        const [first, second] = parseTemplate(text).accounts;
+        expect(first?.onebot11).toMatchObject({ token: "fixture-listener-token" });
+        expect(first?.milky).toMatchObject({ token: "fixture-listener-token" });
+        expect(first?.kurobot).toMatchObject({ url: kurobotUrl, token: "" });
+        expect(second?.kurobot).toMatchObject({
+            url: "ws://127.0.0.1:25580",
+            token: "fixture-server-token",
+        });
+        expect(text).toContain('# url = "ws://127.0.0.1:8081/ws"');
+    });
+
     it("按账号组合协议、enabled、host 和 token，并保留 TOML 字符串原值", () => {
         const token = '随机器生成的测试值 $& "quote" \\path\n\t';
         const text = renderConfig({
@@ -231,6 +257,23 @@ describe("模板语法与配置校验", () => {
             },
             { qq: "10002", enabled: false, milky: { host: "127.0.0.1" }, kurobot: {} },
         ]);
+    });
+});
+
+describe("共享 QQ 号校验", () => {
+    it.each(["10001", "12345678901"])("接受合法 QQ 号 %s", (qq) => {
+        expect(qqInvalidReason(qq)).toBeUndefined();
+    });
+
+    it.each(["", "1234", "123456789012", "10001\n", "-10001", "１０００１"])(
+        "拒绝非法格式 %j",
+        (qq) => {
+            expect(qqInvalidReason(qq)).toBe("format");
+        },
+    );
+
+    it.each(RESERVED_PLACEHOLDER_QINS)("拒绝模板占位值 %s", (qq) => {
+        expect(qqInvalidReason(qq)).toBe("placeholder");
     });
 });
 
