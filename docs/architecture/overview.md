@@ -49,7 +49,7 @@ create-napuketto
 
 @napuketto/kernel   无内部依赖（pino / smol-toml；控制台 pretty 格式自渲染）
 @napuketto/network  无内部依赖（hono / @hono/node-server / ws）
-@napuketto/media    无内部依赖（silk-wasm / file-type / image-size / execa）
+@napuketto/media    无内部依赖（silkr / file-type / image-size / execa）
 ```
 
 `@napuketto/loader` 对 kernel 是**运行期契约**而非编译期依赖：`package.json` 只依赖

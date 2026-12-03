@@ -3,18 +3,44 @@ import { MediaError } from "../types.js";
 
 /** SILK 默认采样率（Hz）。 */
 export const SILK_SAMPLE_RATE = 24_000;
+/** SILK 默认目标码率（bps），兼顾音乐语音音质与体积。 */
+export const SILK_DEFAULT_BIT_RATE = 48_000;
+export const SILK_MIN_BIT_RATE = 5_000;
+export const SILK_MAX_BIT_RATE = 100_000;
 export const MAX_AUDIO_SECONDS = 600;
 export const MAX_AUDIO_INPUT_BYTES: number = 32 * 1024 * 1024;
 
+export type SilkSampleRate = 8000 | 12000 | 16000 | 24000 | 32000 | 44100 | 48000;
+
 const SILK_FRAME_MS = 20;
 const SILK_HEADER = Buffer.from("#!SILK_V3");
-export const ENCODE_SAMPLE_RATES: ReadonlySet<number> = new Set([
+export const ENCODE_SAMPLE_RATES: ReadonlySet<SilkSampleRate> = new Set([
     8000, 12000, 16000, 24000, 32000, 44100, 48000,
 ]);
-export const DECODE_SAMPLE_RATES: ReadonlySet<number> = new Set([8000, 12000, 16000, 24000, 48000]);
+export const DECODE_SAMPLE_RATES: ReadonlySet<SilkSampleRate> = new Set([
+    8000, 12000, 16000, 24000, 48000,
+]);
 
-export function assertSampleRate(rate: number, allowed: ReadonlySet<number>): void {
-    if (!allowed.has(rate)) throw new MediaError(`不支持的音频采样率: ${rate}`);
+export function parseSampleRate(
+    rate: number,
+    allowed: ReadonlySet<SilkSampleRate>,
+): SilkSampleRate {
+    for (const candidate of allowed) {
+        if (candidate === rate) return candidate;
+    }
+    throw new MediaError(`不支持的音频采样率: ${rate}`);
+}
+
+export function assertSampleRate(rate: number, allowed: ReadonlySet<SilkSampleRate>): void {
+    parseSampleRate(rate, allowed);
+}
+
+export function assertBitRate(bitRate: number): void {
+    if (!Number.isInteger(bitRate) || bitRate < SILK_MIN_BIT_RATE || bitRate > SILK_MAX_BIT_RATE) {
+        throw new MediaError(
+            `不支持的音频码率: ${bitRate}（允许 ${SILK_MIN_BIT_RATE}–${SILK_MAX_BIT_RATE} bps）`,
+        );
+    }
 }
 
 export function assertAudioDuration(durationMs: number): void {

@@ -54,7 +54,7 @@
         "execa": "^10.2.1",
         "file-type": "^22.3.0",
         "image-size": "^2.2.0",
-        "silk-wasm": "^3.7.1"
+        "silkr": "^1.0.0"
     },
     "devDependencies": {
         "tsdown": "catalog:"

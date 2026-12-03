@@ -1,16 +1,17 @@
 /**
- * audio.ts 补漏测试（silk-wasm 真实 wasm 编解码 + execa mock，不依赖真实二进制）
+ * audio.ts 补漏测试（silkr 真实原生编解码 + execa mock，不依赖真实二进制）
  *
  * 基线 audio.test.ts 已锁定 encodePcmToSilk 的主分派；本文件补：
  * - decodeSilkToPcm / decodeSilkToWav / getSilkInfo 的成功路径与非 SILK 失败路径；
  * - decodeSilkToWav 的 WAV 头字节（采样率 / 声道 / 位深 / data 长度）与 outDir；
  * - encodePcmToSilk 的立体声 / float WAV / 无采样率 raw pcm → ffmpeg 归一化分支；
- * - 归一化临时文件清理与 ffmpeg 假成功（exit 0 无输出）路径。
+ * - 归一化临时文件清理、bitRate 选项校验与码率生效、ffmpeg 假成功（exit 0 无输出）路径。
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, normalize } from "node:path";
-import { encode, getDuration, isSilk } from "silk-wasm";
+import { encode, getDuration } from "silkr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { silkHeaderLength } from "../src/audio/silk-format.js";
 import {
     decodeSilkToPcm,
     decodeSilkToWav,
@@ -24,12 +25,16 @@ import { cleanupTempDir, makePcm, makeTempDir, makeWav, mockFfmpegChild } from "
 const { execaMock } = vi.hoisted(() => ({ execaMock: vi.fn() }));
 vi.mock("execa", () => ({ execa: execaMock }));
 
-/** 生成真实 SILK 夹具（silk-wasm 进程内 wasm，不经 ffmpeg）。 */
+/** 生成真实 SILK 夹具（silkr 进程内原生编码，不经 ffmpeg）。 */
 async function makeSilk(dir: string, name: string, seconds: number): Promise<string> {
-    const result = await encode(makePcm(seconds, 24000), 24000);
+    const data = await encode(makePcm(seconds, 24000), { sampleRate: 24000 });
     const path = join(dir, name);
-    writeFileSync(path, Buffer.from(result.data));
+    writeFileSync(path, data);
     return path;
+}
+
+function isSilk(buf: Buffer): boolean {
+    return silkHeaderLength(buf) > 0;
 }
 
 /** ffmpeg 归一化 mock：exit 0 并输出 2s PCM。 */
@@ -179,7 +184,7 @@ describe("getSilkInfo", () => {
         expect(info.sampleRate).toBe(24000);
     });
 
-    it("自定义采样率参数透出（silk-wasm 不暴露内部采样率）", async () => {
+    it("自定义采样率参数透出（SILK 容器不携带采样率）", async () => {
         const silk = await makeSilk(dir, "voice.silk", 1);
 
         const info = await getSilkInfo(silk, 48000);
@@ -294,10 +299,35 @@ describe("encodePcmToSilk 归一化分支", () => {
         expect(readFileSync(target, "utf8")).toBe("existing");
         const output = await encodePcmToSilk(input, 0, {
             outputPath: target,
-            maxOutputBytes: pcm.length + 4096,
+            maxOutputBytes: pcm.length + 8192,
         });
         expect(output).toBe(target);
         expect(isSilk(readFileSync(target))).toBe(true);
+    });
+
+    it("自定义 bitRate 生效，非法码率抛出 MediaError", async () => {
+        const input = join(dir, "tone.pcm");
+        writeFileSync(input, makePcm(2, 24000));
+        const lowPath = join(dir, "low.silk");
+        const highPath = join(dir, "high.silk");
+
+        await encodePcmToSilk(input, 24000, { outputPath: lowPath, bitRate: 24_000 });
+        await encodePcmToSilk(input, 24000, { outputPath: highPath, bitRate: 64_000 });
+
+        const lowBuf = readFileSync(lowPath);
+        const highBuf = readFileSync(highPath);
+        expect(isSilk(lowBuf)).toBe(true);
+        expect(isSilk(highBuf)).toBe(true);
+        expectDurationNear(getDuration(lowBuf), 2);
+        expectDurationNear(getDuration(highBuf), 2);
+        expect(highBuf.byteLength).toBeGreaterThan(lowBuf.byteLength);
+
+        await expect(
+            encodePcmToSilk(input, 24000, { outputPath: join(dir, "bad.silk"), bitRate: 1000 }),
+        ).rejects.toThrow(MediaError);
+        await expect(
+            encodePcmToSilk(input, 24000, { outputPath: join(dir, "bad.silk"), bitRate: 24_000.5 }),
+        ).rejects.toThrow(MediaError);
     });
 
     it("ffmpeg 假成功（exit 0 但未产出）→ 抛错（读临时 PCM ENOENT）", async () => {

@@ -1,30 +1,45 @@
 import { Worker } from "node:worker_threads";
 import { checkMediaSignal } from "../process.js";
 import { MediaError } from "../types.js";
+import type { SilkSampleRate } from "./silk-format.js";
 
 const MAX_SILK_WORK_MS = 30_000;
+
+export type SilkWorkerJob =
+    | {
+          mode: "encode";
+          data: Uint8Array;
+          sampleRate: SilkSampleRate;
+          bitRate: number;
+      }
+    | {
+          mode: "decode";
+          data: Uint8Array;
+          sampleRate: SilkSampleRate;
+      };
 
 export interface SilkResult {
     data: Uint8Array;
     duration: number;
 }
 
-/** silk-wasm 的 Promise 内部运行同步 WASM；取消时等待执行它的 Worker 退出。 */
-export async function runSilk(
-    mode: "encode" | "decode",
-    data: Buffer,
-    sampleRate: number,
-    signal?: AbortSignal,
-): Promise<SilkResult> {
+/** 在独立 Worker 中执行同步 silkr 编解码，以支持超时与取消强杀并等待 Worker 退出。 */
+export async function runSilk(job: SilkWorkerJob, signal?: AbortSignal): Promise<SilkResult> {
     checkMediaSignal(signal);
     const source = import.meta.url.endsWith(".ts");
+    const transferable =
+        job.data.buffer instanceof ArrayBuffer &&
+        job.data.byteOffset === 0 &&
+        job.data.byteLength === job.data.buffer.byteLength
+            ? [job.data.buffer]
+            : [];
     try {
         const worker = new Worker(
             new URL(source ? "../silk-worker.mts" : "./silk-worker.mjs", import.meta.url),
             {
                 execArgv: source ? ["--experimental-strip-types"] : [],
-                workerData: { mode, data, sampleRate },
-                transferList: data.buffer instanceof ArrayBuffer ? [data.buffer] : [],
+                workerData: job,
+                transferList: transferable,
             },
         );
         return await new Promise<SilkResult>((done, reject) => {

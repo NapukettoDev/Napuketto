@@ -3,7 +3,7 @@
 媒体编解码与识别。
 
 - **image** — 尺寸识别（image-size）+ 类型嗅探（file-type）
-- **audio** — silk 编解码（silk-wasm）
+- **audio** — silk 编解码（silkr）
 - **video** — ffmpeg 转码（execa）
 
 ## 约束

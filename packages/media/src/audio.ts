@@ -8,10 +8,14 @@ import {
 } from "./audio/pcm-normalizer.js";
 import {
     assertAudioDuration,
+    assertBitRate,
     assertSampleRate,
     DECODE_SAMPLE_RATES,
+    ENCODE_SAMPLE_RATES,
     MAX_AUDIO_INPUT_BYTES,
     MAX_AUDIO_SECONDS,
+    parseSampleRate,
+    SILK_DEFAULT_BIT_RATE,
     SILK_SAMPLE_RATE,
     silkDuration,
     silkHeaderLength,
@@ -34,26 +38,28 @@ import type {
 } from "./types.js";
 import { MediaError, MediaSizeLimitError, replaceExt } from "./types.js";
 
-export { MAX_AUDIO_INPUT_BYTES, MAX_AUDIO_SECONDS, SILK_SAMPLE_RATE } from "./audio/silk-format.js";
+export {
+    MAX_AUDIO_INPUT_BYTES,
+    MAX_AUDIO_SECONDS,
+    SILK_DEFAULT_BIT_RATE,
+    SILK_SAMPLE_RATE,
+} from "./audio/silk-format.js";
 
 async function decodeAudio(
     input: string,
     sampleRate: number,
     signal?: AbortSignal,
 ): Promise<SilkResult> {
-    assertSampleRate(sampleRate, DECODE_SAMPLE_RATES);
+    const rate = parseSampleRate(sampleRate, DECODE_SAMPLE_RATES);
     checkMediaSignal(signal);
     const source = await localMediaPath(input, MAX_AUDIO_INPUT_BYTES);
     const buffer = await readBoundedMediaFile(source, MAX_AUDIO_INPUT_BYTES, signal);
     const header = silkHeaderLength(buffer);
     if (header === 0) throw new MediaError(`不是有效的 SILK 文件: ${input}`);
     await silkDuration([buffer], header, signal);
-    const result = await runSilk("decode", buffer, sampleRate, signal);
+    const result = await runSilk({ mode: "decode", data: buffer, sampleRate: rate }, signal);
     assertAudioDuration(result.duration);
-    if (
-        result.data.byteLength === 0 ||
-        result.data.byteLength > MAX_AUDIO_SECONDS * sampleRate * 2
-    ) {
+    if (result.data.byteLength === 0 || result.data.byteLength > MAX_AUDIO_SECONDS * rate * 2) {
         throw new MediaError("解码 PCM 超出大小限制或为空");
     }
     return result;
@@ -102,6 +108,8 @@ export async function decodeSilkToWav(
 export interface SilkEncodeOptions extends MediaOutputOptions {
     /** 转码目标。指定时父目录须已存在，且由调用方控制。 */
     outputPath?: string | undefined;
+    /** 目标码率（bps，5000–100000），缺省 48000。 */
+    bitRate?: number | undefined;
     /** 归一化 PCM 清理后报告其实际写入量。 */
     onPcmWritten?: ((bytes: number) => void) | undefined;
 }
@@ -113,6 +121,8 @@ export async function encodePcmToSilk(
     options: SilkEncodeOptions = {},
 ): Promise<string> {
     const { signal, maxOutputBytes, onPcmWritten } = options;
+    const bitRate = options.bitRate ?? SILK_DEFAULT_BIT_RATE;
+    assertBitRate(bitRate);
     const limit = mediaOutputLimit(
         MAX_NORMALIZED_PCM_BYTES + MAX_AUDIO_INPUT_BYTES,
         maxOutputBytes,
@@ -136,7 +146,8 @@ export async function encodePcmToSilk(
             : await normalizeToPcm(source, dirname(silkPath), limit, signal);
     const pcmBytes = directRate === 0 ? data.byteLength : 0;
     if (pcmBytes > 0) onPcmWritten?.(pcmBytes);
-    const result = await runSilk("encode", data, directRate || SILK_SAMPLE_RATE, signal);
+    const encodeRate = parseSampleRate(directRate || SILK_SAMPLE_RATE, ENCODE_SAMPLE_RATES);
+    const result = await runSilk({ mode: "encode", data, sampleRate: encodeRate, bitRate }, signal);
     assertAudioDuration(result.duration);
     if (result.data.byteLength > Math.min(MAX_AUDIO_INPUT_BYTES, limit - pcmBytes)) {
         throw new MediaSizeLimitError("SILK 输出超出大小限制");

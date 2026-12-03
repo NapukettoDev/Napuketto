@@ -9,13 +9,13 @@
 ## 包职责与架构边界（ADR-011）
 
 ADR-011 否决了「媒体工具放进 kernel 或 common utils」：`ffmpeg`（外部进程）与
-`silk-wasm`（WASM）只有协议层的语音/视频收发需要，放进 kernel 会让所有宿主
+`silkr`（纯 Rust N-API 原生 SILK 编解码器）只有协议层的语音/视频收发需要，放进 kernel 会让所有宿主
 （包括只用登录 + 事件订阅的场景）被动加载媒体依赖，也让 kernel 的依赖面从
 「pino + smol-toml」膨胀成「编解码 + 子进程」。
 
 | 职责 | 实现主体 | 运行时依赖 |
 | :--- | :--- | :--- |
-| 音频 SILK 编解码（语音消息） | `audio.ts` | `silk-wasm`、`ffmpeg`（PATH） |
+| 音频 SILK 编解码（语音消息） | `audio.ts` | `silkr`、`ffmpeg`（PATH） |
 | 视频探测 / 转码 / 抽帧（视频消息与缩略图） | `video.ts` | `execa` + `ffmpeg` / `ffprobe`（PATH） |
 | 图片尺寸、文件类型（魔数）识别 | `image.ts` | `image-size`、`file-type` |
 | HTTP(S) 媒体下载 | `downloader.ts` / `public-download.ts` | Node 内建 `fetch`、HTTP(S)、DNS |
@@ -38,7 +38,7 @@ ADR-011 否决了「媒体工具放进 kernel 或 common utils」：`ffmpeg`（�
 
 | 文件 | 导出 | 职责 |
 | :--- | :--- | :--- |
-| `src/audio.ts` | `encodePcmToSilk`、`decodeSilkToPcm`、`decodeSilkToWav`、`getSilkInfo`、`SILK_SAMPLE_RATE` | SILK 编解码。QQ 语音 silk v3 固定 24000Hz 单声道：单声道 16-bit PCM WAV / 原始 `pcm_s16le` 直接交 `silk-wasm`；立体声、非 16-bit 或压缩编码（mp3/ogg/amr/flac…）先经 `ffmpeg` 归一化为 24000Hz 单声道 `pcm_s16le` 再编码 |
+| `src/audio.ts` | `encodePcmToSilk`、`decodeSilkToPcm`、`decodeSilkToWav`、`getSilkInfo`、`SILK_SAMPLE_RATE`、`SILK_DEFAULT_BIT_RATE` | SILK 编解码。QQ 语音 silk v3 固定 24000Hz 单声道：单声道 16-bit PCM WAV / 原始 `pcm_s16le` 直接交 `silkr`（默认 48 kbps、complexity 2、关闭 DTX、腾讯头，可通过 `bitRate` 覆盖）；立体声、非 16-bit 或压缩编码（mp3/ogg/amr/flac…）先经 `ffmpeg` 归一化为 24000Hz 单声道 `pcm_s16le` 再编码 |
 | `src/video.ts` | `transcodeVideo`、`getVideoInfo`、`extractVideoFrame` | 视频转码/缩放/帧率、解析 `ffprobe` JSON 取宽高与时长、抽首帧作缩略图（QQ 视频消息发送必需） |
 | `src/image.ts` | `getImageSize`、`detectFileType` | `image-size` 读缓冲区算宽高；`file-type` 按魔数识别类型（返回 `undefined` → `MediaError`） |
 | `src/downloader.ts` | `downloadUrl`、`downloadPublicUrl`、`inferExtension`、`DownloadUrlOptions`、`MediaOutboundPolicy` | 共享逐跳校验、流式落盘、超时（缺省 15s）、大小上限（缺省 30 MiB）和失败清理。创建目标目录，成功文件由调用方管理 |
@@ -46,7 +46,7 @@ ADR-011 否决了「媒体工具放进 kernel 或 common utils」：`ffmpeg`（�
 | `src/types.ts` | `ImageSize`、`FileTypeResult`、`AudioInfo`、`VideoInfo`、`DecodedAudio`、`TranscodeOptions`、`DecodeSilkToWavOptions`、`MediaError` | 跨模块公共类型与统一错误类 |
 | `src/index.ts` | 上述全部 | 公开包门面，只做 re-export |
 | `src/audio/` | — | 私有实现：SILK 帧扫描与限额、Worker 取消与退出等待、WAV 头与 PCM 块定位、PCM 归一化与安全写出 |
-| `src/silk-worker.mts` | — | 随包构建的私有 Worker 入口，执行同步 WASM 编解码 |
+| `src/silk-worker.mts` | — | 随包构建的私有 Worker 入口，执行同步 `silkr` 编解码以支持超时与取消强杀 |
 | `tests/audio.test.ts` | — | `audio.test.ts` 基线测试：锁定 `encodePcmToSilk` 的格式分派与 `MediaError` 失败路径；以 `vi.mock("execa")` 桩掉 `ffmpeg`，不依赖真实二进制 |
 
 ### 下载地址的归一化与兼容性
@@ -140,7 +140,7 @@ PCM 读入后先清除，再写 SILK。调用方可指定独占的 `outputPath`�
   `isolatedDeclarations`，tsdown 使用 Oxc 生成 `dist/index.d.mts`。
 - `exports` 的 `types` 和 `default` 分别指向声明和 ESM 入口。CJS 消费方通过
   Node.js 的 `require(esm)` 加载同一个 ESM 入口。
-- `execa`、`file-type`、`image-size` 和 `silk-wasm` 通过 `dependencies` 安装，
+- `execa`、`file-type`、`image-size` 和 `silkr` 通过 `dependencies` 安装，
   由 tsdown 保持 external。
 
 ## 测试布局
