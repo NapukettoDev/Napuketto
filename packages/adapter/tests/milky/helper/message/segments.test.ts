@@ -86,9 +86,15 @@ describe("canonicalToIncomingSegments：reply / 媒体 / 文件", () => {
         ]);
     });
 
-    it("reply：元信息未命中 → 全 0 兜底", () => {
+    it("reply：元信息未命中 → 回退 canonical msgSeq/senderUin，仍缺失则 0 兜底", () => {
         const out = canonicalToIncomingSegments([{ type: "reply", messageId: "ghost" }], ctx());
         expect(out[0]?.data).toMatchObject({ message_seq: 0, sender_id: 0, time: 0 });
+
+        const fallback = canonicalToIncomingSegments(
+            [{ type: "reply", messageId: "ghost", msgSeq: "42", senderUin: "20002" }],
+            ctx(),
+        );
+        expect(fallback[0]?.data).toMatchObject({ message_seq: 42, sender_id: 20002, time: 0 });
     });
 
     it("image：path 非空 resource_id=path；path 空 resource_id=url 兜底", () => {

@@ -149,7 +149,9 @@ export function canonicalToSegment(el: CanonicalElement): OB11MessageSegment | n
         case "file":
             return { type: "file", data: { file: el.name ?? el.path } };
         case "reply":
-            return { type: "reply", data: { id: el.messageId } };
+            return el.messageId === "" || el.messageId === "0"
+                ? null
+                : { type: "reply", data: { id: el.messageId } };
         case "forward":
             return { type: "forward", data: { id: el.messageIds[0] ?? "" } };
         case "json":

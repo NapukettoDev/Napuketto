@@ -69,6 +69,8 @@ describe("canonicalToSegment", () => {
             type: "reply",
             data: { id: "m1" },
         });
+        expect(canonicalToSegment({ type: "reply", messageId: "" })).toBeNull();
+        expect(canonicalToSegment({ type: "reply", messageId: "0" })).toBeNull();
         expect(canonicalToSegment({ type: "forward", messageIds: ["f1"] })).toEqual({
             type: "forward",
             data: { id: "f1" },

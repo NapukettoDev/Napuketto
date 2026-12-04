@@ -159,17 +159,28 @@ function atToIncoming(
     return { type: "mention", data: { user_id: userId, name: el.display ?? "" } };
 }
 
-/** canonical reply → reply 段（引用元信息经 ctx 回填，未命中全 0 兜底）。 */
+/** 正整数字符串解析（Milky message_seq 兜底用）。 */
+function toPositiveInt(raw: string | undefined): number | undefined {
+    if (raw === undefined || raw === "") {
+        return undefined;
+    }
+    const n = Number(raw);
+    return Number.isInteger(n) && n > 0 ? n : undefined;
+}
+
+/** canonical reply → reply 段（引用元信息经 ctx 回填，未命中时回退 canonical msgSeq/senderUin，仍无则 0 兜底）。 */
 function replyToIncoming(
     el: Extract<CanonicalElement, { type: "reply" }>,
     ctx: ReceiveSegmentContext,
 ): IncomingSegment {
     const meta = ctx.replyMeta?.get(el.messageId);
+    const fallbackSeq = toPositiveInt(el.msgSeq) ?? 0;
+    const fallbackSender = el.senderUin !== undefined ? (toUserId(el.senderUin) ?? 0) : 0;
     return {
         type: "reply",
         data: {
-            message_seq: meta?.messageSeq ?? 0,
-            sender_id: meta?.senderId ?? 0,
+            message_seq: meta?.messageSeq ?? fallbackSeq,
+            sender_id: meta?.senderId ?? fallbackSender,
             sender_name: null,
             time: meta?.time ?? 0,
             segments: [],

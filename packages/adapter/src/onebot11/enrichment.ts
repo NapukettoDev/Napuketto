@@ -5,7 +5,7 @@
  * 精华 message_id 反查等翻译前的异步查询在此完成，结果经 ctx 注入翻译。
  * 除 notice 路径（失败上抛 → 调用方丢弃整个事件，原语义）外查询均 fail-soft。
  */
-import type { RawMessage } from "@napuketto/kernel";
+import type { Peer, RawMessage } from "@napuketto/kernel";
 import { ChatType, errorMessage, toCanonicalElements } from "@napuketto/kernel";
 import { resolveUidToUinWithFallback } from "../internal/domain/uid-uin.js";
 import type { AdapterLoggerLike } from "../internal/infra/log.js";
@@ -61,10 +61,15 @@ export class Ob11Enrichment {
     /**
      * 消息事件翻译上下文（接收方向 ID 转换）。
      * at uid → 一次批量 uidToUin；群消息另查发送者角色（GroupCache 缓存优先，
-     * 失败回退缺省 member）；msgId → OB11 id 经 messageUnique 反查。
+     * 失败回退缺省 member）；reply 有效 NT msgId 经 MessageUnique.alloc 幂等登记，
+     * 缺失 msgId 但含 msgSeq 时 fail-soft 拉取近段 60 条历史反查并登记。
      */
     async messageContext(msg: RawMessage): Promise<ReceiveTranslateContext> {
-        const { atUids } = collectReceiveNeeds(toCanonicalElements(msg));
+        const peer: Peer = { chatType: msg.chatType, peerUid: msg.peerUid };
+        const { atUids, replyMsgIds, replyMsgSeqs } = collectReceiveNeeds(toCanonicalElements(msg));
+        for (const msgId of replyMsgIds) {
+            this.api.messageUnique.alloc(msgId, peer);
+        }
         let uidToUin: Map<string, string> | undefined;
         if (atUids.length > 0) {
             try {
@@ -80,6 +85,7 @@ export class Ob11Enrichment {
                 );
             }
         }
+        const replySeqToOb11Id = await this.resolveReplySeqs(peer, replyMsgSeqs);
         const senderRole =
             msg.chatType === ChatType.GROUP
                 ? await this.api.groupMemberRole(msg.peerUid, msg.senderUid)
@@ -87,8 +93,51 @@ export class Ob11Enrichment {
         return {
             ...(uidToUin !== undefined ? { uidToUin } : {}),
             ...(senderRole !== undefined ? { senderRole } : {}),
+            ...(replySeqToOb11Id !== undefined ? { replySeqToOb11Id } : {}),
             msgIdToOb11Id: (msgId) => this.api.messageUnique.getMessageId(msgId),
         };
+    }
+
+    /**
+     * reply 仅有 msgSeq 时，通过近段 60 条历史消息反查 NT msgId 并幂等分配 OB11 ID。
+     * fail-soft：拉取失败或未命中不阻塞消息事件上报，未命中项由翻译层跳过不发 `"0"`。
+     */
+    private async resolveReplySeqs(
+        peer: Peer,
+        replyMsgSeqs: string[],
+    ): Promise<Map<string, number> | undefined> {
+        if (replyMsgSeqs.length === 0) {
+            return undefined;
+        }
+        const msgs = await this.api.msgApi.fetchMessages(peer, { count: 60 }).catch((err) => {
+            this.calibLogger?.debug(
+                { peerUid: peer.peerUid, error: errorMessage(err) },
+                "ob11: reply seq 反查近段历史拉取失败",
+            );
+            return [];
+        });
+        if (msgs.length === 0) {
+            return undefined;
+        }
+        const pending = new Set(replyMsgSeqs);
+        const out = new Map<string, number>();
+        for (const m of msgs) {
+            if (!pending.has(m.msgSeq) || m.msgId === "" || m.msgId === "0") {
+                continue;
+            }
+            out.set(m.msgSeq, this.api.messageUnique.alloc(m.msgId, peer));
+            pending.delete(m.msgSeq);
+            if (pending.size === 0) {
+                break;
+            }
+        }
+        if (pending.size > 0) {
+            this.calibLogger?.debug(
+                { peerUid: peer.peerUid, missingSeqs: [...pending] },
+                "ob11: reply seq 未在近段历史命中",
+            );
+        }
+        return out.size > 0 ? out : undefined;
     }
 
     /** sysmsg 规则的 uid→uin 解析器（collectUids 声明才批量转换；失败/缺省恒 0）。 */

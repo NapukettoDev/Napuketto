@@ -81,7 +81,10 @@ export class MilkyInboundMessage {
         const ctx: ReceiveTranslateContext = { selfUin: this.deps.api.self.uin };
         await this.deps.enrich.fillMentionUids(elements, ctx);
         const replyIds = elements
-            .filter((el): el is Extract<CanonicalElement, { type: "reply" }> => el.type === "reply")
+            .filter(
+                (el): el is Extract<CanonicalElement, { type: "reply" }> =>
+                    el.type === "reply" && el.messageId !== "",
+            )
             .map((el) => el.messageId);
         const meta = this.deps.seqIndex.collectReplyMeta(replyIds);
         if (meta.size > 0) {

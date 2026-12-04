@@ -8,6 +8,7 @@
  * 锁定渲染：文本转义（& < >）、属性转义（& " < >）、无值属性、空元素自闭合、递归子元素。
  */
 import { describe, expect, it } from "vitest";
+import { canonicalToSatoriElements } from "../../../../src/satori/helper/element/canonical.js";
 import type { SatoriElement } from "../../../../src/satori/helper/element/element.js";
 import { parseElements, renderElements } from "../../../../src/satori/helper/element/element.js";
 import { parseContentToCanonical } from "../../../../src/satori/helper/element/element-convert.js";
@@ -19,6 +20,20 @@ it("构造函数等未知元素名按普通标签展开子节点", async () => {
             uinToUid: async () => new Map(),
         }),
     ).resolves.toEqual([{ type: "text", text: "正文" }]);
+});
+
+it("canonicalToSatoriElements 跳过空或 0 的 reply，保留有效 quote", async () => {
+    await expect(
+        canonicalToSatoriElements([
+            { type: "reply", messageId: "" },
+            { type: "reply", messageId: "0" },
+            { type: "reply", messageId: "74100001" },
+            { type: "text", text: "正文" },
+        ]),
+    ).resolves.toEqual([
+        { type: "quote", attrs: { id: "74100001" } },
+        { type: "text", text: "正文" },
+    ]);
 });
 
 it("属性允许任意合法键，未知或越界实体保留原文", () => {

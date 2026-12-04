@@ -236,16 +236,81 @@ function fileToCanonical(file: FileElement | null | undefined): CanonicalElement
     return { type: "file", path, name };
 }
 
-/** REPLY 元素 → canonical reply。 */
-function replyToCanonical(reply: ReplyElement | null | undefined): CanonicalElement {
+/** wrapper 对无效引用 ID / seq 的归零占位值。 */
+const REPLY_ID_ZERO = "0";
+
+/** 提取有效的引用标识（剔除 null / undefined / 空串 / 纯空白 / `"0"`）。 */
+function validReplyId(value: string | null | undefined): string | undefined {
+    const trimmed = value?.trim();
+    if (trimmed === undefined || trimmed === "" || trimmed === REPLY_ID_ZERO) {
+        return undefined;
+    }
+    return trimmed;
+}
+
+/**
+ * 从 RawMessage.records 中定位被引用的源消息：
+ *  - 优先按 replayMsgSeq 精确匹配 rec.msgSeq（且 rec.msgId 有效）；
+ *  - 无明确 seq 冲突且仅有单条记录时，兜底取 records[0]。
+ */
+function findReplyRecord(
+    records: RawMessage[] | null | undefined,
+    msgSeq: string | undefined,
+): RawMessage | undefined {
+    if (records == null || records.length === 0) {
+        return undefined;
+    }
+    if (msgSeq !== undefined) {
+        const matched = records.find(
+            (rec) => validReplyId(rec.msgSeq) === msgSeq && validReplyId(rec.msgId) !== undefined,
+        );
+        if (matched !== undefined) {
+            return matched;
+        }
+    }
+    if (records.length === 1) {
+        const only = records[0];
+        if (only !== undefined && validReplyId(only.msgId) !== undefined) {
+            const onlySeq = validReplyId(only.msgSeq);
+            if (msgSeq === undefined || onlySeq === undefined) {
+                return only;
+            }
+        }
+    }
+    return undefined;
+}
+
+/**
+ * REPLY 元素 → canonical reply。
+ *
+ * QQNT 实网入站引用消息的 `replayMsgId` 常为占位 `"0"`，按优先级回退：
+ * `replayMsgId` → `sourceMsgIdInRecords` → `records`（按 `replayMsgSeq` 匹配或单条兜底）→ `""`。
+ * 严禁把占位 `"0"` 当作有效 `messageId`；同时保留有效 `msgSeq` 供协议层兜底反查。
+ */
+function replyToCanonical(
+    reply: ReplyElement | null | undefined,
+    records?: RawMessage[] | null,
+): CanonicalElement {
     if (reply == null) {
         return { type: "reply", messageId: "" };
     }
+    const rawSeq = validReplyId(reply.replayMsgSeq);
+    const directId = validReplyId(reply.replayMsgId) ?? validReplyId(reply.sourceMsgIdInRecords);
+    const hitRecord = directId === undefined ? findReplyRecord(records, rawSeq) : undefined;
+    const messageId = directId ?? validReplyId(hitRecord?.msgId);
+    const recordSeq =
+        hitRecord !== undefined
+            ? validReplyId(hitRecord.msgSeq)
+            : messageId !== undefined
+              ? validReplyId(records?.find((rec) => validReplyId(rec.msgId) === messageId)?.msgSeq)
+              : undefined;
+    const msgSeq = rawSeq ?? recordSeq;
     const senderUid = emptyToUndefined(reply.senderUid);
-    const senderUin = emptyToUndefined(reply.senderUin);
+    const senderUin = validReplyId(reply.senderUin);
     return {
         type: "reply",
-        messageId: reply.replayMsgId ?? "",
+        messageId: messageId ?? "",
+        ...(msgSeq !== undefined ? { msgSeq } : {}),
         ...(senderUid !== undefined ? { senderUid } : {}),
         ...(senderUin !== undefined ? { senderUin } : {}),
     };
@@ -270,7 +335,7 @@ function arkToCanonical(
 }
 
 /** 单个 NT 元素 → canonical（接收方向，宽容：无法表达回 unknown，不抛错）。 */
-function toCanonicalElement(el: RawElement): CanonicalElement {
+function toCanonicalElement(el: RawElement, records?: RawMessage[] | null): CanonicalElement {
     switch (el.elementType) {
         case ElementType.TEXT:
             return textToCanonical(el.textElement);
@@ -285,7 +350,7 @@ function toCanonicalElement(el: RawElement): CanonicalElement {
         case ElementType.FILE:
             return fileToCanonical(el.fileElement);
         case ElementType.REPLY:
-            return replyToCanonical(el.replyElement);
+            return replyToCanonical(el.replyElement, records);
         case ElementType.ARK:
             return arkToCanonical(el.arkElement, el);
         default:
@@ -295,7 +360,7 @@ function toCanonicalElement(el: RawElement): CanonicalElement {
 
 /** NT RawMessage → canonical 元素（与 toSendElements 对称，接收方向）。 */
 export function toCanonicalElements(msg: RawMessage): CanonicalElement[] {
-    return msg.elements.map(toCanonicalElement);
+    return msg.elements.map((el) => toCanonicalElement(el, msg.records));
 }
 
 /**

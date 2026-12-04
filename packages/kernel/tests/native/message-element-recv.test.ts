@@ -327,6 +327,84 @@ describe("toCanonicalElements", () => {
         ]);
     });
 
+    it("REPLY：replayMsgId 为 0 时按 sourceMsgIdInRecords / records / replayMsgSeq 依次回退", () => {
+        // 1. replayMsgId="0" + sourceMsgIdInRecords 优先
+        expect(
+            toCanonicalElements(
+                makeMsg([
+                    {
+                        elementType: ElementType.REPLY,
+                        replyElement: {
+                            replayMsgId: "0",
+                            sourceMsgIdInRecords: "74100001",
+                            replayMsgSeq: "42",
+                            senderUin: "10001",
+                        },
+                    },
+                ]),
+            ),
+        ).toEqual([{ type: "reply", messageId: "74100001", msgSeq: "42", senderUin: "10001" }]);
+
+        // 2. 无 sourceMsgIdInRecords → 按 replayMsgSeq 在 records 中精准匹配
+        const withRecords = makeMsg([
+            {
+                elementType: ElementType.REPLY,
+                replyElement: {
+                    replayMsgId: "0",
+                    replayMsgSeq: "88",
+                },
+            },
+        ]);
+        withRecords.records = [
+            { ...makeMsg([]), msgId: "74100010", msgSeq: "87" },
+            { ...makeMsg([]), msgId: "74100011", msgSeq: "88" },
+        ];
+        expect(toCanonicalElements(withRecords)).toEqual([
+            { type: "reply", messageId: "74100011", msgSeq: "88" },
+        ]);
+
+        // 3. 无 replayMsgSeq 时单条 records 兜底，并补出 record 的 msgSeq
+        const withSingleRecord = makeMsg([
+            {
+                elementType: ElementType.REPLY,
+                replyElement: { replayMsgId: "0" },
+            },
+        ]);
+        withSingleRecord.records = [{ ...makeMsg([]), msgId: "74100020", msgSeq: "90" }];
+        expect(toCanonicalElements(withSingleRecord)).toEqual([
+            { type: "reply", messageId: "74100020", msgSeq: "90" },
+        ]);
+
+        // 4. replayMsgSeq 与单条 record 的 msgSeq 明确冲突时不错配
+        const mismatchRecord = makeMsg([
+            {
+                elementType: ElementType.REPLY,
+                replyElement: { replayMsgId: "0", replayMsgSeq: "99" },
+            },
+        ]);
+        mismatchRecord.records = [{ ...makeMsg([]), msgId: "74100021", msgSeq: "88" }];
+        expect(toCanonicalElements(mismatchRecord)).toEqual([
+            { type: "reply", messageId: "", msgSeq: "99" },
+        ]);
+
+        // 5. 彻底缺失有效 ID：绝不把占位 "0" 当作有效 messageId
+        expect(
+            toCanonicalElements(
+                makeMsg([
+                    {
+                        elementType: ElementType.REPLY,
+                        replyElement: {
+                            replayMsgId: "0",
+                            sourceMsgIdInRecords: "0",
+                            replayMsgSeq: "0",
+                            senderUin: "0",
+                        },
+                    },
+                ]),
+            ),
+        ).toEqual([{ type: "reply", messageId: "" }]);
+    });
+
     it("ARK bytesData → canonical json 原样透传（小程序卡片，2026-10-25）", () => {
         // B 站分享卡片实测形态：bytesData = 卡片 JSON 字符串
         const bytesData = JSON.stringify({

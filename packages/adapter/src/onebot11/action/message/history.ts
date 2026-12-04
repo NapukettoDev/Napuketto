@@ -77,12 +77,35 @@ async function fetchAndTranslateHistory(
     if (msgs.length === 0) {
         throw kernelError(`消息 ${messageSeq ?? "0"} 不存在`, "NOT_FOUND");
     }
-    // 收集全部消息 at uid → 一次批量 uidToUin → 上下文注入
+    // 收集全部消息 at uid → 一次批量 uidToUin；有效 reply msgId 幂等登记，
+    // 仅有 msgSeq 的 reply 在本批历史内反查并登记。
     const atUids = new Set<string>();
+    const replyMsgSeqs = new Set<string>();
+    const seqToMsgId = new Map<string, string>();
     for (const m of msgs) {
-        const { atUids: uids } = collectReceiveNeeds(toCanonicalElements(m));
+        if (m.msgSeq !== "" && m.msgSeq !== "0" && m.msgId !== "" && m.msgId !== "0") {
+            seqToMsgId.set(m.msgSeq, m.msgId);
+        }
+        const {
+            atUids: uids,
+            replyMsgIds,
+            replyMsgSeqs: seqs,
+        } = collectReceiveNeeds(toCanonicalElements(m));
         for (const u of uids) {
             atUids.add(u);
+        }
+        for (const id of replyMsgIds) {
+            deps.messageUnique.alloc(id, peer);
+        }
+        for (const seq of seqs) {
+            replyMsgSeqs.add(seq);
+        }
+    }
+    const replySeqToOb11Id = new Map<string, number>();
+    for (const seq of replyMsgSeqs) {
+        const hitMsgId = seqToMsgId.get(seq);
+        if (hitMsgId !== undefined) {
+            replySeqToOb11Id.set(seq, deps.messageUnique.alloc(hitMsgId, peer));
         }
     }
     let uidToUin: Map<string, string> | undefined;
@@ -99,6 +122,7 @@ async function fetchAndTranslateHistory(
     }
     const ctx: ReceiveTranslateContext = {
         ...(uidToUin !== undefined ? { uidToUin } : {}),
+        ...(replySeqToOb11Id.size > 0 ? { replySeqToOb11Id } : {}),
         msgIdToOb11Id: (m) => deps.messageUnique.getMessageId(m),
     };
     let senderRoles: Map<string, GroupSenderRole> | undefined;
@@ -138,9 +162,13 @@ export function createHistoryActions(api: OneBotApi): Ob11Action[] {
                     api.messageUnique,
                     api.msgApi,
                 );
-                // 收集 at uid → 批量 uidToUin → 上下文注入（at uid→uin、reply 映射）
+                // 收集 at uid → 批量 uidToUin；有效 reply msgId 幂等登记，确保下游 get_msg 可继续追踪
                 const elements = toCanonicalElements(msg);
-                const { atUids } = collectReceiveNeeds(elements);
+                const { atUids, replyMsgIds } = collectReceiveNeeds(elements);
+                const peer = { chatType: msg.chatType, peerUid: msg.peerUid };
+                for (const id of replyMsgIds) {
+                    api.messageUnique.alloc(id, peer);
+                }
                 let uidToUin: Map<string, string> | undefined;
                 if (atUids.length > 0) {
                     try {

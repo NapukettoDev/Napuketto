@@ -29,7 +29,14 @@ export type CanonicalElement =
           durationSec?: number;
       }
     | { type: "file"; path: string; name?: string; size?: number }
-    | { type: "reply"; messageId: string; senderUid?: string; senderUin?: string }
+    | {
+          type: "reply";
+          messageId: string;
+          /** 被引用消息的会话内 seq（原生 replayMsgSeq；messageId 缺失时供协议层兜底反查）。 */
+          msgSeq?: string;
+          senderUid?: string;
+          senderUin?: string;
+      }
     | { type: "forward"; messageIds: string[] }
     | { type: "json"; raw: unknown }
     | { type: "xml"; raw: unknown }

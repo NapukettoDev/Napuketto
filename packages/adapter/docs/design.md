@@ -150,6 +150,17 @@ QQ 原生富媒体、协议连接和 Webhook 由各自的业务规则处理。Ku
 
 - 收方向 ID 转换在边界批量：at uid→uin、reply NT msgId→OB11 id；群消息 `sender.role`
   查 GroupCache（失败回退 member），经 ctx 注入，翻译仍是纯函数（ADR-008）。
+- OB11 入站引用（`reply`）解析与降级策略：
+  - 若 canonical `reply` 含有效 NT `msgId`（非空且非 `"0"`），边界通过 `MessageUnique.alloc(msgId, peer)`
+    幂等分配 OB11 `message_id`（即使被引用消息早于本进程启动未入内存表，下游 `get_msg` 仍可反查）；
+  - 若 `messageId` 缺失但含有效 `msgSeq`，边界在实时入站链路 fail-soft 拉取近段 60 条历史消息按
+    `msgSeq` 反查 `msgId` 并幂等分配（失败或未命中不阻塞事件上报）；
+  - 若最终仍无法解析出有效消息 ID，`canonicalToSegment` 返回 `null` 跳过该 `reply` 段，绝不下发
+    `id: "0"` 或空串误导下游调用 `get_msg(0)`。
+  - `get_msg` / `get_group_msg_history` / `get_friend_msg_history` 同步对历史消息中的有效引用 `msgId`
+    做幂等分配。
+  - Milky 收向 `reply` 在 `seqIndex` 未命中时回退 canonical `msgSeq` / `senderUin`；Satori 收向无有效
+    `messageId` 的 `reply` 同样跳过不发空 `<quote>`。
 - 自身消息默认丢弃（`reportSelfMessage` 可开）；`messagePostFormat` 为 array / string
   决定 `message` 字段与 `raw_message` 的呈现。
 - request：GroupNotify type 1/5=invite、7=add，只推未处理（KUNHANDLE），flag=seq；

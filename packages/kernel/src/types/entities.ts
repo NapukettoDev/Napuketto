@@ -106,7 +106,10 @@ export interface FaceElement {
 
 /** 回复元素（引用消息）。 */
 export interface ReplyElement {
-    replayMsgId: string;
+    /** 被引用消息的 NT msgId（实网入站常为占位 `"0"`，真实 ID 见 sourceMsgIdInRecords / records）。 */
+    replayMsgId?: string | null;
+    /** 被引用消息在 RawMessage.records 中的真实 NT msgId（实网入站常用）。 */
+    sourceMsgIdInRecords?: string | null;
     replayMsgSeq?: string | null;
     replayMsgTime?: string | null;
     senderUid?: string | null;

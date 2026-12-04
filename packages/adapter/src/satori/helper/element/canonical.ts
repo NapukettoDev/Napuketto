@@ -91,7 +91,9 @@ function canonicalToSatori(
         case "file":
             return fileToSatori(el);
         case "reply":
-            return { type: "quote", attrs: { id: el.messageId } };
+            return el.messageId === "" || el.messageId === "0"
+                ? null
+                : { type: "quote", attrs: { id: el.messageId } };
         case "forward":
             return forwardToSatori(el);
         case "json":

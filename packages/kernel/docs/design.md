@@ -272,6 +272,19 @@ canonical `image`（`path`、可选 `size` / `mime`）经 `MsgApi.prepareImageEl
 
 裁决只进不改：等待层不动消息内容，置空只在 canonical 单点发生（四协议共用）。
 
+### 入站引用消息 ID 解析
+
+QQNT 实网入站引用消息中，`replyElement.replayMsgId` 常为占位 `"0"`，真实的被引用消息 ID 位于
+`replyElement.sourceMsgIdInRecords` 或 `RawMessage.records` 中。`native/message-codec.ts` 的
+`replyToCanonical` 按以下优先级提取有效 `messageId`（剔除空串、纯空白与 `"0"`）：
+
+1. `replyElement.replayMsgId`；
+2. `replyElement.sourceMsgIdInRecords`；
+3. `RawMessage.records`（优先按 `replayMsgSeq` 匹配 `rec.msgSeq`，仅在无明确 seq 冲突且单条记录时兜底取 `records[0].msgId`）；
+4. 以上均缺失时置空串 `""`，**严禁把占位 `"0"` 当作有效 `messageId`**。
+
+同时，canonical `reply` 按需保留有效 `msgSeq`（来自 `replayMsgSeq` 或命中的 `records` 条目），供协议层在 `messageId` 缺失或未入索引时兜底反查。
+
 ### listener 录制器
 
 `probe-listener.ts` 是探测工具而非运行路径：`NAPUKETTO_LISTENER_RECORD=1` 时由 loader
