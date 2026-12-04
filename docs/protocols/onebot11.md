@@ -10,6 +10,8 @@
 token = ""                    # 示例仅绑定本机回环，非回环监听须设置随机 token
 messagePostFormat = "array"   # array | string（CQ 码）
 heartbeatInterval = 3000      # meta 事件心跳；0 关闭
+reportSelfMessage = false     # 是否上报机器人自身消息
+groupUploadAsNotice = false   # 群文件是否额外转成 group_upload 通知
 
 [[accounts.onebot11.httpServers]]
 enabled = true
@@ -19,10 +21,11 @@ port = 3000
 [[accounts.onebot11.wsServers]]
 enabled = true
 port = 3001
+heartbeatInterval = 30000     # WS 探测心跳间隔（毫秒）
 ```
 
-另有 `httpPostUrls`（正向上报）与 `wsReverseUrls`（正向 WS 客户端），字段见
-`packages/adapter/src/onebot11/helper/config.ts`。OB11 始终装配；账号没写协议段时使用默认值
+另有 `httpPostUrls`（正向上报，支持 `timeoutMs`）、`wsReverseUrls`（正向 WS 客户端，支持 `heartbeatInterval` 与 `rejectUnauthorized`）与 `[accounts.onebot11.media]`（`outboundPolicy`、`localMediaRoots`、`messageBudget`），全量字段见
+`packages/adapter/src/onebot11/helper/config.ts` 与[配置指南](../guides/configuration.md#协议段)。OB11 始终装配；账号没写协议段时使用默认值
 （传输数组为空，不监听端口）。
 
 ## 传输
@@ -96,7 +99,7 @@ port = 3001
   `GroupCache` 判定，缓存缺失惰性回填；`message` 格式由 `messagePostFormat` 决定，
   `raw_message` 恒为 CQ 码；默认不上报机器人自己的消息。
 - **通知**：`group_upload`、`group_increase` / `group_decrease`、`group_admin`、
-  `group_ban`、`group_recall` / `friend_recall`、`friend_add`、`notify`（poke）、
+  `group_ban`、`group_card`、`group_recall` / `friend_recall`、`friend_add`、`notify`（poke）、
   `offline_file`、`group_essence`（列表 diff 为唯一发射路径）。
 - **请求**：群邀请/申请来自 `Group/onGroupNotifiesUpdated`；好友申请来自
   `Buddy/onBuddyReqChange`。群通知只推未处理项（`KUNHANDLE`）；好友申请只推**实时待处理**
@@ -138,4 +141,4 @@ port = 3001
   预处理 video；`file` / `forward` / `xml` 不走通用发送。
 - IPC 桥模式只启动接收链路（`subscribeOnly`），不装配 HTTP/WS、不起心跳、不广播 lifecycle。
 
-> 错误码、字段与边界实测见 [adapter evidence](../../packages/adapter/docs/evidence.md)。
+> 错误码、字段与边界实测见 [adapter 探针与样本](../../packages/adapter/docs/evidence/probes.md)。

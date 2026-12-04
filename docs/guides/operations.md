@@ -1,26 +1,21 @@
 # 运维与排障
 
 > 适用：单机自托管部署的启停、状态核对与故障定位。
-> 前置：已按 [配置与路径](configuration.md) 写好 `napuketto.toml`；下文 `<数据根>` 默认
-> `<项目根>/.napuketto`，`<账号目录>` 即 `<数据根>/<uin>`。
+> 前置：已按 [配置指南](configuration.md) 写好 `napuketto.toml`；环境变量与目录结构见
+> [environment.md](environment.md)。下文 `<数据根>` 默认 `<项目根>/.napuketto`，`<账号目录>` 即 `<数据根>/<uin>`。
 
-一个账号只允许一个宿主实例：QQ 原生层（MMKV、登录单例、数据库）以账号数据目录为锁，
-第二个实例会卡在 `loginService.initConfig` 之后或顶掉先启动者。兜底锁
-`<账号目录>/instance.lock`（pid、启动时间、命令行摘要）可接管已死或复用的 pid；旧锁无摘要时保守判占用，probe/E2E 前先停常驻实例。
-
-## Koishi 适配器依赖同步
-
-npm 发布任务成功后，`release.yml` 的 `notify-koishi` job 通知 Adapter-Koishi 重新检查五个
-`@napuketto/*` 包的 npm latest。发布 App 须同时安装到 Adapter-Koishi，通知只申请该仓库的
-`Contents: Write` 权限。通知失败可单独重跑该 job，或在 Adapter-Koishi 手动运行依赖同步。
+一个账号只允许一个宿主实例；实例锁（`<账号目录>/instance.lock`）与进程隔离机制见
+[runtime.md](../architecture/runtime.md#多账号与生命周期)。
 
 ## 操作步骤
 
-1. 查看状态：`napuketto status`；只看单账号用 `napuketto status -q <uin>`。
-2. 停止：`napuketto stop` 停 supervisor 与全部账号；`napuketto stop -q <uin>` 只停单账号。
-3. 重启：`napuketto restart` 全量；`napuketto restart -q <uin>` 单账号。detached 拉起，输出
+1. 查看状态：`napuketto status`（加 `--json` 输出 JSON）；只看单账号用 `napuketto status -q <uin>`。
+2. 诊断环境：`napuketto doctor`（加 `--json` 输出 JSON）检查配置、数据目录、QQ 文件与平台依赖。
+3. 查看日志：`napuketto logs` 查看日志（`-n <行数>` / `--lines`，`-f` / `--follow` 跟踪）。
+4. 停止：`napuketto stop` 停 supervisor 与全部账号；`napuketto stop -q <uin>` 只停单账号。
+5. 重启：`napuketto restart` 全量；`napuketto restart -q <uin>` 单账号。detached 拉起，输出
    不接当前终端；日志见 `<账号目录>/logs/` 与 `<账号目录>/napuketto-boot.log`。
-4. 改配置后先预检：`napuketto config validate`，退出码见下文。
+6. 改配置后先预检：`napuketto config validate`，退出码见下文。
 
 `stop -q` 后若 supervisor 仍在运行且 `autoRestart=true`，账号会被自动拉起；彻底停止请先 `napuketto stop`。
 
@@ -139,7 +134,7 @@ stdout/stderr 并过滤原生噪音（`isNativeNoiseLine`）；IPC 模式 stdout
 
 Linux 只有一条路线：标准 `node` + 最小 `.so` stub + 官方 ELF `wrapper.node`（`LD_PRELOAD=libnapuketto_stub.so:libgnutls.so.30`）。
 Wine 路径与其历史宿主开关已彻底删除（Linux 平台分支由 `process.platform` 判定）；机制见
-[loader 平台分支](../../packages/loader/docs/design.md#平台分支)。
+[loader 平台分支](../../packages/loader/docs/artifacts-and-platform.md#平台分支)。
 
 | 依赖 | 作用 | 缺失症状 |
 |---|---|---|
@@ -156,8 +151,7 @@ Ubuntu 24.04 的 gnutls 包名是 `libgnutls30t64`，Debian 12 是 `libgnutls30`
 - `dlopen` 报缺 `.so` → 按上表补齐系统库。
 - 仍失败 → `ldd <wrapper.node>` 对照上表的系统库补齐。
 
-`HOME` 与 `XDG_CONFIG_HOME` / `XDG_DATA_HOME` / `XDG_CACHE_HOME` / `XDG_STATE_HOME` 收敛到
-`<数据根>/home`（`NAPUKETTO_LINUX_HOME` 可覆盖，`XDG_RUNTIME_DIR` 不接管），崩溃记录在
+`HOME` 与 `XDG_*` 收敛机制见 [runtime.md](../architecture/runtime.md#登录与-session)；崩溃记录在
 `<数据根>/home/.config/QQ/crash_files/`。当前只承诺 `linux/amd64`；arm64 未做交付验证。
 
 ### 上线前检查

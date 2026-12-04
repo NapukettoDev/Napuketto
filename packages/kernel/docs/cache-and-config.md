@@ -1,0 +1,25 @@
+# @napuketto/kernel 缓存同步、配置原子保存与日志脱敏
+
+> 本页说明 `GroupCache`/`BuddyCache`/`EssenceListSync` 缓存同步语义、`ConfigBase` 原子保存并发边界及 `pino` 凭据脱敏契约。
+> 面向 `@napuketto/kernel` 贡献者；源码位置 `packages/kernel/src/runtime/cache/` 与 `packages/kernel/src/infra/`。
+
+## 缓存层与群精华同步（ADR-008 / ADR-028）
+
+- **只读消费原则**：`GroupCache`、`BuddyCache` 与 `EssenceListSync` 均按装配实例维护，由事件桥驱动主动更新；协议翻译层只读缓存、不在翻译函数里调 API。
+- **群缓存生命周期**：群缓存清空、退群与停用会使对应在途请求失去写回资格。群列表原生全量快照替换列表，增量快照合并；空列表初始化清理群与成员缓存。群列表刷新继续等待原生事件，调用返回的列表补写只在当前列表有效期内生效。详情与成员请求按群隔离，请求结束时只释放自己的在途记录；主动退群或原生全量列表移除都会使其失效。
+- **群精华列表同步（`runtime/cache/essence-cache.ts`）**：群精华列表缓存、首帧基线抑制与串行 diff 同步器（`EssenceListSync` / `diffEssenceList` / `narrowEssenceGroupArg`）归入 kernel 缓存层（ADR-028），adapter 只注入列表拉取与广播回调。每实例串行运行，等待队列最多 64 个群；同群等待任务合并，运行中的群至多追加一次拉取。队列满时丢弃新群触发、保留已排队任务与已有基线；停用清空等待任务与基线，退群清理对应群，失效任务不得写回或广播。
+
+## 配置原子保存与并发边界（`ConfigBase`）
+
+- `ConfigBase` 的 `load()` / `save()` 共用实例内 FIFO 队列，按调用顺序执行；`save(next)` 在调用时完成序列化与校验，保存独立快照，排队期间不读取调用方后续变更。
+- 只有 `rename` 成功后才发布内存值；失败保留上次提交值，调用方收到拒绝，队列继续执行。队列静止且没有外部写入时，`get()` 与最后成功提交的文件一致（seed `load` 恢复 seed 除外）。
+- 每次提交在目标同目录用唯一名称、`wx` 独占创建临时文件；POSIX 在写入敏感内容前设为 `0o600`（Windows 仍遵循 ACL）。写完并关闭文件后 `rename` 原子替换，失败清理本次拥有的临时文件，不触碰其他提交或历史遗留临时文件。
+- 首次 `load()` 缺文件时在当前队列操作内提交默认值，不递归调用 `save()`，并发保存不会被迟到的默认值覆盖。seed 的 `load()` 仅使用内存、不读写文件，显式 `save()` 仍会落盘。
+- **并发限制**：不同实例或进程间没有共享锁、版本检查或事务合并，最终文件由最后成功 `rename` 的写入决定；跨实例读改写须由调用方自行协调。保证针对正常运行期间的文件替换，不提供 `fsync` 掉电持久性。
+
+## 结构化日志凭据保护
+
+- `createLogger` 在 pino 完成序列化后、控制台格式化与文件分流前统一处理 JSON 记录。采用字段名集合与对象/数组遍历，覆盖配置账号数组、base、`child` / `setBindings`、错误自有字段及 `serializer` / `toJSON` 产物，不修改调用方对象。
+- 敏感字段名大小写不敏感：`token`、`access_token`、`authorization`、`cookie` / `cookies`、`set-cookie`、`password`、`secret`、`ticket`，以及 QQ 票据 `clientKey`、`skey`、`p_skey`、`csrf_token`、`bkn`、登录二维码 URL `qrcodeUrl` / `qr_code_url` / `qrcode_url`，命中后整个值替换为 `[Redacted]`。`LoggerOptions.redact` 作为附加规则，不能关闭内置字段保护。
+- `err` 使用 pino `errWithCause`，保留类型、message、stack、code 和结构化 cause，账号标识、端口、状态和重试等诊断字段保留。
+- **边界**：不解析自由文本、字符串化 JSON、URL 查询串或消息正文中的凭据；调用方必须把凭据放入命名字段，禁止插值到 message / stack。JSON 处理失败抛不含原文的类型化错误，禁止将原始记录作为兜底输出。

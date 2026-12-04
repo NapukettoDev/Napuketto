@@ -4,7 +4,7 @@
 >
 >
 >
-> 1. **按需读文档**：严禁开局通读所有文档。仅在修改具体包时读取对应包的 `packages/<pkg>/docs/design.md`；涉及跨包契约变更时才读 `docs/architecture/`。
+> 1. **按需读文档**：严禁开局通读所有文档。仅在修改具体包时读取对应包的 `packages/<pkg>/README.md` 与 `docs/`（apps 为 `apps/<app>/docs/design.md`）；涉及跨包契约变更时才读 `docs/architecture/`。
 > 2. **禁止全量刷屏**：日常验证优先用 `pnpm --filter <包名>` 针对单包执行。跑测试或检查必须精简输出（如 `vitest run <文件> --reporter=dot`），严禁无脑跑全量 `pnpm test` 把几百行 Pass 日志灌入上下文。
 
 ## 项目概览
@@ -39,7 +39,7 @@ Napuketto：基于 QQ NT 原生模块（`wrapper.node`）的自托管机器人�
 
 ## 开发工作流（省上下文模式）
 
-1. **设计先行**：写代码前先更新对应包 `docs/design.md`。**文档红线**：严禁向 `design.md` 追加带日期的进度记录或超过 15 行的 JSON 样本（实测数据写入同级 `docs/evidence.md`）。
+1. **设计先行**：写代码前先更新对应包 `docs/`。**文档红线**：严禁向设计文档追加带日期的进度记录或超过 15 行的 JSON 样本（实测数据写入 `docs/evidence/`）。
 2. **精准门禁命令**（严禁日常无脑跑全量 `pnpm test` 或 `test:coverage` / `test:health`；死代码与健康度仅按需手动审计，不作日常阻断）：
 
    ```

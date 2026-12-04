@@ -20,7 +20,7 @@ enabled = true
 port = 5501
 ```
 
-只有协议段非空才装配。全量字段与默认值见 `packages/adapter/src/satori/helper/config.ts`；
+只有协议段非空才装配。`[accounts.satori.media]` 支持 `outboundPolicy` 与 `localMediaRoots`（见[配置指南](../guides/configuration.md#远程媒体出站)）。全量字段与默认值见 `packages/adapter/src/satori/helper/config.ts`；
 实例级 `token` 可覆盖协议级。
 
 ## 传输

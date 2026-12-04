@@ -2,7 +2,7 @@
 
 > 与 OB11 / Satori / KuroBot 并行的第四个协议适配器，对齐 Milky 1.3.0（`get_impl_info` 上报
 > `milky_version = "1.3"`）。源码入口 `packages/adapter/src/milky/`，机制见
-> [adapter design](../../packages/adapter/docs/design.md)。
+> [adapter 协议实现](../../packages/adapter/docs/protocols-impl.md)。
 
 ## 配置方式
 
@@ -25,6 +25,7 @@ webhooks = []               # 额外推送地址，可多个
 - `webhooks[]` 每个地址各发一份 POST，请求头带 Bearer token，body 与 WS / SSE 推送同构。
 - `cacheDir` 是发送 `http(s)://` / `base64://` 媒体时的下载缓存目录；缺省不下载，
   远程媒体发送报参数错误。
+- `[accounts.milky.media]` 支持 `outboundPolicy`（默认 `public-only`，可选 `compat`）与 `localMediaRoots`，见[配置指南](../guides/configuration.md#远程媒体出站)。
 - 全量字段、类型与缺省值以 [`config.ts`](../../packages/adapter/src/milky/config.ts) 为准。
 
 HTTP 语义与错误码：
@@ -41,7 +42,7 @@ HTTP 语义与错误码：
 
 成功信封 `{ status: "ok", retcode: 0, data }`；失败信封
 `{ status: "failed", retcode, data: null, message }`。kernel 错误到 retcode 的映射在
-`action/error-map.ts`（`-400` 参数、`-403` 未登录，其余按错误类型取自定负数）。
+`action/base-action.ts`（`milkyErrorCodeMap`：`-400` 参数、`-403` 未登录，其余按错误类型取自定负数）。
 
 ## 传输
 

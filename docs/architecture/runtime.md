@@ -42,12 +42,12 @@ stub QQNT.dll（PATH 前置）/ libnapuketto_stub.so（LD_PRELOAD）
 
 单账号入口 `runSingleAccount`：
 
-1. 解析数据根（`--data-dir` > `NAPUKETTO_DATA` > `<项目根>/.napuketto`），得到账号目录
+1. 解析配置来源（`NAPUKETTO_CONFIG_JSON` > `--config` > `NAPUKETTO_CONFIG` > `<项目根>/napuketto.toml`）与数据根（`--data-dir` > `NAPUKETTO_DATA` > `<项目根>/.napuketto`），得到账号目录
    `<数据根>/<uin>`（未指定 `-q` 时为 `<数据根>/default`）。
 2. 定位 QQ 原生文件（见下文），得到 `wrapperPath` 与版本；预检实例锁，已被存活实例占用则
    快速失败并提示 PID。
 3. 解析 kernel / adapter / network 的 dist 入口，调 `launchSelfHost`；子进程 `cwd` 指向
-   数据根（QQ 原生层就绪前可能向 cwd 落盘），`NAPUKETTO_CONFIG` 指向全局配置。
+   数据根（QQ 原生层就绪前可能向 cwd 落盘），子进程环境透传 `NAPUKETTO_CONFIG_JSON` 或 `NAPUKETTO_CONFIG`。
 
 多账号 `runSupervisor` 读 `accounts`（或显式 `-q A -q B`），为每个启用账号 spawn 一个 boot
 进程；boot 退出且 `autoRestart=true` 时延迟重启。
@@ -112,7 +112,7 @@ stub QQNT.dll（PATH 前置）/ libnapuketto_stub.so（LD_PRELOAD）
    `HOME`/`XDG_*` 收敛到 `<数据根>/home`，管住 `libbugly` 崩溃文件等残余写入。
 2. 先 `connect()` 等 `onLoginConnected` 再留短暂缓冲；快速登录默认选第一个可用账号
    （`-q` / `NAPUKETTO_QUICK_UIN` 可指定），单步有超时兜底。
-3. 快速登录失败 → 二维码登录（`qrFallback`）：PNG 写 `cache/qrcode.png`，日志打印 URL，
+3. 快速登录失败 → 二维码登录（`qrFallback`）：PNG 写 `cache/qr/qrcode.png`，日志打印 URL，
    CLI 渲染二维码，IPC 经 `qr` 消息转发；`qrOnly` 跳过快速登录。
 
 登录成功后：构造 `sessionConfig`（`accountPath` 指 `nt_qq/global`，`downloadPath` 指其下
@@ -155,11 +155,11 @@ wrapper.node 原生回调
 
 ### 协议隔离
 
-`assemble-protocols` 为每个启用协议各建一个 `EventBroadcaster`（OB11 / Satori / Milky；
+`packages/loader/src/host/protocols/protocols.ts`（`startProtocols`）与 `assemble-ob11.ts` 为每个启用协议各建一个 `EventBroadcaster`（OB11 / Satori / Milky；
 Kurobot 是纯出向协议，无第三方接入门面，不需要广播器）。多协议同时启用也互不串台：OB11
 端口只有 `post_type` 信封，Satori 端口只有 `op/body` 信封。可选协议一律「账号协议段非空
 才装配」：未配置的不实例化、不订阅、不占端口。IPC 模式的 OB11 出口是独立链路
-（`ipc-ob11.ts` 自己的广播器 → `sendEvent("ob11", ...)`）。
+（`packages/loader/src/host/ipc/ob11-bridge.ts` 自己的广播器 → `sendEvent("ob11", ...)`）。
 
 OB11、Satori 与 Milky 从各账号协议段读取 `media.outboundPolicy`。IPC 动作桥将当前登录账号
 的 OB11 媒体段注入动态加载的 adapter，协议下载默认执行公网策略。

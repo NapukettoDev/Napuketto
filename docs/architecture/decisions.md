@@ -20,7 +20,7 @@
 | ADR-011 | `@napuketto/media` 严格解耦 | 媒体工具放进 kernel 或 common utils | kernel 不背 ffmpeg/silk 依赖，只被协议层消费 |
 | ADR-012 | `ConfigBase` 在 kernel；协议配置 schema 归各协议包 | 所有协议 schema 塞进 kernel | 协议语义属于协议包；kernel 只提供 TOML/JSON 读写与校验基类 |
 | ADR-013 | 协议适配器统一进 `@napuketto/adapter`（core + 各协议目录） | 每个协议一个平级包 | 生命周期/动作注册/配置框架只写一次，协议只做薄映射 |
-| ADR-014 | adapter 子路径导出（`.` / `./core` / `./onebot11` / `./satori` / `./kurobot`） | 单入口聚合全部协议 | 消费方只加载用到的协议；tree-shaking 友好；根入口保持轻量 |
+| ADR-014 | adapter 子路径导出（`.` / `./core` / `./onebot11` / `./satori` / `./kurobot` / `./milky`） | 单入口聚合全部协议 | 消费方只加载用到的协议；tree-shaking 友好；根入口保持轻量 |
 | ADR-015 | 多账号 = 多进程，cli 编排；kernel 无全局单例 | 单进程多账号 | wrapper 多 session 共存未验证；进程天然隔离；每进程一份运行时对象 |
 | ADR-016 | 数据目录按账号隔离；全局配置放项目根，协议配置内嵌账号段 | 数据/配置放程序目录或用户目录；独立 JSON 协议配置 | 程序目录可能只读；多账号目录天然分离；配置靠近项目便于管理 |
 | ADR-017 | `KernelError` 类型化错误 + 协议错误码映射表 | 各协议各写一套错误判断 | 错误分类集中在 kernel，协议层只做映射 |
@@ -32,7 +32,7 @@
 | ADR-023 | Koishi 适配器独立成仓 | 继续 submodule + 主仓 workspace 双身份 | submodule 只适合源码保密边界；独立发布单元需要自己的 lockfile/CI/版本节奏 |
 | ADR-024 | 自建宿主为唯一运行路线（标准 Node + stub `QQNT.dll`） | 注入 QQ 主进程 / utilityProcess worker / 载具激活 `cpp_impl` | 无 QQ 进程与 UI、内存可控、部署简单；登录→READY→收发→协议装配已全链路验证 |
 | ADR-025 | 新增 Milky 协议适配器（**已实现**，对齐 1.3.0），与 OB11/Satori/KuroBot 并行 | 用 Milky 替换 OB11；先全量迁移再保留双协议；参考/移植 GPL 系实现 | 语义天然对齐 kernel（消息段替代 CQ 码、原生 `message_seq`、`message_scene` 三值）；规范 MIT 且机读，实现成本低于 OB11；三家实现全 GPL（含 GPL-2.0-only 的 LLBot）→ 只读规范、不读源码。能力面见 `docs/protocols/milky.md` |
-| ADR-027 | Linux 只走**原生 ELF 自建宿主**（标准 Linux `node` + stub `.so` + `dlopen` 官方 Linux `wrapper.node`）；**Wine 退役** | 继续 Wine + Windows `node.exe` 作默认/回退；双路线长期并存 | ELF 全局符号表消除近百条 forwarder；去掉 Wine / Windows `node.exe` / `WINEPREFIX` / `Z:\` 路径转换；加载 / 登录 / 收发 / 富媒体 / 文件投递已全链路验证。详见 [loader 平台分支](../../packages/loader/docs/design.md#平台分支) |
+| ADR-027 | Linux 只走**原生 ELF 自建宿主**（标准 Linux `node` + stub `.so` + `dlopen` 官方 Linux `wrapper.node`）；**Wine 退役** | 继续 Wine + Windows `node.exe` 作默认/回退；双路线长期并存 | ELF 全局符号表消除近百条 forwarder；去掉 Wine / Windows `node.exe` / `WINEPREFIX` / `Z:\` 路径转换；加载 / 登录 / 收发 / 富媒体 / 文件投递已全链路验证。详见 [loader 平台分支](../../packages/loader/docs/artifacts-and-platform.md#平台分支) |
 | ADR-028 | 群精华列表缓存、首帧基线抑制与串行 diff 同步器（`EssenceListSync` / `diffEssenceList` / `narrowEssenceGroupArg`）归入 `@napuketto/kernel` 缓存层（`src/runtime/cache/essence-cache.ts`）；protobuf 树字段提取（`extractEssenceSetSysMsg`）保留在 `adapter/src/internal/domain/essence.ts` | 继续将有状态 `EssenceListSync` 放在 `adapter/src/internal/domain/`；或连同 `sysmsg` wire 解码一并塞入 `kernel` | 对齐 ADR-008（diff / baseline / 首帧抑制属 kernel 缓存层，adapter 不写缓存），同时遵守 adapter 文档的 `sysmsg` 解码/识别边界 |
 
 编号说明：本仓编号 001~025、027~028 连续（**026 / 030 属姊妹项目 KuroAdapter / KuroBridge**，
@@ -64,6 +64,6 @@
 ## 记录规则
 
 - 影响跨包契约、运行路线、许可证边界、发布方式的决定才记 ADR；单包实现细节写包内
-  `docs/design.md`。
+  `docs/`。
 - 新增条目只追加编号；被替代的条目保留并注明替代者，不删除历史编号。
 - 代码与 ADR 冲突时，先确认代码是否为有意变更：是则更新 ADR，否则修代码。

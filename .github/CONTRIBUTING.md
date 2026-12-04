@@ -12,8 +12,7 @@
 ## 提交前
 
 ```bash
-pnpm check    # biome + tsc
-pnpm test     # vitest 全量
+pnpm check    # biome + tsc + vitest (quiet)
 ```
 
 涉及发布包的改动加跑 `pnpm -r build`，并随提交写 `.changeset/<名字>.md`。
@@ -26,7 +25,7 @@ pnpm test     # vitest 全量
 
 PR 模板按领域拆（修复 / 特性 / 文档 / 依赖 / 重构与性能 / 发布），不会被自动带入；
 用 `gh pr create --template <文件名>` 或 compare URL 的 `?template=` 指定，清单见
-[开发指南](../docs/guides/development.md#pr-模板)。
+[发布与 PR 规范](../docs/guides/release.md#pr-模板)。
 
 ## 许可证
 

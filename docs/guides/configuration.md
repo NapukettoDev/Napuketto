@@ -1,7 +1,7 @@
-# 配置与路径
+# 配置文件与协议段
 
-> 本页说明 Napuketto 的全局配置、数据目录与运行环境变量。
-> 适用场景：首次部署、修改账号或协议端口、嵌入式宿主注入配置；前置是已安装 CLI。
+> 本页说明 `napuketto.toml` 的配置结构、字段约束与 `NAPUKETTO_CONFIG_JSON` 内联配置。
+> 适用场景：首次部署、修改账号或协议端口、嵌入式宿主注入配置；环境变量与数据目录布局见 [environment.md](environment.md)。
 
 ## 操作步骤
 
@@ -15,7 +15,7 @@
 默认位置为项目根 `napuketto.toml`，与数据根解耦。来源优先级：
 
 1. `NAPUKETTO_CONFIG_JSON`：内联 JSON 文本（最高优先级，见下节）。
-2. `NAPUKETTO_CONFIG`：显式配置文件路径。
+2. `--config <path>` / `NAPUKETTO_CONFIG`：显式配置文件路径。
 3. 项目根探测：入口模块向上找 `pnpm-workspace.yaml`；未命中则从 `cwd` 向上找
    `pnpm-workspace.yaml` 或 `package.json`，取根下 `napuketto.toml`。
 4. 数据根兜底：`<dataRoot>/napuketto.toml`。
@@ -26,35 +26,13 @@
 
 KuroBridge 等嵌入式宿主把整份配置作为 JSON 文本经环境变量传入，契约如下：
 
-- 与 `napuketto.toml` 同构：`dataDir` / `autoRestart` / `restartDelayMs` / `accounts[]` /
-  `log`，协议段仍嵌在账号内；共用同一校验器。
+- 与 `napuketto.toml` 同构：`dataDir` / `autoRestart` / `restartDelayMs` / `nativeMediaPatch` /
+  `accounts[]` / `log`，协议段仍嵌在账号内；共用同一校验器。
 - 生效时零 toml 落盘：不生成模板，不读、不写、不校验任何 toml，也不注入 `NAPUKETTO_CONFIG`。
 - 协议段热更新不可用：无文件可重读，装配使用启动时的配置。
 - 键名精确匹配；空串或纯空白视为未设置，回退文件形态。
 - Windows 单环境变量上限 32767 字符（约 32KB）；超限宿主应改用 `NAPUKETTO_CONFIG` 文件形态。
 - 校验失败均为 ConfigError（退出码 78），错误文案标注「内联配置」且不含 toml 路径。
-
-## 数据根
-
-数据根承载账号目录、日志、缓存、QQ 原生文件与运行时状态。优先级：
-
-1. CLI `--data-dir <dir>`。
-2. `NAPUKETTO_DATA` 环境变量（空串视为未设置）。
-3. `<项目根>/.napuketto`。
-4. 裸脚本场景（探测不到项目根）：用户主目录下 `.napuketto`。
-
-支持绝对路径、`~/` 前缀与相对启动目录的路径，消费端统一展开为绝对路径。
-
-布局（`<数据根>/`）：
-
-```text
-<uin>/                 # 每账号：config/、logs/、cache/、instance.lock、runtime.json
-                       # logs/ 内为 napuketto.log、loader.log；账号根下 napuketto-boot.log 为引导日志
-supervisor.json        # 多账号 supervisor 状态
-qq-files/<版本>/       # 解包后的 wrapper.node 与依赖缓存
-tmp/                   # 下载临时文件
-runtime/7zip/7zz       # Linux 7-Zip 缓存
-```
 
 ## 全局字段
 
@@ -63,6 +41,7 @@ runtime/7zip/7zz       # Linux 7-Zip 缓存
 | `dataDir` | string | `<项目根>/.napuketto` | 数据根，支持 `~` 与相对路径 |
 | `autoRestart` | boolean | `true` | supervisor 是否自动重启崩溃账号 |
 | `restartDelayMs` | 正整数 | `2000` | 重启延迟（毫秒） |
+| `nativeMediaPatch` | boolean | `true` | 是否启用原生收图补丁（`NAPUKETTO_DISABLE_MEDIA_PATCH=1` 可禁用） |
 | `accounts` | 数组 | 必填 | 至少一个账号，见「账号」 |
 
 ## 日志段
@@ -177,42 +156,6 @@ maxBytes = 125829120
 内联和嵌入配置使用同名 `media.messageBudget`。嵌入调用方可从 `@napuketto/adapter` 或
 `@napuketto/adapter/onebot11` 导入 `Ob11MessageMediaBudgetConfig` 与 `Ob11MessageMediaStats`，
 并通过 `onMessageMediaPrepared` 接收每次成功准备的统计。
-
-## 环境变量
-
-| 变量 | 作用 |
-|---|---|
-| `NAPUKETTO_CONFIG_JSON` | 内联配置 JSON（最高优先级） |
-| `NAPUKETTO_CONFIG` | 配置文件路径（显式覆盖） |
-| `NAPUKETTO_DATA` | 数据根 |
-| `NAPUKETTO_LOG_LEVEL` | 日志级别覆盖 |
-| `NAPUKETTO_LOG_FORMAT` | 输出格式覆盖 |
-| `NAPUKETTO_NO_BANNER` | `1`/`true` 关闭启动 banner |
-| `NAPUKETTO_LOG_COLORIZE` | 颜色开关（子进程传播） |
-| `NAPUKETTO_QQ_PATH` | 本机 QQ 安装路径 |
-| `NAPUKETTO_QQ_FILES` | QQ 文件根（含 `versions/`） |
-| `NAPUKETTO_QQ_URL` | QQ 安装包下载地址 |
-| `NAPUKETTO_STUB_DIR` | stub `QQNT.dll` 目录 |
-| `NAPUKETTO_LINUX_STUB` | Linux `.so` stub 路径 |
-| `NAPUKETTO_7Z_PATH` | 7-Zip 可执行文件 |
-| `NAPUKETTO_7Z_URL` | Linux 7zz 下载地址 |
-| `NAPUKETTO_WIN_NODE_PATH` | 非 Node 宿主用 `node.exe` |
-| `NAPUKETTO_QUICK_UIN` | 强制快速登录账号 |
-| `NAPUKETTO_QR_ONLY` | 强制扫码登录 |
-| `NAPUKETTO_SMOKE` | 启动后收发冒烟自检 |
-| `NAPUKETTO_SMOKE_PEER` | 冒烟自检对端 |
-| `NAPUKETTO_PROBE` | 运行时探测（诊断） |
-| `NAPUKETTO_DIAG` | `1`/`true` 启用 IPC 诊断动作（默认关闭，仅本地调试） |
-
-前缀唯一：只认规范前缀 `NAPUKETTO_*`。2026-11 前缀统一前的历史拼写不再被读取，也不会进入
-子进程（闭源 stub 硬编码的原生契约键除外）。`NAPUKETTO_KERNEL_ENTRY`、
-`NAPUKETTO_ADAPTER_ENTRY`、`NAPUKETTO_CFG_DIR`、`NAPUKETTO_IPC` 等由 CLI/loader 注入，
-正常部署不要手工设置。
-
-自建宿主子进程不再继承父进程全部环境变量：只透传平台运行变量、代理／证书、主配置、
-日志覆盖与上表控制标记。需要额外变量时用 `LaunchOptions.extraEnv` 显式传入；不要把凭据放进
-可继承环境。代理与私有 CA 使用 `HTTP(S)_PROXY` / `NO_PROXY`、`NODE_EXTRA_CA_CERTS` /
-`SSL_CERT_FILE` / `SSL_CERT_DIR`，这些会原样进入子进程。
 
 ## 验证与常见排障
 

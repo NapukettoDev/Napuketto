@@ -1,0 +1,35 @@
+# @napuketto/adapter 四协议内部实现机制
+
+> 本页说明 OneBot 11、Satori、KuroBot、Milky 在 `@napuketto/adapter` 内的事件管线、连接管理与传输装配实现细节。
+> 面向 `@napuketto/adapter` 贡献者；对外配置、动作与事件规格见根 [docs/protocols/](../../../docs/protocols/)。
+
+## OneBot 11 内部实现
+
+用户规格见 [onebot11.md](../../../docs/protocols/onebot11.md)；源码在 `src/onebot11/`（`action/` 按 message / group / friend / system 拆领域，错误码映射与 `resolveTargetPeer` / `fetchMsgById` 收在 `action/base-action.ts`）。
+
+- **事件与引用解析**：入站 `reply` 优先用有效 NT `msgId` 经 `MessageUnique.alloc` 幂等分配 OB11 `message_id`；缺失时若含有效 `msgSeq`，在实时链路 fail-soft 拉取近段 60 条历史消息按 `msgSeq` 反查；仍无有效 ID 时 `canonicalToSegment` 返回 `null` 跳过（绝不下发 `id: "0"`）。`get_msg` / 历史查询同步幂等分配。
+- **请求与去重**：群请求通过 `flag` 回传通知 `seq` 并附带 `doubt`，审批按指定队列查询（旧调用在两队列查找唯一待审项）。好友申请按 `processInboundBuddyReqs` 过滤已读/自己发起/历史积压，并用 `${friendUid}:${reqTime}` 去重（上限 512，跨 `reloadTransports` 保留）；`comment` 取 `extWords ?? words`。
+- **撤回与精华**：撤回保留灰条原生 ID 与 `seq`，仅同会话已登记原生 ID 复用 OB11 ID（否则 `message_id = 0`）。精华由 kernel `EssenceListSync` 列表 diff 为唯一发射路径，反查 `message_id` 后再次校验任务有效性。
+- **出站连接容错**：反向 WS 首连失败 via `internal/infra/outbound-open.ts` 仅 warn 并后台退避重连，不阻塞宿主启动；Webhook 由独立 `HttpClient` 按配置序号串行投递。
+
+## Satori 内部实现
+
+用户规格见 [satori.md](../../../docs/protocols/satori.md)；源码在 `src/satori/`。
+
+- **带内 WS 鉴权（`SatoriEventHub`）**：Satori 握手期无凭据，hub 接管 `wsServers` 的 `send`/`open`/`close`，仅向完成 `IDENTIFY` 且 `tokenEquals` 匹配的连接推送 `EVENT`（10s 未认证或失败关闭 `4004`，空 token 视为直接认证）。已认证连接使用 `sendWsText` 发送，超限终止该连接不重放；非登录事件 `login.sn` 固定 `0`。
+- **分页与游标**：`message.list` 沿已接线方向读取较早消息，排除锚点，默认 50 条、上限 100 条；仅当存在下一条不同消息时才返回 `prev` / `next`；不支持的方向返回参数错误。
+- **表态与媒体**：`reaction.create` / `reaction.delete` 委托 `MsgApi.setMsgEmojiLikeById` 精确查询 `msgSeq` 并写入表态（删除仅支持自己的表态）。
+
+## KuroBot 自建连接层
+
+用户规格见 [kurobot.md](../../../docs/protocols/kurobot.md)；源码在 `src/kurobot/`。
+
+- **独立连接（`KurobotConnection`）**：使用 Node 内置 `WebSocket`（不复用 `network.WsClient`，ADR-021），实现 `kurobridge-ws.v1` 子协议握手、每次 open 重发 `hello`、15s 应用层 ping 与 close-code（`1002`/`1008` 或 `hello_ack ok:false` 永久停止，其余 1s–60s 退避）重连。只向服务端发送 token，本地不新增校验路径。
+- **会话与 pending 映射**：命令与查询分别最多保留 256 个待回执请求（60s 失效，满表淘汰最早项），收到 `command_result` 按 UUID 找回群号渲染回群（超过 1500 UTF-16 码元截断）。纯出向协议不建 `EventBroadcaster`，收向订阅共用 `subscribeRawMessages`。
+
+## Milky 单端口传输
+
+用户规格见 [milky.md](../../../docs/protocols/milky.md)；源码在 `src/milky/`。
+
+- **单端口复用与优雅关停**：`HttpServer` 通过 `onRawRequest` 承接 `GET /event` SSE，通过 `onUpgrade` 承接同端口 WS 升级（非 `/event` 或禁用 WS 返回 `404`，鉴权失败 `401`，非法目标 `400`）。关停时先注销广播、取消 Webhook 并结束 `MilkyEventHub` 的 SSE/WS，再关闭 `HttpServer`（并发 `close` 去重幂等）。
+- **索引与空转**：接收链路维护双向 `seq ↔ msgId` 索引（FIFO 4096，未命中扫近段历史 60 条）与转发索引 `resId → 位置`。`enabled = false` 时完全空转，热更新停止后按新配置重建；WebHook 按配置序号记录失败，不打凭据与正文。

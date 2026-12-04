@@ -15,7 +15,7 @@
 - [ ] 文中命令 / 路径 / 包名逐条核对存在（`package.json` scripts、目录结构、CLI 子命令）
 - [ ] 相对链接与锚点人工核对可达（GitHub 按文件真实路径解析相对链接）
 - [ ] 改章节号或标题后，全仓检索并回改了引用它的其它文档
-- [ ] 遵守 [docs/README.md](../../docs/README.md) 的写作规范：`design.md` / `evidence.md` / `protocols` / `guides` 各用固定骨架，标题不写手工编号，除 `decisions.md` 外不写日期与进度
+- [ ] 遵守 [docs/README.md](../../docs/README.md) 的写作规范：各目录按主题拆分且遵循固定骨架，标题不写手工编号，除 `decisions.md` 外不写日期与进度
 - [ ] 改了代码或配置时加跑 `pnpm check`
 
 ## 4. changeset

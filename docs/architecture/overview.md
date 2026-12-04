@@ -1,7 +1,7 @@
 # 架构总览
 
 > 面向贡献者与 AI 代理：说明包拓扑、依赖方向、进程模型与分层红线。源码入口在
-> 各包 `docs/design.md`；运行细节见 [runtime.md](runtime.md)。
+> 各包 `README.md` 与 `docs/`；运行细节见 [runtime.md](runtime.md)。
 
 ## 项目定位
 
@@ -13,7 +13,7 @@ Napuketto 是基于 QQ NT 客户端原生模块（`wrapper.node`）的机器人�
   Wine（ADR-027，见 [decisions.md](decisions.md)）。
 - **多协议对外**：OneBot 11、Satori、Milky，另含 KuroBot 群服互通客户端。
 - **全自研**：pnpm monorepo + TypeScript + tsdown + biome + vitest；MIT 许可。
-- **单一配置**：项目根一份 `napuketto.toml`，账号内嵌协议段；账号必填。
+- **单一配置**：项目根一份 `napuketto.toml`（支持 `NAPUKETTO_CONFIG_JSON` 零落盘内联覆盖），账号必填，协议段内嵌在 `[[accounts]]` 下。
 
 **明确不做**：WebUI、插件系统、framework 模式（把本框架做成 QQNT 插件）、OneBot 12
 （规范过于模糊，已放弃）。功能范围 = 完整协议 + API 能力 − WebUI − 插件系统，且只做
@@ -38,7 +38,7 @@ Napuketto 是基于 QQ NT 客户端原生模块（`wrapper.node`）的机器人�
 
 ```
 create-napuketto
-  └─ @napuketto/cli
+  └─ @napuketto/cli（仅 devDependencies，脚手架读取其版本范围写入模板）
        ├─ @napuketto/adapter
        │    ├─ @napuketto/kernel
        │    ├─ @napuketto/network
@@ -103,7 +103,6 @@ CLI（单账号或 supervisor）
    载具层；业务层优先走官方 NAPI。逆向产物（RVA / Offset 表）不进公共仓库。
 7. **native 私有**：`packages/loader/native` 是私有 Git submodule，只分发编译后的 stub；
    公共仓库与 npm 包不包含逆向产物或腾讯二进制。
-8. **配置单一来源**：所有配置在 `<项目根>/napuketto.toml`，账号必填；可选协议没写协议段
-   即不启用（OB11 始终装配，缺段时传输为空、不监听端口）。
+8. **配置单一来源**：配置优先级为 `NAPUKETTO_CONFIG_JSON`（零落盘内联）> `--config` / `NAPUKETTO_CONFIG` > `<项目根>/napuketto.toml`。账号必填；可选协议没写协议段即不启用（OB11 始终装配，缺段时传输为空、不监听端口）。
 
 红线与当前决策的理由见 [decisions.md](decisions.md)。

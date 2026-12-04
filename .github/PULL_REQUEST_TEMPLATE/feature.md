@@ -4,7 +4,7 @@
 
 ## 1. 做什么 / 为什么
 
-<!-- 目标场景与动机：解决谁的什么问题。设计先行：写代码前先更新对应包的 docs/design.md，此处引用它。 -->
+<!-- 目标场景与动机：解决谁的什么问题。设计先行：写代码前先更新对应包的 docs/，此处引用它。 -->
 
 ## 2. 对外接口
 
@@ -27,7 +27,7 @@
 - [ ] `pnpm test` 全绿
 - [ ] `pnpm -r build` 通过
 - [ ] `pnpm exec fallow audit --base origin/main` 无新增问题
-- [ ] 新协议 / 新事件面在 `docs/protocols/` 或包 `docs/design.md` 有对应说明，且配置文档同步
+- [ ] 新协议 / 新事件面在 `docs/protocols/` 或包 `docs/` 有对应说明，且配置文档同步
 
 ## 5. changeset
 

@@ -5,14 +5,14 @@
 
 ## 定位
 
-KuroBot 是第三条协议，形态与其他两条不同：**纯出向 WS 客户端**，把 QQ 群消息送到
+KuroBot 是与 OB11 / Satori / Milky 并行的第四条协议，形态与其他三条不同：**纯出向 WS 客户端**，把 QQ 群消息送到
 Minecraft 服务端的 KuroBridge 插件，并把游戏事件渲染回 QQ 群。没有 HTTP 服务、没有事件
 广播器、没有第三方接入门面。
 
 - 协议名：`kurobridge-ws`；子协议：`kurobridge-ws.v1`；协议版本：`0.4.0`。
 - schema 为镜像实现，SSOT 是 KuroBridge 的 `bridge/protocol`；本仓用 golden 帧对表测试锁
   形状，将来可切换为真依赖。
-- 代码：`packages/adapter/src/kurobot/{adapter,connection,schema,translate,config}.ts`。
+- 代码：`packages/adapter/src/kurobot/`（含 `adapter.ts`、`connection.ts`、`config.ts`、`event-pipeline.ts`、`schema.ts`、`session.ts`、`translate.ts`、`types.ts`、`index.ts` 及 `inbound/{message,server-frames}.ts`）。
 
 ## 线格式
 
@@ -95,6 +95,7 @@ connecting → establishing（hello 已发，等 hello_ack）
 [accounts.kurobot]
 url = "ws://127.0.0.1:25580"
 # token = ""
+# client = "napuketto/<adapter 版本>"
 # commandPrefix = "/"
 # pingIntervalMs = 15000
 # chatTemplate = "[{player}] {content}"

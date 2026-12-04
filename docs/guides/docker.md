@@ -12,7 +12,7 @@
 entrypoint(sh) → setpriv node → CLI(supervisor) → 每账号 boot 进程 → 自建宿主 → dlopen wrapper.node
 ```
 
-- 配置仍是单个 `napuketto.toml`，数据根 `.napuketto/`（容器内 `/app/.napuketto`）；登录仍是扫码，二维码 PNG 在 `<数据根>/<uin>/cache/qrcode.png`。
+- 配置仍是单个 `napuketto.toml`，数据根 `.napuketto/`（容器内 `/app/.napuketto`）；登录仍是扫码，二维码 PNG 在 `<数据根>/<uin>/cache/qr/qrcode.png`。
 - 停容器 = `SIGTERM` → supervisor 停止全部账号 → 8s 兜底强杀（compose 给 30s）。
 - **镜像不内置腾讯二进制**：`wrapper.node` 由 loader 首启从官方 CDN 下载、解包进数据卷。
 
@@ -30,6 +30,7 @@ entrypoint(sh) → setpriv node → CLI(supervisor) → 每账号 boot 进程 �
 |---|---|
 | `Dockerfile` | 运行镜像定义 |
 | `docker-entrypoint.sh` | 入口：校验配置、降权 |
+| `install-cli.sh` | 镜像构建期安装并校验 `@napuketto/cli` tarball |
 | `compose.yaml` | 单机部署示例 |
 | `napuketto.toml.example` | 容器配置模板（`0.0.0.0`） |
 
@@ -50,7 +51,7 @@ curl -fsSL https://raw.githubusercontent.com/NapukettoDev/Napuketto/main/docker/
 1. 在 `napuketto.toml` 中填写 `qq` 和随机 `token`，把所需 HTTP、WS 监听的 `enabled` 改为 `true`，地址保持 `0.0.0.0`。
    （容器内的 `127.0.0.1` 是容器自己的回环，宿主机访问不到）。
 2. `docker compose up -d`，再用 `docker compose logs -f` 看首启进度。
-3. 扫码：终端里渲染 ANSI 二维码，或打开 `./.napuketto/<QQ号>/cache/qrcode.png`；过期时
+3. 扫码：终端里渲染 ANSI 二维码，或打开 `./.napuketto/<QQ号>/cache/qr/qrcode.png`；过期时
    `docker compose restart` 重新生成，无需重新下载 QQ 文件。
 
 ## 容器内路径布局
@@ -60,9 +61,17 @@ curl -fsSL https://raw.githubusercontent.com/NapukettoDev/Napuketto/main/docker/
 | 路径 | 内容 |
 |---|---|
 | `/app/napuketto.toml` | 配置文件（宿主机挂入） |
-| `<uin>/cache/qrcode.png` | 登录二维码 |
-| `<uin>/logs/` | kernel 与 loader 日志 |
+| `supervisor.json` | 多账号 supervisor 状态 |
+| `<uin>/cache/qr/qrcode.png` | 登录二维码 |
+| `<uin>/logs/` | `napuketto.log` 与 `loader.log` |
+| `<uin>/napuketto-boot.log` | 引导阶段纯文本日志 |
+| `<uin>/runtime.json` | 账号运行状态与退出码 |
+| `<uin>/instance.lock` | 账号实例锁 |
+| `<uin>/media-patch-status.json` | 原生收图补丁状态 |
+| `home/` | Linux 受管 `HOME` 与 `XDG_*` 目录 |
 | `qq-files/<版本>/` | 下载解包的 QQ 原生文件 |
+| `runtime/7zip/7zz` | 7-Zip 解包工具缓存 |
+| `tmp/` | 下载临时文件 |
 | `nt_qq/` | 登录态与业务数据（备份含它） |
 
 ## 首次启动链路
@@ -119,7 +128,7 @@ docker compose start
 示例版本的 SRI。已有可信的发布记录时，可直接把其中的 SRI 填给 `integrity`。
 
 ```bash
-version=0.10.2
+version=0.15.10
 integrity=$(npm view --registry https://registry.npmjs.org "@napuketto/cli@$version" dist.integrity)
 docker build --platform linux/amd64 --build-arg NAPUKETTO_VERSION="$version" --build-arg NAPUKETTO_INTEGRITY="$integrity" -t "napuketto:$version" docker/
 docker build --platform linux/amd64 --build-arg NAPUKETTO_VERSION="$version" --build-arg NAPUKETTO_INTEGRITY="$integrity" --build-arg WITH_FFMPEG=false -t "napuketto:$version-slim" docker/
