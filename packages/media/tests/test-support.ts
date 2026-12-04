@@ -78,11 +78,12 @@ export interface HttpStub {
 }
 
 /**
- * 起一个 127.0.0.1 临时 HTTP 桩（node:http）。
+ * 起一个绑定环回地址的临时 HTTP 桩（node:http）。
  * handler 抛错时按 500 兜底，避免未处理异常击穿测试进程。
  */
 export function listenHttp(
     handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>,
+    host: "127.0.0.1" | "::1" = "127.0.0.1",
 ): Promise<HttpStub> {
     return new Promise((resolve, reject) => {
         const server: Server = createServer((req, res) => {
@@ -97,7 +98,7 @@ export function listenHttp(
                 });
         });
         server.once("error", reject);
-        server.listen(0, "127.0.0.1", () => {
+        server.listen(0, host, () => {
             const addr = server.address();
             if (addr === null || typeof addr === "string") {
                 reject(new Error("未取得临时端口"));
@@ -105,7 +106,7 @@ export function listenHttp(
             }
             resolve({
                 port: addr.port,
-                url: `http://127.0.0.1:${addr.port}`,
+                url: `http://${host === "::1" ? "[::1]" : host}:${addr.port}`,
                 close: () =>
                     new Promise<void>((done) => {
                         server.closeAllConnections();

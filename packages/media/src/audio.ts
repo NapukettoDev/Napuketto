@@ -57,12 +57,15 @@ async function decodeAudio(
     const header = silkHeaderLength(buffer);
     if (header === 0) throw new MediaError(`不是有效的 SILK 文件: ${input}`);
     await silkDuration([buffer], header, signal);
-    const result = await runSilk({ mode: "decode", data: buffer, sampleRate: rate }, signal);
-    assertAudioDuration(result.duration);
-    if (result.data.byteLength === 0 || result.data.byteLength > MAX_AUDIO_SECONDS * rate * 2) {
-        throw new MediaError("解码 PCM 超出大小限制或为空");
-    }
-    return result;
+    return await runSilk(
+        {
+            mode: "decode",
+            data: buffer,
+            sampleRate: rate,
+            maxPcmBytes: MAX_AUDIO_SECONDS * rate * 2,
+        },
+        signal,
+    );
 }
 
 /** 解码 SILK 音频为 PCM（pcm_s16le）。 */

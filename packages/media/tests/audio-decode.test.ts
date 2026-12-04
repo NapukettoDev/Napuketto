@@ -7,7 +7,14 @@
  * - encodePcmToSilk 的立体声 / float WAV / 无采样率 raw pcm → ffmpeg 归一化分支；
  * - 归一化临时文件清理、bitRate 选项校验与码率生效、ffmpeg 假成功（exit 0 无输出）路径。
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    symlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { join, normalize } from "node:path";
 import { encode, getDuration } from "silkr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -256,6 +263,22 @@ describe("encodePcmToSilk 归一化分支", () => {
 
         expect(normalize(silk)).toBe(normalize(join(dir, "audiofile.silk")));
         expect(execaMock).not.toHaveBeenCalled();
+    });
+
+    it("输出父目录的符号链接指回输入时拒绝覆盖", async () => {
+        const sourceDir = join(dir, "source");
+        const alias = join(dir, "alias");
+        mkdirSync(sourceDir);
+        symlinkSync(sourceDir, alias, process.platform === "win32" ? "junction" : "dir");
+        const input = join(sourceDir, "voice.pcm");
+        const pcm = makePcm(0.04, SILK_SAMPLE_RATE);
+        writeFileSync(input, pcm);
+
+        await expect(
+            encodePcmToSilk(input, SILK_SAMPLE_RATE, { outputPath: join(alias, "voice.pcm") }),
+        ).rejects.toThrow("音频输出不能覆盖输入文件");
+        expect(readFileSync(input)).toEqual(pcm);
+        expect(readdirSync(sourceDir)).toEqual(["voice.pcm"]);
     });
 
     it("归一化成功后临时 PCM 文件被清理（.napuketto-* 不残留）", async () => {

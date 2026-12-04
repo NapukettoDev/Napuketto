@@ -6,11 +6,11 @@
  * inferExtension：Content-Type 优先（含参数与大小写）、URL 扩展名兜底、
  * 非法输入落 .bin。
  */
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { downloadUrl, inferExtension } from "../src/downloader.js";
+import { downloadPublicUrl, downloadUrl, inferExtension } from "../src/downloader.js";
 import { cleanupTempDir, type HttpStub, listenHttp, makeTempDir } from "./test-support.js";
 
 describe("downloadUrl", () => {
@@ -48,6 +48,49 @@ describe("downloadUrl", () => {
 
         expect(written).toBe(payload.length);
         expect(readFileSync(dest)).toEqual(payload);
+        if (process.platform !== "win32") expect(statSync(dest).mode & 0o077).toBe(0);
+    });
+
+    it("compat 通过 IPv6 环回下载并写盘", async () => {
+        const stub = await listenHttp((_req, res) => {
+            res.end("loopback");
+        }, "::1");
+        stubs.push(stub);
+        const dest = join(dir, "loopback.bin");
+        await expect(downloadUrl(stub.url, dest)).resolves.toBe(8);
+        expect(readFileSync(dest, "utf8")).toBe("loopback");
+    });
+
+    it.each([
+        ["maxBytes", NaN],
+        ["maxBytes", Infinity],
+        ["maxBytes", 0],
+        ["maxBytes", -1],
+        ["maxBytes", 1.5],
+        ["maxBytes", Number.MAX_SAFE_INTEGER + 1],
+        ["timeoutMs", NaN],
+        ["timeoutMs", Infinity],
+        ["timeoutMs", 0],
+        ["timeoutMs", -1],
+        ["timeoutMs", 1.5],
+        ["timeoutMs", 2_147_483_648],
+    ] as const)("两个入口在传输前拒绝无效的 %s=%s", async (key, value) => {
+        let requests = 0;
+        const stub = await serve((_req, res) => {
+            requests += 1;
+            res.end("ok");
+        });
+        const dest = join(dir, "existing.bin");
+        writeFileSync(dest, "previous");
+        for (const download of [downloadUrl, downloadPublicUrl]) {
+            await expect(download(stub.url, dest, { [key]: value })).rejects.toMatchObject({
+                name: "MediaError",
+                message: expect.stringContaining(key),
+            });
+        }
+        expect(requests).toBe(0);
+        expect(readFileSync(dest, "utf8")).toBe("previous");
+        expect(readdirSync(dir)).toEqual(["existing.bin"]);
     });
 
     it("302 重定向跟随，内容取自 Location 目标", async () => {
@@ -379,6 +422,13 @@ describe("downloadUrl 字面地址策略（fetch mock，不访问外网）", () 
         "[0:0:0:0:0:ffff:169.254.169.254]",
         "[::FFFF:A9FE:A9FE]",
         "[0:0:0:0:0:0:0:0]",
+        "[::2]",
+        "[::169.254.169.254]",
+        "[::ffff:0:a9fe:a9fe]",
+        "[0064:FF9B:0:0:0:0:169.254.169.254]",
+        "[64:ff9b::]",
+        "[2002:a9fe:a9fe::1]",
+        "[2002::1]",
         "[fe80:0:0:1::1]",
         "[febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff]",
         "[FF02:0:0:0:0:0:0:1]",
@@ -399,6 +449,12 @@ describe("downloadUrl 字面地址策略（fetch mock，不访问外网）", () 
         "[0:0:0:0:0:ffff:127.0.0.1]",
         "[0:0:0:0:0:FFFF:0808:0808]",
         "[0:0:0:0:0:0:0:1]",
+        "[::1]",
+        "[::192.168.1.1]",
+        "[::ffff:0:7f00:1]",
+        "[64:ff9b::192.168.1.1]",
+        "[2002:7f00:1::]",
+        "[2002:c0a8::]",
         "[fc00::1]",
         "[fe7f:ffff::1]",
         "[fec0::1]",
@@ -420,6 +476,7 @@ describe("downloadUrl 字面地址策略（fetch mock，不访问外网）", () 
         "http://[::ffff:a9fe:a9fe]/latest/meta-data/",
         "//[0:0:0:0:0:FFFF:A9FE:A9FE]/latest/meta-data/",
         "http://[::ffff:198.18.0.1]/media",
+        "http://[64:ff9b::169.254.169.254]/media",
     ])("重定向到 %s 在下一跳请求前拒绝，保留旧文件且无临时文件", async (location) => {
         const cancel = vi.fn();
         fetchStub.mockResolvedValueOnce(

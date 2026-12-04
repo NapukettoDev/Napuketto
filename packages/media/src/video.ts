@@ -10,6 +10,7 @@ import {
     localMediaPath,
     MAX_VIDEO_PIXELS,
     mediaOutputLimit,
+    mediaProcesses,
     mediaProcessOptions,
     readMediaPrefix,
     writeFfmpegOutput,
@@ -114,24 +115,23 @@ async function probeVideo(
 ): Promise<ProbedVideo> {
     checkMediaSignal(signal);
     try {
-        const result = await execa(
-            "ffprobe",
-            [
-                "-v",
-                "error",
-                ...FFPROBE_WORK_OPTIONS,
-                ...LOCAL_MEDIA_INPUT_OPTIONS,
-                "-select_streams",
-                "V:0",
-                ...(countPackets ? ["-count_packets"] : []),
-                "-show_entries",
-                "stream=width,height,codec_name,avg_frame_rate,r_frame_rate,nb_read_packets:stream_side_data=rotation:format=duration,format_name",
-                "-of",
-                "json",
-                "-i",
-                source,
-            ],
-            mediaProcessOptions(15_000, signal),
+        const args = [
+            "-v",
+            "error",
+            ...FFPROBE_WORK_OPTIONS,
+            ...LOCAL_MEDIA_INPUT_OPTIONS,
+            "-select_streams",
+            "V:0",
+            ...(countPackets ? ["-count_packets"] : []),
+            "-show_entries",
+            "stream=width,height,codec_name,avg_frame_rate,r_frame_rate,nb_read_packets:stream_side_data=rotation:format=duration,format_name",
+            "-of",
+            "json",
+            "-i",
+            source,
+        ];
+        const result = await mediaProcesses.run(signal, () =>
+            execa("ffprobe", args, mediaProcessOptions(15_000, signal)),
         );
         checkMediaSignal(signal);
         if (result.exitCode !== 0 || result.failed) {

@@ -17,6 +17,9 @@ function execute(input: SilkWorkerJob): SilkResult {
         return { data, duration: getDuration(data) };
     }
     const data = decodeSync(input.data, { sampleRate: input.sampleRate });
+    if (data.byteLength === 0 || data.byteLength > input.maxPcmBytes) {
+        throw new Error("解码 PCM 超出大小限制或为空");
+    }
     const duration = Math.round((data.byteLength / (input.sampleRate * 2)) * 1000);
     return { data, duration };
 }
