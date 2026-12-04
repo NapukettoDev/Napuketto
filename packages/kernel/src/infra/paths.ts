@@ -141,6 +141,25 @@ export function resolveConfigPath(opts: ConfigPathOptions = {}): string {
     return join(opts.dataRoot ?? resolveDataRoot(), MAIN_CONFIG_FILE);
 }
 
+/** 校验 account 是否为单段安全目录名（无 `/`, `\`, `..`, 控制字符，且不为 `.`）。 */
+function assertSafeAccountSegment(account: string): void {
+    if (
+        account === "." ||
+        account === ".." ||
+        account.includes("/") ||
+        account.includes("\\") ||
+        account.includes("..")
+    ) {
+        throw configError(`账号目录名非法: ${account}`);
+    }
+    for (let i = 0; i < account.length; i += 1) {
+        const code = account.charCodeAt(i);
+        if (code <= 0x1f || code === 0x7f) {
+            throw configError("账号目录名包含非法控制字符");
+        }
+    }
+}
+
 /**
  * 路径装配器：持有账号数据目录下的全部子目录。
  * 无全局单例（ADR-015 推论）——每账号每进程实例化一份。
@@ -161,7 +180,11 @@ export class PathWrapper {
         const root = resolveDataRoot(opts.dataRoot);
         this.root = root;
         if (opts.account) {
+            assertSafeAccountSegment(opts.account);
             this.accountDir = join(root, opts.account);
+            if (!isPathWithin(root, resolve(this.accountDir))) {
+                throw configError(`账号目录越出数据根边界: ${this.accountDir}`);
+            }
         } else {
             this.accountDir = root;
         }
@@ -170,10 +193,12 @@ export class PathWrapper {
         this.cacheDir = join(this.accountDir, "cache");
     }
 
-    /** 递归创建全部目录，启动装配时调用一次。 */
+    /** 递归创建全部目录，启动装配时调用一次（POSIX 上限制为 0o700）。 */
     ensure(): void {
+        const options =
+            process.platform === "win32" ? { recursive: true } : { recursive: true, mode: 0o700 };
         for (const dir of [this.configDir, this.logsDir, this.cacheDir]) {
-            mkdirSync(dir, { recursive: true });
+            mkdirSync(dir, options);
         }
     }
 

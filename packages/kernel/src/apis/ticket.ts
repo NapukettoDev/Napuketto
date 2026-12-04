@@ -15,6 +15,12 @@ import type {
 /** 跳转请求超时（毫秒）。 */
 const JUMP_TIMEOUT_MS = 10_000;
 
+/** 允许请求 cookie 的 QQ 域名白名单模式。 */
+const ALLOWED_COOKIE_DOMAIN_RE = /^(?:[a-z0-9-]+\.)*qq\.com$/i;
+
+/** 合法 QQ 号（纯数字且不以 0 开头）。 */
+const VALID_UIN_RE = /^[1-9]\d*$/;
+
 /** 票据 API：从 session 拿 ticket service，包装成语义化方法。 */
 export class TicketApi {
     private readonly service: NodeIKernelTicketService;
@@ -36,6 +42,12 @@ export class TicketApi {
 
     /** 获取指定域名的 cookies（get_cookies；uin 为机器人 QQ 号）。 */
     async getCookies(domain: string, uin: string): Promise<Record<string, string>> {
+        if (!ALLOWED_COOKIE_DOMAIN_RE.test(domain)) {
+            throw kernelError(`非法 cookie 域名: ${domain}`, "INVALID_PARAM");
+        }
+        if (!VALID_UIN_RE.test(uin)) {
+            throw kernelError(`非法 uin: ${uin}`, "INVALID_PARAM");
+        }
         const { clientKey } = await this.getClientKey();
         const u1 = `https://${domain}/${uin}/infocenter`;
         const jumpUrl =
@@ -86,9 +98,9 @@ function fetchJumpCookies(url: string): Promise<Record<string, string>> {
     });
 }
 
-/** 解析 set-cookie 头数组 → { name: value } dict。 */
-function parseSetCookieHeaders(raw: string[] | undefined): Record<string, string> {
-    const cookies: Record<string, string> = {};
+/** 解析 set-cookie 头数组 → { name: value } dict（null 原型防原型键碰撞）。 */
+export function parseSetCookieHeaders(raw: string[] | undefined): Record<string, string> {
+    const cookies: Record<string, string> = Object.create(null);
     if (raw === undefined) {
         return cookies;
     }

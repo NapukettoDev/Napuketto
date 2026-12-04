@@ -1,24 +1,19 @@
 /**
  * module-loader.ts：file:// 动态模块加载与导出面守卫的唯一实现。
  * loader 编译期不依赖 adapter / network / kernel，全部运行期 `import(file://…)`；本模块统一负责
- * URL 化（不用 pathToFileURL）、子路径入口替换、守卫收窄与报错文案，避免各调用点漂移。
+ * URL 化（pathToFileURL）、子路径入口替换、守卫收窄与报错文案，避免各调用点漂移。
  */
+import { pathToFileURL } from "node:url";
 import type { ProtocolKey } from "../../contract/constants.js";
 import { isAdapterCoreModule, isNetworkModule, isOb11Module } from "./module-guards.js";
 import type { AdapterCoreModuleLike, NetworkModuleLike, Ob11ModuleLike } from "./protocol-types.js";
 
-/** Windows 反斜杠（file:// URL 化时替换）。 */
-const BACKSLASH_RE = /\\/g;
-
 /** adapter 入口 index.mjs 后缀（子路径导出替换用）。 */
 const INDEX_MJS_RE = /index\.mjs$/;
 
-/**
- * file:// URL 化（Windows 反斜杠转正斜杠）。
- * ⚠️ 不用 pathToFileURL：既有产物契约与报错文案按这个形态断言，改动属行为变更。
- */
-function toFileUrl(p: string): string {
-    return `file://${p.replace(BACKSLASH_RE, "/")}`;
+/** 本地路径转规范 file:// URL（处理 Windows 盘符、空格、#/? 等特殊字符编码）。 */
+export function toFileUrl(p: string): string {
+    return pathToFileURL(p).href;
 }
 
 /** adapter 入口 index.mjs → 子路径入口（`core` = 配置框架，其余为协议键）。 */

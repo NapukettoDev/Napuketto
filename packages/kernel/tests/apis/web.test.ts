@@ -145,4 +145,12 @@ describe("群空间 WebApi HTTP 生命周期", () => {
         const { api } = await serve((_req, res) => res.end("[]"));
         await expect(api.getEssenceMsgList("123")).rejects.toMatchObject({ code: "INVALID_PARAM" });
     });
+
+    it("遇到 3xx 重定向时拒绝跟随并视为失败", async () => {
+        const { api, fetch } = await serve((_req, res) => {
+            res.writeHead(302, { Location: "https://example.invalid/steal-cookie" }).end();
+        });
+        await expect(api.getEssenceMsgList("123")).rejects.toMatchObject({ code: "UNKNOWN" });
+        expect(fetch.mock.calls[0]?.[1]?.redirect).toBe("error");
+    });
 });

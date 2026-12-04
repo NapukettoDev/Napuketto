@@ -5,13 +5,13 @@
  */
 
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import process from "node:process";
 import { errorMessage } from "../../infra/index.js";
+import { redactLogLine } from "../../infra/logging/log-redaction.js";
 import { getOwnProp, hasCallableProp, isCallable, isRecord } from "../../infra/type-guards.js";
 import type { WrapperContext } from "../wrapper/lifecycle.js";
 import { serialize } from "./probe-serialize.js";
-import { listMethods } from "./probe-utils.js";
+import { listMethods, resolveProbeOutputPath } from "./probe-utils.js";
 
 /** 录制事件（JSONL 一行）。 */
 export interface ListenerRecordEvent {
@@ -135,14 +135,17 @@ export function startListenerRecording(
     ctx: WrapperContext,
     file = "napuketto-listener-record.jsonl",
 ): ListenerRecordingResult {
-    const dir = process.env["NAPUKETTO_CFG_DIR"] ?? process.cwd();
-    mkdirSync(dir, { recursive: true });
-    const full = join(dir, file);
+    const { dir, full } = resolveProbeOutputPath(file, "listener 录制文件");
+    mkdirSync(
+        dir,
+        process.platform === "win32" ? { recursive: true } : { recursive: true, mode: 0o700 },
+    );
     // JSONL 语义：本次录制起全新文件（截断），此后逐行 append（崩溃保留断点）
-    writeFileSync(full, "", "utf8");
+    writeFileSync(full, "", { encoding: "utf8", mode: 0o600 });
     const emit = (record: ListenerRecordEvent): void => {
         try {
-            appendFileSync(full, `${JSON.stringify(record)}\n`, "utf8");
+            const redacted = redactLogLine(JSON.stringify(record));
+            appendFileSync(full, redacted, { encoding: "utf8", mode: 0o600 });
         } catch {
             // 落盘失败不中断录制（录制器是观测工具，不允许拖垮宿主）
         }

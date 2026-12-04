@@ -12,7 +12,7 @@ interface HostDiagnosticContext {
     session?: unknown;
     /** wrapper engine（initLog 等初始化方法验证）。 */
     engine?: unknown;
-    /** NodeQQNTWrapperUtil（原生 copyFile 验证富媒体文件放置）。 */
+    /** NodeQQNTWrapperUtil（只读方法面枚举）。 */
     util?: unknown;
 }
 
@@ -55,15 +55,13 @@ const ALLOWED_METHODS = {
     richMediaService: new Set([
         "downloadRichMediaInVisit",
         "downloadFileForFileUuid",
-        "downloadFileByUrl",
         "downloadFileForFileInfo",
         "downloadFile",
         "onlyDownloadFile",
-        "uploadRMFileWithoutMsg",
         "__methods",
     ]),
     flashTransferService: new Set(["getFileSetIdByCode", "__methods"]),
-    util: new Set(["copyFile", "__methods"]),
+    util: new Set(["__methods"]),
 } as const;
 
 /** 安全枚举方法名（own + 原型去重、去空、限长、限数量）。 */

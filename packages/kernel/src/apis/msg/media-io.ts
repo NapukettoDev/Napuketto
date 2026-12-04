@@ -4,16 +4,13 @@
  */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open, stat } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { kernelError } from "../../infra/index.js";
+import { assertRegularFile } from "../regular-file.js";
 
-/** 读文件 stat（富媒体发送预处理；文件不存在抛 INVALID_PARAM）。 */
+/** 读文件 stat（富媒体发送预处理；非普通文件或不存在抛 INVALID_PARAM）。 */
 export async function statFile(path: string, label = "图片"): Promise<{ size: number }> {
-    try {
-        return await stat(path);
-    } catch {
-        throw kernelError(`${label}文件不存在: ${path}`, "INVALID_PARAM");
-    }
+    return assertRegularFile(path, label);
 }
 
 /** 计算文件 md5（十六进制小写）。 */

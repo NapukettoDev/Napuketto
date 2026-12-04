@@ -4,20 +4,41 @@
  * 运行时下载到 <数据根>/runtime/win-node/，可被 NAPUKETTO_WIN_NODE_PATH 覆盖；Linux 不适用（直接跑系统 node）。
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
-import { copyFile, readdir, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import process from "node:process";
 import { downloadFile } from "../artifacts/download.js";
 import { extractInstaller } from "../artifacts/extract.js";
 import { resolveDataRoot } from "../shared/data-root.js";
+import { isRecord } from "../shared/type-guards.js";
 import { LINE_SPLIT } from "./linux-native.js";
 
 /** 目标 Windows node.exe 可执行文件名（zip 内）。 */
 const WIN_NODE_EXE = "node.exe";
 
+/** 缓存清单文件名（记录已验证的 version / exeSha256 / zipSha256）。 */
+const WIN_NODE_MANIFEST = "win-node-manifest.json";
+
+/** 严格版本号格式（拒绝路径穿越与任意后缀）。 */
+const NODE_VERSION_RE = /^v\d+\.\d+\.\d+$/;
+
+/** 64 位小写十六进制 SHA-256 格式。 */
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
 /** 运行时缓存子目录名（<数据根>/runtime/win-node/）。 */
 export const WIN_NODE_DIR_NAME = "win-node";
+
+/**
+ * 默认 Windows node 版本（latest v24，LTS 线；可被环境变量/参数覆盖）。
+ * 升级版本时必须同步更新 DEFAULT_WIN_NODE_ZIP_SHA256。
+ */
+export const DEFAULT_WIN_NODE_VERSION = "v24.16.0";
+
+/** 官方 nodejs.org/dist/v24.16.0/SHASUMS256.txt 中 node-v24.16.0-win-x64.zip 的 SHA-256。 */
+export const DEFAULT_WIN_NODE_ZIP_SHA256 =
+    "43749d78a28ff11a36cb279407bc13e79bcfb8670e7926e469018d31c2ec6453";
 
 /** Windows node.exe 定位结果。 */
 export interface WinNodeInfo {
@@ -27,14 +48,122 @@ export interface WinNodeInfo {
     version: string;
 }
 
+/** 缓存清单（用于复用缓存 node.exe 时校验完整性）。 */
+interface WinNodeManifest {
+    version: string;
+    exeSha256: string;
+    zipSha256: string;
+}
+
+/** ensureWinNode 依赖注入面（默认使用真实下载器与 7z 解压器）。 */
+export interface EnsureWinNodeDeps {
+    downloadFile?: typeof downloadFile;
+    extractInstaller?: typeof extractInstaller;
+}
+
+/** 严格校验 Node 版本号格式，拒绝路径穿越。 */
+export function assertValidNodeVersion(version: string): string {
+    if (!NODE_VERSION_RE.test(version)) {
+        throw new Error(`非法的 Node 版本号（需匹配 vX.Y.Z）: ${version}`);
+    }
+    return version;
+}
+
 /** 解析 nodejs.org zip URL（与 dist 目录命名一致）。 */
 export function nodeZipUrl(version: string): string {
-    return `https://nodejs.org/dist/${version}/node-${version}-win-x64.zip`;
+    const safeVersion = assertValidNodeVersion(version);
+    return `https://nodejs.org/dist/${safeVersion}/node-${safeVersion}-win-x64.zip`;
+}
+
+/** 解析并校验 Windows node.exe 下载地址（自定义 NAPUKETTO_WIN_NODE_URL 仅允许 https:）。 */
+export function resolveWinNodeUrl(
+    version: string,
+    rawUrl: string | undefined = process.env["NAPUKETTO_WIN_NODE_URL"],
+): string {
+    const candidate = rawUrl !== undefined && rawUrl !== "" ? rawUrl : nodeZipUrl(version);
+    const parsed = URL.parse(candidate);
+    if (parsed?.protocol !== "https:") {
+        throw new Error("NAPUKETTO_WIN_NODE_URL 必须是有效的 HTTPS 地址");
+    }
+    return parsed.href;
+}
+
+/** 计算文件 SHA-256（十六进制小写）。 */
+function sha256File(filePath: string): string {
+    return createHash("sha256").update(readFileSync(filePath)).digest("hex");
+}
+
+/** 读取并校验缓存清单（缺失或损坏返回 null）。 */
+function readWinNodeManifest(cacheDir: string): WinNodeManifest | null {
+    const manifestPath = join(cacheDir, WIN_NODE_MANIFEST);
+    if (!existsSync(manifestPath)) {
+        return null;
+    }
+    try {
+        const parsed: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
+        if (!isRecord(parsed)) {
+            return null;
+        }
+        const version = parsed["version"];
+        const exeSha256 = parsed["exeSha256"];
+        const zipSha256 = parsed["zipSha256"];
+        if (
+            typeof version !== "string" ||
+            typeof exeSha256 !== "string" ||
+            typeof zipSha256 !== "string" ||
+            !SHA256_HEX_RE.test(exeSha256) ||
+            !SHA256_HEX_RE.test(zipSha256)
+        ) {
+            return null;
+        }
+        return { version, exeSha256, zipSha256 };
+    } catch {
+        return null;
+    }
+}
+
+/** 原子写入缓存清单（写临时文件后 rename）。 */
+async function writeWinNodeManifest(cacheDir: string, manifest: WinNodeManifest): Promise<void> {
+    const stagingDir = await mkdtemp(join(cacheDir, ".manifest-"));
+    try {
+        const tmpFile = join(stagingDir, WIN_NODE_MANIFEST);
+        await writeFile(tmpFile, `${JSON.stringify(manifest, null, 2)}\n`, {
+            encoding: "utf8",
+            mode: 0o600,
+        });
+        await rename(tmpFile, join(cacheDir, WIN_NODE_MANIFEST));
+    } finally {
+        await rm(stagingDir, { recursive: true, force: true });
+    }
+}
+
+/** 校验缓存中的 node.exe 是否与清单及期望 zip 哈希匹配。 */
+function isCachedWinNodeValid(
+    cacheDir: string,
+    exePath: string,
+    version: string,
+    expectedZipSha256: string | undefined,
+): boolean {
+    if (!existsSync(exePath)) {
+        return false;
+    }
+    const manifest = readWinNodeManifest(cacheDir);
+    if (manifest === null || manifest.version !== version) {
+        return false;
+    }
+    if (expectedZipSha256 !== undefined && manifest.zipSha256 !== expectedZipSha256) {
+        return false;
+    }
+    try {
+        return sha256File(exePath) === manifest.exeSha256;
+    } catch {
+        return false;
+    }
 }
 
 /**
- * 确保 Windows 版 node.exe 就绪（下载 + 解压 + 缓存）。
- * 幂等：<数据根>/runtime/win-node/<version>/node.exe 已存在则直接返回。
+ * 确保 Windows 版 node.exe 就绪（下载 + SHA-256 校验 + 临时目录解压 + 原子落盘）。
+ * 幂等：<数据根>/runtime/win-node/<version>/node.exe 存在且通过清单哈希校验则直接返回。
  */
 export async function ensureWinNode(
     options: {
@@ -44,7 +173,10 @@ export async function ensureWinNode(
         version?: string;
         /** 显式 node.exe 路径（覆盖缓存逻辑，读 NAPUKETTO_WIN_NODE_PATH）。 */
         exePath?: string;
+        /** 期望 zip SHA-256（缺省在默认版本时使用官方内置哈希）。 */
+        expectedZipSha256?: string;
     } = {},
+    deps: EnsureWinNodeDeps = {},
 ): Promise<WinNodeInfo> {
     // 显式路径覆盖（NAPUKETTO_WIN_NODE_PATH / exePath 参数）
     const explicit = options.exePath ?? process.env["NAPUKETTO_WIN_NODE_PATH"];
@@ -52,24 +184,50 @@ export async function ensureWinNode(
         return { exePath: resolve(explicit), version: "explicit" };
     }
 
-    const version =
-        options.version ?? process.env["NAPUKETTO_WIN_NODE_VERSION"] ?? DEFAULT_WIN_NODE_VERSION;
+    const version = assertValidNodeVersion(
+        options.version ?? process.env["NAPUKETTO_WIN_NODE_VERSION"] ?? DEFAULT_WIN_NODE_VERSION,
+    );
+    const expectedZipSha256 =
+        options.expectedZipSha256 ??
+        (version === DEFAULT_WIN_NODE_VERSION ? DEFAULT_WIN_NODE_ZIP_SHA256 : undefined);
     const dataRoot = resolveDataRoot(options.dataRoot);
     const cacheDir = join(dataRoot, "runtime", WIN_NODE_DIR_NAME, version);
     const exePath = join(cacheDir, WIN_NODE_EXE);
-    if (existsSync(exePath)) {
+    if (isCachedWinNodeValid(cacheDir, exePath, version, expectedZipSha256)) {
         return { exePath, version };
     }
 
-    // 下载 zip + 解压（7z 直接支持 zip）
-    const zipPath = join(cacheDir, `node-${version}-win-x64.zip`);
-    const url = process.env["NAPUKETTO_WIN_NODE_URL"] ?? nodeZipUrl(version);
-    mkdirSync(cacheDir, { recursive: true });
+    const url = resolveWinNodeUrl(version);
+    const download = deps.downloadFile ?? downloadFile;
+    const extract = deps.extractInstaller ?? extractInstaller;
+
+    mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+    const stagingDir = await mkdtemp(join(cacheDir, ".download-"));
     try {
-        await downloadFile({ dest: zipPath, url });
-        await unzipNode(zipPath, cacheDir);
+        const zipPath = join(stagingDir, `node-${version}-win-x64.zip`);
+        const dl = await download({
+            dest: zipPath,
+            url,
+            ...(expectedZipSha256 !== undefined ? { expectedSha256: expectedZipSha256 } : {}),
+        });
+        const extractDir = join(stagingDir, "extract");
+        const stagedExe = await unzipNodeToStaging(zipPath, extractDir, extract);
+        const exeSha256 = sha256File(stagedExe);
+        try {
+            await rename(stagedExe, exePath);
+        } catch (err) {
+            // 并发实例可能已原子落盘同一文件，校验哈希一致即视为成功。
+            if (!existsSync(exePath) || sha256File(exePath) !== exeSha256) {
+                throw err;
+            }
+        }
+        await writeWinNodeManifest(cacheDir, {
+            version,
+            exeSha256,
+            zipSha256: dl.sha256,
+        });
     } finally {
-        await rm(zipPath, { force: true });
+        await rm(stagingDir, { recursive: true, force: true });
     }
     if (!existsSync(exePath)) {
         throw new Error(`解压后未找到 node.exe: ${exePath}`);
@@ -77,28 +235,24 @@ export async function ensureWinNode(
     return { exePath, version };
 }
 
-/** 解压 node zip（zip 内为 node-<version>-win-x64/ 目录，取其中 node.exe 移到缓存根）。 */
-async function unzipNode(zipPath: string, cacheDir: string): Promise<void> {
-    const tmpDir = join(cacheDir, "_zip");
-    await extractInstaller(zipPath, tmpDir);
-    // zip 顶层是 node-<version>-win-x64/，找其中 node.exe
-    const top = await readdir(tmpDir);
+/** 解压 node zip 到临时目录并返回其中 node.exe 路径。 */
+async function unzipNodeToStaging(
+    zipPath: string,
+    extractDir: string,
+    extract: typeof extractInstaller,
+): Promise<string> {
+    await extract(zipPath, extractDir);
+    const top = await readdir(extractDir);
     const nodeDir = top.find((n) => n.startsWith("node-"));
     const src =
-        nodeDir === undefined ? join(tmpDir, WIN_NODE_EXE) : join(tmpDir, nodeDir, WIN_NODE_EXE);
+        nodeDir === undefined
+            ? join(extractDir, WIN_NODE_EXE)
+            : join(extractDir, nodeDir, WIN_NODE_EXE);
     if (!existsSync(src)) {
         throw new Error(`node zip 解压后未找到 node.exe: ${src}`);
     }
-    await copyFile(src, join(cacheDir, WIN_NODE_EXE));
-    await rm(tmpDir, { recursive: true, force: true });
+    return src;
 }
-
-/**
- * 默认 Windows node 版本（latest v24，LTS 线；可被环境变量/参数覆盖）。
- * ⚠️ nodejs.org/dist 保留历史版本不会 404，但 pin 死旧 patch 收不到安全更新——
- * 升级 Windows node 时记得同步 bump 此常量（或经 NAPUKETTO_WIN_NODE_VERSION 覆盖）。
- */
-const DEFAULT_WIN_NODE_VERSION = "v24.16.0";
 
 /**
  * 解析宿主 node 可执行（win32）：标准 node 宿主直接用自身（返回 undefined，调用方

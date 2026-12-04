@@ -25,6 +25,14 @@ const SENSITIVE_KEYS = [
     "bkn",
     "qrcodeUrl",
     "qr_code_url",
+    "a2",
+    "d2",
+    "d2Key",
+    "pskey",
+    "pt4_token",
+    "superkey",
+    "pngBase64QrcodeData",
+    "pngBase64",
 ];
 
 /** 全部使用虚构凭据；不同位置给不同值，避免一次替换掩盖其他泄漏。 */
