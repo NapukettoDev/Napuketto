@@ -18,6 +18,7 @@ import type {
 } from "@napuketto/kernel";
 import { ChatType, errorMessage, type Peer } from "@napuketto/kernel";
 import type { MediaOutboundPolicy } from "@napuketto/media";
+import { resolveUidToUinBatch, resolveUinToUidBatch } from "../../internal/domain/uid-uin.js";
 import { bindLocalMediaRoots, exportQqMedia } from "../../internal/infra/local-media.js";
 import type { AdapterLoggerLike } from "../../internal/infra/log.js";
 import { MEDIA_TEMP_ROOT, MediaCache } from "../../internal/infra/media-cache.js";
@@ -32,8 +33,8 @@ export interface SatoriApiOptions {
     groupNotifyApi: GroupNotifyApi;
     friendApi: FriendApi;
     profileApi: ProfileApi;
-    /** 登录身份（login.get / READY logins 用）。 */
-    self: { uin: string; nickname: string };
+    /** 登录身份（login.get / READY logins / 自身 uin↔uid 快捷映射用）。 */
+    self: { uin: string; nickname: string; uid?: string | undefined };
     /** 媒体资源下载缓存目录（缺省为当前用户媒体临时根下的 satori 目录）。 */
     cacheDir?: string | undefined;
     mediaBaseDir?: string | undefined;
@@ -52,7 +53,7 @@ export class SatoriApi {
     readonly groupNotifyApi: GroupNotifyApi;
     readonly friendApi: FriendApi;
     readonly profileApi: ProfileApi;
-    readonly self: { uin: string; nickname: string };
+    readonly self: { uin: string; nickname: string; uid?: string | undefined };
     readonly selfUin: string;
     readonly cacheDir: string;
     readonly publishLocalAsset?: ((path: string) => Promise<string | undefined>) | undefined;
@@ -136,25 +137,25 @@ export class SatoriApi {
 
     /** uin → 私聊 Peer（uin→uid 转换；转换失败原样 uin 兜底）。 */
     private async toC2cPeer(uin: string): Promise<Peer> {
-        const map = await this.groupApi.uinToUid([uin]);
+        const map = await this.uinToUid([uin]);
         const uid = map.get(uin) ?? uin;
         return { chatType: ChatType.C2C, peerUid: uid };
     }
 
-    /** uin → uid（委托 groupApi；私聊发送 / at 目标用）。 */
+    /** uin → uid（带自身快捷路径，委托 groupApi；私聊发送 / at 目标用）。 */
     uinToUid(uins: string[]): Promise<Map<string, string>> {
-        return this.groupApi.uinToUid(uins);
+        return resolveUinToUidBatch(uins, this.self, (batch) => this.groupApi.uinToUid(batch));
     }
 
-    /** uid → uin（委托 groupApi；收方向 at / 用户 ID 用）。 */
+    /** uid → uin（带自身快捷路径，委托 groupApi；收方向 at / 用户 ID 用）。 */
     uidToUin(uids: string[]): Promise<Map<string, string>> {
-        return this.groupApi.uidToUin(uids);
+        return resolveUidToUinBatch(uids, this.self, (batch) => this.groupApi.uidToUin(batch));
     }
 
     /** 发方向元素转换依赖（at uin→uid + 资源下载目录）。 */
     toCanonicalDeps(): SatoriToCanonicalDeps {
         return {
-            uinToUid: (uins) => this.groupApi.uinToUid(uins),
+            uinToUid: (uins) => this.uinToUid(uins),
             cacheDir: this.cacheDir,
             outboundPolicy: this.getMediaOutboundPolicy?.(),
             localMediaRoots: this.getLocalMediaRoots?.(),

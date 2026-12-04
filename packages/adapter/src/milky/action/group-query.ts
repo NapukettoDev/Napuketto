@@ -7,6 +7,7 @@
 import type { GroupBulletin, GroupMember } from "@napuketto/kernel";
 import { errorMessage, kernelError } from "@napuketto/kernel";
 import { z } from "zod";
+import { resolveGroupMemberByUin } from "../../internal/domain/group-member.js";
 import type { MilkyApi } from "../api.js";
 import { toGroupEntity, toGroupMemberEntity } from "../helper/message/entities.js";
 import type {
@@ -68,12 +69,18 @@ export function createGroupQueryActions(api: MilkyApi): MilkyAction[] {
                 user_id: number;
                 no_cache?: boolean | null | undefined;
             }): Promise<GetGroupMemberInfoOutput> => {
-                const member = await memberOf(api, payload.group_id, payload.user_id);
+                const member = await memberOf(
+                    api,
+                    payload.group_id,
+                    payload.user_id,
+                    payload.no_cache === true,
+                );
+                const targetUin = String(payload.user_id);
                 return {
                     member: toGroupMemberEntity(
                         member,
                         String(payload.group_id),
-                        String(payload.user_id),
+                        member.uin !== "" ? member.uin : targetUin,
                     ),
                 };
             },
@@ -104,31 +111,30 @@ async function membersOf(api: MilkyApi, groupCode: string): Promise<GroupMember[
     return await api.groupApi.getGroupMemberList(groupCode, true);
 }
 
-/** 成员单查（user_id = uin；缓存路径经 uid，直查路径按 uin 匹配）。 */
-async function memberOf(api: MilkyApi, groupId: number, userId: number): Promise<GroupMember> {
+/** 成员单查（user_id = uin；自身快捷路径 → uinToUid 查缓存/API → 群成员列表按 uin 匹配）。 */
+async function memberOf(
+    api: MilkyApi,
+    groupId: number,
+    userId: number,
+    noCache: boolean,
+): Promise<GroupMember> {
     const groupCode = String(groupId);
     const uin = String(userId);
-    if (api.groupCache !== undefined) {
-        const uid = await api.resolveUidFromUin(userId).catch((err) => {
-            // uin→uid 失败退 uin 查缓存（大概率 NOT_FOUND，debug 留痕）
-            api.logger?.debug(
-                { group: groupCode, uin, error: errorMessage(err) },
-                "milky: 成员 uin→uid 失败，退用 uin 查缓存",
-            );
-            return uin;
-        });
-        const member = await api.groupCache.getMember(groupCode, uid);
-        if (member === undefined) {
-            throw kernelError(`成员 ${uin} 不在群 ${groupCode}`, "NOT_FOUND");
-        }
-        return member;
-    }
-    const list = await api.groupApi.getGroupMemberList(groupCode, true);
-    const hit = list.find((m) => m.uin === uin);
-    if (hit === undefined) {
+    const member = await resolveGroupMemberByUin(
+        {
+            groupApi: api.groupApi,
+            groupCache: api.groupCache,
+            uinToUid: (uins) => api.uinToUid(uins),
+            self: api.self,
+            logger: api.logger,
+            scope: "milky",
+        },
+        { groupCode, uin, noCache },
+    );
+    if (member === undefined) {
         throw kernelError(`成员 ${uin} 不在群 ${groupCode}`, "NOT_FOUND");
     }
-    return hit;
+    return member;
 }
 
 /** GroupBulletin → 群公告实体（senderUid → uin 反查；无源字段兜底，待校准）。 */

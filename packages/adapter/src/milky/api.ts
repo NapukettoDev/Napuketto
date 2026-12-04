@@ -24,6 +24,7 @@ import type {
 import { ChatType, errorMessage, kernelError } from "@napuketto/kernel";
 import type { MediaOutboundPolicy } from "@napuketto/media";
 import { toUnixSeconds } from "../internal/domain/raw-message.js";
+import { resolveUidToUinBatch, resolveUinToUidBatch } from "../internal/domain/uid-uin.js";
 import { bindLocalMediaRoots } from "../internal/infra/local-media.js";
 import { MediaCache } from "../internal/infra/media-cache.js";
 import type { MessageSeqIndex } from "./helper/state/seq-index.js";
@@ -131,14 +132,14 @@ export class MilkyApi {
         this.seqIndex = seqIndex;
     }
 
-    /** uin → uid（私聊目标 / at 段发送转换 / 群管动作的 uid 入参）。 */
+    /** uin → uid（带自身快捷路径；私聊目标 / at 段发送转换 / 群管动作的 uid 入参）。 */
     uinToUid(uins: string[]): Promise<Map<string, string>> {
-        return this.groupApi.uinToUid(uins);
+        return resolveUinToUidBatch(uins, this.self, (batch) => this.groupApi.uinToUid(batch));
     }
 
-    /** uid → uin（事件路径 mention 转换）。 */
+    /** uid → uin（带自身快捷路径；事件路径 mention 转换）。 */
     uidToUin(uids: string[]): Promise<Map<string, string>> {
-        return this.groupApi.uidToUin(uids);
+        return resolveUidToUinBatch(uids, this.self, (batch) => this.groupApi.uidToUin(batch));
     }
 
     /**

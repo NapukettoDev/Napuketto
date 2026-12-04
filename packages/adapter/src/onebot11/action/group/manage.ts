@@ -13,9 +13,9 @@ import { defineOb11Action, type Ob11Action, resolveUid } from "../base-action.js
 const DEFAULT_BAN_DURATION = 30;
 
 /** 群管理域动作工厂（kick / ban / whole_ban / admin / card / name / leave）。 */
-/** uin → uid（groupApi.uinToUid 绑定视图；kernel 方法非箭头绑定）。 */
+/** uin → uid（经 api.uinToUid，自带自身快捷路径）。 */
 function memberUidOf(api: OneBotApi, uin: number): Promise<string> {
-    return resolveUid(String(uin), (uins) => api.groupApi.uinToUid(uins));
+    return resolveUid(String(uin), api.uinToUid);
 }
 
 export function createGroupManageActions(api: OneBotApi): Ob11Action[] {

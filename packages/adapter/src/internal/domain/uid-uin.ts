@@ -14,6 +14,76 @@ import type { GroupNotify } from "@napuketto/kernel";
 import { errorMessage } from "@napuketto/kernel";
 import type { AdapterLoggerLike } from "../infra/log.js";
 
+/** 当前登录账号的身份映射（用于跳过不稳定的 getUidByUins / getUinByUids）。 */
+export interface SelfIdentityRef {
+    readonly uin: string;
+    readonly uid?: string | undefined;
+}
+
+/**
+ * 批量 uin → uid（带自身快捷路径）。
+ *
+ * QQNT 原生 `getUidByUins` 对机器人自身 UIN 常返回缺失；当已持有 `self.uid` 时，
+ * 直接本地映射 `self.uin → self.uid`，仅将其余 uin 交给 `uinToUid`。
+ */
+export async function resolveUinToUidBatch(
+    uins: readonly string[],
+    self: SelfIdentityRef,
+    uinToUid: (uins: string[]) => Promise<Map<string, string>>,
+): Promise<Map<string, string>> {
+    const selfUid = self.uid !== undefined && self.uid !== "" ? self.uid : undefined;
+    if (selfUid === undefined || self.uin === "") {
+        return uinToUid([...uins]);
+    }
+    let hasSelf = false;
+    const rest: string[] = [];
+    for (const uin of uins) {
+        if (uin === self.uin) {
+            hasSelf = true;
+        } else {
+            rest.push(uin);
+        }
+    }
+    if (!hasSelf) {
+        return uinToUid([...uins]);
+    }
+    const result = rest.length > 0 ? new Map(await uinToUid(rest)) : new Map<string, string>();
+    result.set(self.uin, selfUid);
+    return result;
+}
+
+/**
+ * 批量 uid → uin（带自身快捷路径）。
+ *
+ * QQNT 原生 `getUinByUids` 对机器人自身 UID 同样可能返回缺失（如群消息 @ 机器人
+ * 回填）；当已持有 `self.uid` 时，直接本地映射 `self.uid → self.uin`。
+ */
+export async function resolveUidToUinBatch(
+    uids: readonly string[],
+    self: SelfIdentityRef,
+    uidToUin: (uids: string[]) => Promise<Map<string, string>>,
+): Promise<Map<string, string>> {
+    const selfUid = self.uid !== undefined && self.uid !== "" ? self.uid : undefined;
+    if (selfUid === undefined || self.uin === "") {
+        return uidToUin([...uids]);
+    }
+    let hasSelf = false;
+    const rest: string[] = [];
+    for (const uid of uids) {
+        if (uid === selfUid) {
+            hasSelf = true;
+        } else {
+            rest.push(uid);
+        }
+    }
+    if (!hasSelf) {
+        return uidToUin([...uids]);
+    }
+    const result = rest.length > 0 ? new Map(await uidToUin(rest)) : new Map<string, string>();
+    result.set(selfUid, self.uin);
+    return result;
+}
+
 /** 毫秒 → 秒（Unix 时间戳换算）。 */
 export const MS_TO_SEC = 1000;
 

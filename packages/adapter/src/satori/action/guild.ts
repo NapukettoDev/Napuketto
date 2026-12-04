@@ -11,6 +11,7 @@ import {
     NTGroupRequestOperateTypes,
 } from "@napuketto/kernel";
 import { z } from "zod";
+import { resolveGroupMemberByUin } from "../../internal/domain/group-member.js";
 import type { SatoriApi } from "../api/satori-api.js";
 import { toGuild, toUser } from "../helper/index.js";
 import type { Guild, GuildMember, List } from "../types/index.js";
@@ -19,7 +20,7 @@ import { defineSatoriAction, type SatoriActionHandler } from "./base-action.js";
 /** 动作依赖（Pick<SatoriApi> 视图）。 */
 export type GuildActionDeps = Pick<
     SatoriApi,
-    "groupApi" | "groupNotifyApi" | "uinToUid" | "uidToUin" | "groupCache"
+    "groupApi" | "groupNotifyApi" | "uinToUid" | "uidToUin" | "groupCache" | "self" | "logger"
 >;
 
 /** 成员列表默认条数。 */
@@ -83,19 +84,21 @@ export function createGuildActions(deps: GuildActionDeps): SatoriActionHandler[]
             }),
             handle: async (payload): Promise<GuildMember> => {
                 const { guild_id: guildId, user_id: userId } = payload;
-                const uidMap = await deps.uinToUid([userId]);
-                const uid = uidMap.get(userId) ?? userId;
-                const member = await deps.groupCache?.getMember(guildId, uid);
-                if (member !== undefined) {
-                    return toGuildMember(member, userId);
-                }
-                // 缓存未命中：直查原生（整群拉取后单查）
-                const list = await deps.groupApi.getGroupMemberInfo(guildId, [uid]);
-                const found = list.find((m) => m.uid === uid);
-                if (found === undefined) {
+                const member = await resolveGroupMemberByUin(
+                    {
+                        groupApi: deps.groupApi,
+                        groupCache: deps.groupCache,
+                        uinToUid: (uins) => deps.uinToUid(uins),
+                        self: deps.self,
+                        logger: deps.logger,
+                        scope: "satori",
+                    },
+                    { groupCode: guildId, uin: userId },
+                );
+                if (member === undefined) {
                     throw kernelError("群成员不存在", "NOT_FOUND");
                 }
-                return toGuildMember(found, userId);
+                return toGuildMember(member, member.uin !== "" ? member.uin : userId);
             },
         }),
         defineSatoriAction({

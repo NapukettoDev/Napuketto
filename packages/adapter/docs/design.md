@@ -105,9 +105,14 @@ QQ 原生富媒体、协议连接和 Webhook 由各自的业务规则处理。Ku
 - 协议隔离：装配方为每个协议实例化独立 `EventBroadcaster`；adapter 只向自己注入的
   broadcaster emit，不跨协议共享事件或缓存。
 - 跨协议 QQ 共享原语收在包内 `src/internal/domain/`（不对外导出）：uid-uin 的 `toUin`/`toUinString`/
-  `numericUin`（number / string / 数字串口径）、`collectGroupNotifyUids`（群通知 user1/user2
+  `numericUin`（number / string / 数字串口径）、`resolveUinToUidBatch`/`resolveUidToUinBatch`（带
+  `self.uin ↔ self.uid` 快捷路径的批量转换，跳过 QQNT 对机器人自身不稳定的 `getUidByUins`/
+  `getUinByUids`）、`collectGroupNotifyUids`（群通知 user1/user2
   双方 uid）与 `resolveUidToUinWithFallback`（去重空串 → 批量 `uidToUin` → 群口径未命中的
   前 `MAX_PROFILE_LOOKUPS` 条逐条资料兜底，fail-soft 留痕；OB11 / Milky enrichment 共用）、
+  group-member 的 `resolveGroupMemberByUin`（群成员单查共用管线：自身 `selfUin → selfUid`
+  快捷路径 → `uinToUid` 按 `uid` 查缓存/API → 未命中或转换失败回退 `groupCache.getMembers`/
+  `getGroupMemberList` 按 `member.uin` 精确匹配；OB11 / Milky / Satori 共用）、
   gray-tip 的 `hasGrayTip`/`findRevokeElement`、
   raw-message 的数组规范化与 `toUnixSeconds`（Windows 毫秒 / Linux 秒归一）、
   log 的 `truncRaw`/`sliceRaw`/`AdapterLoggerLike`（raw 日志截断两口径 + 校准 logger

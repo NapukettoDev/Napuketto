@@ -7,6 +7,7 @@
  */
 import { type GroupMember, kernelError } from "@napuketto/kernel";
 import { z } from "zod";
+import { resolveGroupMemberByUin } from "../../../internal/domain/group-member.js";
 import type { OneBotApi } from "../../api/onebot-api.js";
 import {
     toOb11GroupInfo,
@@ -73,32 +74,31 @@ export function createGroupQueryActions(api: OneBotApi): Ob11Action[] {
             }),
             handle: async (payload): Promise<GroupMemberInfo> => {
                 const groupCode = String(payload.group_id);
-                // user_id 是 uin：先 uin→uid，再查成员
-                const uidMap = await api.groupApi.uinToUid([String(payload.user_id)]);
-                const uid = uidMap.get(String(payload.user_id));
-                if (uid === undefined) {
-                    throw kernelError(
-                        `成员 ${payload.user_id} 不在群 ${payload.group_id}`,
-                        "NOT_FOUND",
-                    );
-                }
-                // 读缓存（缺省）或直查 api（no_cache=true / 未装配缓存）
-                let member: GroupMember | undefined;
-                if (payload.no_cache === true || api.groupCache === undefined) {
-                    const members = await api.groupApi.getGroupMemberInfo(groupCode, [uid]);
-                    const [first] = members;
-                    member = first;
-                } else {
-                    member = await api.groupCache.getMember(groupCode, uid);
-                }
+                const targetUin = String(payload.user_id);
+                const member = await resolveGroupMemberByUin(
+                    {
+                        groupApi: api.groupApi,
+                        groupCache: api.groupCache,
+                        uinToUid: api.uinToUid,
+                        self: api.self,
+                        logger: api.logger,
+                        scope: "ob11",
+                    },
+                    { groupCode, uin: targetUin, noCache: payload.no_cache },
+                );
                 if (member === undefined) {
                     throw kernelError(
                         `成员 ${payload.user_id} 不在群 ${payload.group_id}`,
                         "NOT_FOUND",
                     );
                 }
-                const uinMap = await api.groupApi.uidToUin([uid]);
-                return toOb11GroupMemberInfo(groupCode, member, uinMap);
+                const resolvedUin =
+                    member.uin !== "" ? member.uin : targetUin !== "" ? targetUin : api.selfUin;
+                return toOb11GroupMemberInfo(
+                    groupCode,
+                    member,
+                    new Map([[member.uid, resolvedUin]]),
+                );
             },
         }),
         defineOb11Action({
@@ -117,7 +117,7 @@ export function createGroupQueryActions(api: OneBotApi): Ob11Action[] {
                 } else {
                     members = await api.groupCache.getMembers(groupCode);
                 }
-                const uinMap = await api.groupApi.uidToUin(members.map((m) => m.uid));
+                const uinMap = await api.uidToUin(members.map((m) => m.uid));
                 return members.map((m) => toOb11GroupMemberInfo(groupCode, m, uinMap));
             },
         }),

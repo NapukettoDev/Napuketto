@@ -26,6 +26,7 @@ import type {
 } from "@napuketto/kernel";
 import { errorMessage, GroupApi, NTGroupMemberRole } from "@napuketto/kernel";
 import type { MediaOutboundPolicy } from "@napuketto/media";
+import { resolveUidToUinBatch, resolveUinToUidBatch } from "../../internal/domain/uid-uin.js";
 import { bindLocalMediaRoots } from "../../internal/infra/local-media.js";
 import type { AdapterLoggerLike } from "../../internal/infra/log.js";
 import { MediaCache } from "../../internal/infra/media-cache.js";
@@ -83,8 +84,8 @@ export interface OneBotApiOptions {
     profileApi: ProfileApi;
     profileLikeApi: ProfileLikeApi;
     webApi: WebApi;
-    /** 登录身份（get_login_info 用）。 */
-    self: { uin: string; nickname: string };
+    /** 登录身份（get_login_info / 自身 uin↔uid 快捷映射用）。 */
+    self: { uin: string; nickname: string; uid?: string | undefined };
     /** 系统类本地信息（可省略 = `{ appVersion: "unknown" }`）。 */
     system?: OneBotSystemOptions | undefined;
     /** 群/成员缓存（读缓存动作用；未装配时动作直查 api）。 */
@@ -127,10 +128,12 @@ export class OneBotApi {
     readonly groupCache: GroupCache | undefined;
     /** OB11 message_id ↔ NT msgId 双向映射（收链路与动作共用同一映射空间）。 */
     readonly messageUnique: MessageUnique;
-    /** 登录身份（get_login_info 用）。 */
-    readonly self: { uin: string; nickname: string };
+    /** 登录身份（get_login_info / 自身 uin↔uid 快捷映射用）。 */
+    readonly self: { uin: string; nickname: string; uid?: string | undefined };
     /** 机器人自身 uin（get_cookies / csrf 用）。 */
     readonly selfUin: string;
+    /** 机器人自身 uid（登录身份提供时可用于跳过不稳定的 getUidByUins / getUinByUids）。 */
+    readonly selfUid: string | undefined;
     /** 运行版本（get_version_info 用）。 */
     readonly appVersion: string;
     /** 缓存清理回调（clean_cache 用）。 */
@@ -175,6 +178,8 @@ export class OneBotApi {
         this.messageUnique = new MessageUnique();
         this.self = opts.self;
         this.selfUin = opts.self.uin;
+        this.selfUid =
+            opts.self.uid !== undefined && opts.self.uid !== "" ? opts.self.uid : undefined;
         this.appVersion = opts.system?.appVersion ?? "unknown";
         this.cleanCache = opts.system?.cleanCache;
         this.cacheDir = opts.system?.cacheDir;
@@ -185,17 +190,17 @@ export class OneBotApi {
     }
 
     /**
-     * uin→uid 转换（委托 groupApi；私聊目标/成员 user_id 用）。
+     * uin→uid 转换（带自身快捷路径，委托 groupApi；私聊目标/成员 user_id 用）。
      * 类字段箭头函数：动作会把本方法作为回调裸传（resolveUid 等），必须绑定实例，
-     * 脱绑调用 this 为 undefined 会炸 groupApi（issue #110 侧报）。
+     * 脱绑调用 this 为 undefined 会炸 groupApi。
      */
     readonly uinToUid = (uins: string[]): Promise<Map<string, string>> => {
-        return this.groupApi.uinToUid(uins);
+        return resolveUinToUidBatch(uins, this.self, (batch) => this.groupApi.uinToUid(batch));
     };
 
-    /** uid→uin 转换（委托 groupApi；notice/grayTip 用；同 uinToUid 绑定实例）。 */
+    /** uid→uin 转换（带自身快捷路径，委托 groupApi；notice/grayTip/at 回填用；同 uinToUid 绑定实例）。 */
     readonly uidToUin = (uids: string[]): Promise<Map<string, string>> => {
-        return this.groupApi.uidToUin(uids);
+        return resolveUidToUinBatch(uids, this.self, (batch) => this.groupApi.uidToUin(batch));
     };
 
     /**
