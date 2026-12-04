@@ -9,6 +9,7 @@ import {
     inferExtension,
     MediaSizeLimitError,
 } from "@napuketto/media";
+import { isBase64MediaUri, writeBase64Media } from "../../../internal/domain/base64-media.js";
 import {
     downloadProtocolMedia,
     ensureSilk,
@@ -27,7 +28,12 @@ const HTTP_MEDIA_RE = /^https?:/i;
 
 type MediaDeps = Pick<OneBotApi, "getLocalMediaRoots" | "getMediaOutboundPolicy" | "logger">;
 type MediaElement = Extract<CanonicalElement, { type: "image" | "voice" | "video" }>;
-type MediaByteKind = "copiedBytes" | "downloadedBytes" | "transcodedBytes" | "reusedReferenceBytes";
+type MediaByteKind =
+    | "copiedBytes"
+    | "decodedBytes"
+    | "downloadedBytes"
+    | "transcodedBytes"
+    | "reusedReferenceBytes";
 type MutableMediaStats = {
     -readonly [Key in keyof Ob11MessageMediaStats]: Ob11MessageMediaStats[Key];
 };
@@ -56,6 +62,7 @@ class MediaLedger {
             totalBytes: 0,
             peakBytes: 0,
             copiedBytes: 0,
+            decodedBytes: 0,
             downloadedBytes: 0,
             transcodedBytes: 0,
             reusedReferenceBytes: 0,
@@ -84,6 +91,12 @@ class MediaLedger {
 }
 
 async function prepareInput(input: string, deps: MediaDeps, ledger: MediaLedger): Promise<string> {
+    // 载荷由调用方直接提供，不涉及文件系统授权根；解码前按精确字节数扣减预算。
+    if (isBase64MediaUri(input)) {
+        return await writeBase64Media(input, MEDIA_TEMP_ROOT, {
+            reserve: (bytes) => ledger.record("decodedBytes", bytes),
+        });
+    }
     if (!HTTP_MEDIA_RE.test(input)) {
         return await resolveLocalMedia(input, deps.getLocalMediaRoots?.(), {
             maxBytes: ledger.remainingBytes,

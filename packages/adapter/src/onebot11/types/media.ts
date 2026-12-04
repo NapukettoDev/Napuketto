@@ -6,6 +6,8 @@ export interface Ob11MessageMediaStats {
     readonly totalBytes: number;
     readonly peakBytes: number;
     readonly copiedBytes: number;
+    /** `base64://` 载荷解码落盘的字节数。 */
+    readonly decodedBytes: number;
     readonly downloadedBytes: number;
     readonly transcodedBytes: number;
     readonly reusedReferenceBytes: number;

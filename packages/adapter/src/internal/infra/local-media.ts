@@ -1,6 +1,6 @@
 import { type BigIntStats, constants, createWriteStream } from "node:fs";
 import { type FileHandle, lstat, open, readlink, realpath, writeFile } from "node:fs/promises";
-import { basename, isAbsolute, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { kernelError } from "@napuketto/kernel";
@@ -23,8 +23,56 @@ const FILE_URI_RE = /^file:\/\//i;
 const EXTENSION_RE = /\.[a-z0-9]+$/i;
 const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 
+const MAX_SCHEME_DISPLAY = 32;
+
+/** 路径越根与文件缺失刻意合并，避免向调用方泄露授权根外的文件是否存在。 */
 function denied() {
     return kernelError("本地媒体路径未授权或文件不可用", "INVALID_PARAM");
+}
+
+function unsupportedScheme(scheme: string) {
+    return kernelError(
+        `不支持的媒体 URI 协议：${scheme.slice(0, MAX_SCHEME_DISPLAY)}`,
+        "INVALID_PARAM",
+    );
+}
+
+function notRegularFile() {
+    return kernelError("本地媒体不是普通文件", "INVALID_PARAM");
+}
+
+/** 属主信息只取硬链接策略所需字段，便于对真实 stat 与边界值复用同一判定。 */
+interface LinkOwnership {
+    nlink: bigint;
+    uid: bigint;
+}
+
+/**
+ * 授权单位是受信任根内的目录项：能写入根的一方本就能放入任意内容，硬链接额外的能力
+ * 只是引用自己无权读取的 inode。Linux `protected_hardlinks` 与 Windows `CreateHardLink`
+ * 的目标访问检查已阻止这一点；缺少该保护的 POSIX 系统上，仍拒绝「服务账号自己的文件
+ * 被他人目录以硬链接引用」，防止借此外带服务凭据。
+ */
+export function hardLinkOwnerMismatch(
+    file: LinkOwnership,
+    directory: LinkOwnership,
+    serviceUid: number | undefined,
+): boolean {
+    if (file.nlink <= 1n || serviceUid === undefined) return false;
+    const service = BigInt(serviceUid);
+    return file.uid === service && directory.uid !== service;
+}
+
+const SERVICE_UID = WINDOWS ? undefined : process.getuid?.();
+
+function checkLinkPolicy(file: BigIntStats, directory: BigIntStats | undefined): void {
+    if (!file.isFile()) throw notRegularFile();
+    if (directory !== undefined && hardLinkOwnerMismatch(file, directory, SERVICE_UID)) {
+        throw kernelError(
+            `本地媒体文件有 ${file.nlink} 个硬链接，且属主为服务账号而所在目录属于其他用户，出于安全策略拒绝`,
+            "INVALID_PARAM",
+        );
+    }
 }
 
 function validateWindowsPath(path: string): void {
@@ -38,7 +86,10 @@ function validateWindowsPath(path: string): void {
 
 function validatePath(path: string): string {
     if (path === "" || path.includes("\0") || NETWORK_PATH_RE.test(path)) throw denied();
-    if (URI_SCHEME_RE.test(path) && !(WINDOWS && DRIVE_PATH_RE.test(path))) throw denied();
+    const scheme = URI_SCHEME_RE.exec(path)?.[0];
+    if (scheme !== undefined && !(WINDOWS && DRIVE_PATH_RE.test(path))) {
+        throw unsupportedScheme(scheme);
+    }
     if (WINDOWS) validateWindowsPath(path);
     return path;
 }
@@ -84,6 +135,8 @@ interface MediaCandidate {
     root: string;
     path: string;
     before: BigIntStats;
+    /** POSIX 下所在目录的属主，供硬链接策略使用；Windows 不提供可比较的 uid。 */
+    directory: BigIntStats | undefined;
 }
 
 function withinInputRoot(root: string, path: string): boolean {
@@ -103,8 +156,9 @@ async function findCandidate(
         const path = validatePath(await realpath(candidate));
         if (!within(root, path) || isMediaCachePath(path)) throw denied();
         const before = await lstat(path, { bigint: true });
-        if (!before.isFile() || before.nlink !== 1n) throw denied();
-        return { root, path, before };
+        const directory = WINDOWS ? undefined : await lstat(dirname(path), { bigint: true });
+        checkLinkPolicy(before, directory);
+        return { root, path, before, directory };
     } catch (err) {
         if (unavailable(err)) return undefined;
         throw err;
@@ -124,11 +178,12 @@ async function selectCandidate(input: string, roots: readonly string[]): Promise
 }
 
 async function verifyOpenFile(candidate: MediaCandidate, file: FileHandle): Promise<number> {
-    const { root, path, before } = candidate;
+    const { root, path, before, directory } = candidate;
     const opened = await file.stat({ bigint: true });
-    if (!sameFile(before, opened) || opened.nlink !== 1n || opened.size > MAX_FILE_BYTES) {
-        throw denied();
-    }
+    // 身份以 dev+ino 为准：其他硬链接名在此期间增删只改变 nlink，不改变被核验的 inode。
+    if (!sameFile(before, opened)) throw denied();
+    checkLinkPolicy(opened, directory);
+    if (opened.size > MAX_FILE_BYTES) throw denied();
     // Linux can check the path of this exact fd. Windows needs trusted directory ACLs
     // and checks that the visible canonical name still identifies the open file.
     const actual =
@@ -137,7 +192,7 @@ async function verifyOpenFile(candidate: MediaCandidate, file: FileHandle): Prom
             : await realpath(path);
     if (actual !== path || !within(root, actual)) throw denied();
     const after = await lstat(actual, { bigint: true });
-    if (!sameFile(after, opened) || after.nlink !== 1n) throw denied();
+    if (!sameFile(after, opened)) throw denied();
     return Number(opened.size);
 }
 

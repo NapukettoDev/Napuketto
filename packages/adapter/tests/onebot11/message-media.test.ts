@@ -1,6 +1,6 @@
 import { execFile, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { GroupApi, MsgApi, Peer } from "@napuketto/kernel";
@@ -188,6 +188,7 @@ it.each(["send_msg", "send_group_msg", "send_private_msg"])(
                 {
                     items: 5,
                     copiedBytes: PNG.length + voice.length,
+                    decodedBytes: 0,
                     downloadedBytes: PNG.length,
                     reusedReferenceBytes: PNG.length * 2,
                     transcodedBytes: silkBytes,
@@ -412,4 +413,134 @@ it("适配器每次发送读取当前 ConfigBase 预算", async () => {
         message: "本地媒体路径未授权或文件不可用",
     });
     expect(send).not.toHaveBeenCalled();
+});
+
+const ENCODED_PNG = `base64://${PNG.toString("base64")}`;
+
+it("base64:// 图片与语音解码进动作缓存，计入预算并在动作结束回收", async () => {
+    const { action, send, stats, root, reference } = await fixture({});
+    const voice = makeWav({ rate: 24000, channels: 1 }, makePcm(0.2, 24000));
+    let silkBytes = 0;
+    send.mockImplementationOnce(async (_peer, elements) => {
+        const [img, silk] = elements;
+        if (img?.type !== "image" || silk?.type !== "voice") throw new Error("缺少媒体产物");
+        expect(dirname(dirname(img.path))).toBe(root);
+        expect(img.path).toMatch(/\.png$/);
+        expect(await readFile(img.path)).toEqual(PNG);
+        expect(silk.path).toMatch(/\.silk$/);
+        silkBytes = (await stat(silk.path)).size;
+        return { msgId: "sent" };
+    });
+    // URL-safe 字母表且省略填充，与标准写法同样接受。
+    const record = { type: "record", data: { file: `base64://${voice.toString("base64url")}` } };
+    expect(
+        await action("send_group_msg").handle({
+            group_id: 1,
+            message: [picture(ENCODED_PNG), record],
+        }),
+    ).toMatchObject({ status: "ok", retcode: 0, data: { message_id: 1 } });
+    expect(stats).toEqual([
+        {
+            items: 2,
+            copiedBytes: 0,
+            decodedBytes: PNG.length + voice.length,
+            downloadedBytes: 0,
+            reusedReferenceBytes: 0,
+            transcodedBytes: silkBytes,
+            tempFilesCreated: 3,
+            totalBytes: PNG.length + voice.length + silkBytes,
+            peakBytes: PNG.length + voice.length + silkBytes,
+        },
+    ]);
+    await expectOnlyReference(root, reference);
+});
+
+it("base64:// 解码字节超出剩余预算时在写盘前拒绝，并清理前一项副本", async () => {
+    const { action, send, root, reference } = await fixture({ maxBytes: PNG.length * 2 - 1 });
+    expect(
+        await action("send_group_msg").handle({
+            group_id: 1,
+            message: [picture(image), picture(ENCODED_PNG)],
+        }),
+    ).toEqual({ status: "failed", retcode: 105, data: null, message: "媒体超过消息字节预算" });
+    expect(send).not.toHaveBeenCalled();
+    await expectOnlyReference(root, reference);
+});
+
+it.each([
+    { file: "base64://AAAA!AAA", message: "base64:// 载荷包含无效字符" },
+    { file: "base64://AAAA AAA", message: "base64:// 载荷包含无效字符" },
+    { file: "base64://A", message: "base64:// 载荷长度或填充无效" },
+    { file: "base64://AAA==", message: "base64:// 载荷长度或填充无效" },
+])("非法 base64:// 载荷 $file 报明原因且不残留缓存", async ({ file, message }) => {
+    const { action, send, root, reference } = await fixture({});
+    expect(
+        await action("send_group_msg").handle({ group_id: 1, message: [picture(file)] }),
+    ).toEqual({ status: "failed", retcode: 105, data: null, message });
+    expect(send).not.toHaveBeenCalled();
+    await expectOnlyReference(root, reference);
+});
+
+it.each([
+    { file: "ftp://example.com/a.png", scheme: "ftp:" },
+    { file: "data:image/png;base64,AAAA", scheme: "data:" },
+])("未知 URI 协议 $scheme 与未授权路径区分报错", async ({ file, scheme }) => {
+    const { action, send, root, reference } = await fixture({});
+    expect(
+        await action("send_group_msg").handle({ group_id: 1, message: [picture(file)] }),
+    ).toEqual({
+        status: "failed",
+        retcode: 105,
+        data: null,
+        message: `不支持的媒体 URI 协议：${scheme}`,
+    });
+    expect(send).not.toHaveBeenCalled();
+    await expectOnlyReference(root, reference);
+});
+
+it("授权根内的硬链接文件按普通文件发送独立副本", async () => {
+    const { action, send, stats, root, reference } = await fixture({});
+    const persisted = join(dir, "plugin_data", "gen.png");
+    const delivered = join(dir, "temp", "gen.png");
+    await mkdir(dirname(persisted));
+    await mkdir(dirname(delivered));
+    await writeFile(persisted, PNG);
+    await link(persisted, delivered);
+    expect((await stat(delivered)).nlink).toBe(2);
+    send.mockImplementationOnce(async (_peer, elements) => {
+        const [img] = elements;
+        if (img?.type !== "image") throw new Error("缺少图片");
+        expect(img.path).not.toBe(delivered);
+        expect(await readFile(img.path)).toEqual(PNG);
+        return { msgId: "sent" };
+    });
+    expect(
+        await action("send_group_msg").handle({ group_id: 1, message: [picture(delivered)] }),
+    ).toMatchObject({ status: "ok", retcode: 0 });
+    expect(stats).toEqual([expect.objectContaining({ copiedBytes: PNG.length })]);
+    expect(await readFile(persisted)).toEqual(PNG);
+    await expectOnlyReference(root, reference);
+});
+
+it.skipIf(!hasFfmpeg)("视频显式 thumb 可为 base64:// 载荷", async () => {
+    const video = join(dir, "thumb.mp4");
+    await ffmpeg(
+        "ffmpeg",
+        ["-v", "error", "-f", "lavfi", "-i", "color=s=32x32:r=10:d=0.2", "-c:v", "mpeg4", video],
+        { windowsHide: true },
+    );
+    const videoBytes = (await stat(video)).size;
+    const { action, stats, root, reference } = await fixture({});
+    const clip = { type: "video", data: { file: video, thumb: ENCODED_PNG } };
+    expect(await action("send_group_msg").handle({ group_id: 1, message: [clip] })).toMatchObject({
+        status: "ok",
+    });
+    expect(stats[0]).toMatchObject({
+        items: 2,
+        copiedBytes: videoBytes,
+        decodedBytes: PNG.length,
+        transcodedBytes: 0,
+        tempFilesCreated: 2,
+    });
+    await expectOnlyReference(root, reference);
 });
