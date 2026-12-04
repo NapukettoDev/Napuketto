@@ -230,11 +230,21 @@ describe("KurobotConnection 心跳与出站", () => {
         s.send(conn0, { type: "mystery", id: "3fa85f64-5717-4562-b3fc-2c963f66afa7", body: {} });
         // 未知事件帧（无 id）→ 忽略不回执
         s.send(conn0, { type: "future_event", body: { x: 1 } });
+        s.send(conn0, {
+            type: "constructor",
+            id: "3fa85f64-5717-4562-b3fc-2c963f66afa8",
+            body: {},
+        });
         await waitFor(() => frames.find((f) => f.type === "pong") ?? null);
         await waitFor(() => s.frames.find((f) => f.header.type === "mystery_result") ?? null);
         const reply = s.frames.find((f) => f.header.type === "mystery_result");
         expect(reply?.header.id).toBe("3fa85f64-5717-4562-b3fc-2c963f66afa7");
         expect(reply?.body).toEqual({ ok: false, error: "unknown frame type" });
+        const unknown = await waitFor(
+            () => s.frames.find((f) => f.header.type === "constructor_result") ?? null,
+        );
+        expect(unknown?.body).toEqual({ ok: false, error: "unknown frame type" });
+        expect(frames.map(({ type }) => type)).toEqual(["pong"]);
         await new Promise((r) => setTimeout(r, 50));
         expect(s.frames.find((f) => f.header.type === "future_event_result")).toBeUndefined();
         conn.stop();
@@ -354,16 +364,18 @@ describe("KurobotConnection 重连与停止", () => {
 });
 
 describe("KurobotConnection 非法 URL（构造期异常）", () => {
-    it("WebSocket 构造同步抛错 → error 日志 + onEnded({permanent:true})，不重试", async () => {
+    it("WebSocket 构造失败的日志与终止原因不包含 URL 凭据", () => {
         // 回归：非法 URL 在 new WebSocket 同步抛 TypeError，未捕获会打断装配方启动链
         const error = vi.fn();
-        const { conn, established, ended } = makeConnection("not-a-valid-url", {
+        const url = "ws://fixture-user:fixture-password@example.test:bad?token=fixture-query";
+        const { conn, established, ended } = makeConnection(url, {
             logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error },
         });
         expect(() => conn.start()).not.toThrow();
         // error 日志留痕（非法 URL）
         expect(error).toHaveBeenCalledTimes(1);
-        expect(error.mock.calls[0]?.[0]).toMatchObject({ url: "not-a-valid-url" });
+        const diagnostic = JSON.stringify([error.mock.calls, ended]);
+        expect(diagnostic).not.toMatch(/fixture-(?:user|password|query)/);
         // onEnded 同步触发：永久停止（无 close code——构造期异常没有连接可关）
         expect(ended).toHaveLength(1);
         expect(ended[0]).toMatchObject({ permanent: true });

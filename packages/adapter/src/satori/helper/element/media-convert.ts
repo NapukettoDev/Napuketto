@@ -9,8 +9,9 @@
  * 本文件都消费它，放这里可避免 element-convert ↔ media-convert 循环引用。
  */
 import type { CanonicalElement } from "@napuketto/kernel";
-import { type MediaOutboundPolicy, transcodeVideo } from "@napuketto/media";
+import { type MediaOutboundPolicy, MediaSizeLimitError, transcodeVideo } from "@napuketto/media";
 import { ensureSilk } from "../../../internal/domain/media.js";
+import type { MessageMediaBudget } from "../../../internal/domain/message-media-budget.js";
 import { assetFileName, resolveAsset } from "./asset.js";
 import type { SatoriElement } from "./element.js";
 
@@ -27,22 +28,27 @@ export interface SatoriToCanonicalDeps {
     onVideoTranscoded?: (path: string) => void;
 }
 
+export interface SatoriConversionContext extends SatoriToCanonicalDeps {
+    budget: MessageMediaBudget;
+}
+
 /** 解析元素媒体 src（空 → null 忽略），返回本地路径。 */
 async function resolveMediaSrc(
     el: SatoriElement,
-    deps: SatoriToCanonicalDeps,
+    deps: SatoriConversionContext,
 ): Promise<string | null> {
     const src = el.attrs?.["src"] ?? "";
     if (src === "") {
         return null;
     }
+    deps.budget.reserveItems(1);
     return resolveAsset(src, deps.cacheDir, deps);
 }
 
 /** Satori img → canonical image。 */
 async function imgToCanonical(
     el: SatoriElement,
-    deps: SatoriToCanonicalDeps,
+    deps: SatoriConversionContext,
 ): Promise<CanonicalElement[]> {
     const path = await resolveMediaSrc(el, deps);
     return path === null ? [] : [{ type: "image", path }];
@@ -51,10 +57,16 @@ async function imgToCanonical(
 /** Satori audio → canonical voice（非 silk 转码）。 */
 async function audioToCanonical(
     el: SatoriElement,
-    deps: SatoriToCanonicalDeps,
+    deps: SatoriConversionContext,
 ): Promise<CanonicalElement[]> {
     const path = await resolveMediaSrc(el, deps);
-    return path === null ? [] : [{ type: "voice", path: await ensureSilk(path) }];
+    if (path === null) return [];
+    const silk = await ensureSilk(path, undefined, {
+        maxOutputBytes: deps.budget.remainingBytes,
+        onPcmWritten: (bytes) => deps.budget.addBytes(bytes),
+    });
+    if (silk !== path) await deps.budget.addFile(silk);
+    return [{ type: "voice", path: silk }];
 }
 
 /**
@@ -65,7 +77,7 @@ async function audioToCanonical(
  */
 async function videoToCanonical(
     el: SatoriElement,
-    deps: SatoriToCanonicalDeps,
+    deps: SatoriConversionContext,
 ): Promise<CanonicalElement[]> {
     const path = await resolveMediaSrc(el, deps);
     if (path === null) {
@@ -76,19 +88,20 @@ async function videoToCanonical(
     }
     let output: string;
     try {
-        output = await transcodeVideo(path);
-    } catch {
+        output = await transcodeVideo(path, { maxOutputBytes: deps.budget.remainingBytes });
+    } catch (err) {
+        if (err instanceof MediaSizeLimitError) throw err;
         // fail-soft：ffmpeg 缺失/转码失败原样透传
         return [{ type: "video", path }];
     }
     deps.onVideoTranscoded?.(output);
-    return [{ type: "video", path: output }];
+    return [{ type: "video", path: await deps.budget.addFile(output) }];
 }
 
 /** Satori file → canonical file（title → name）。 */
 async function fileToCanonical(
     el: SatoriElement,
-    deps: SatoriToCanonicalDeps,
+    deps: SatoriConversionContext,
 ): Promise<CanonicalElement[]> {
     const path = await resolveMediaSrc(el, deps);
     if (path === null) {

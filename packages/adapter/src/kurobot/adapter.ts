@@ -120,8 +120,9 @@ export class NapukettoKurobotAdapter extends BaseProtocolAdapter<KurobotConfig> 
             return false;
         }
         const id = randomUUID();
-        this.session.pendingQueries.set(id, kind);
-        return conn.send({ type: "query", id, body: { kind } });
+        const sent = conn.send({ type: "query", id, body: { kind } });
+        if (sent) this.session.trackQuery(id, kind);
+        return sent;
     }
 
     /** 启动：建连接（异步握手，日志可见）+ 订阅 kernel 消息。 */

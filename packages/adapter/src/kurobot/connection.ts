@@ -18,7 +18,7 @@
  * 不需要声明 `ws` 依赖（ws 归 network 所有），发布依赖面少一个包。
  */
 import { randomUUID } from "node:crypto";
-import { errorMessage, getOwnProp, isRecord } from "@napuketto/kernel";
+import { getOwnProp, isRecord } from "@napuketto/kernel";
 import {
     type BindingsUpdatedBody,
     bindingsUpdatedFrame,
@@ -122,44 +122,73 @@ type ConnectionState =
  * 已知 type → 具体 schema 校验（返回扁平消息；body 非法返回 null 由调用方统一 warn）。
  * 与 schema.ts 的 Server→Peer 消息集一一对应；hello_ack 在连接层单独处理，不在此表。
  */
-const SERVER_FRAME_PARSERS: Record<string, (json: unknown) => ServerEventMessage | null> = {
-    pong: (json) => {
-        const ok = pongFrame.safeParse(json);
-        return ok.success ? { type: "pong", id: ok.data.id, body: ok.data.body } : null;
-    },
-    chat: (json) => {
-        const ok = gameChatFrame.safeParse(json);
-        return ok.success ? { type: "chat", body: ok.data.body } : null;
-    },
-    join: (json) => {
-        const ok = joinFrame.safeParse(json);
-        return ok.success ? { type: "join", body: ok.data.body } : null;
-    },
-    leave: (json) => {
-        const ok = leaveFrame.safeParse(json);
-        return ok.success ? { type: "leave", body: ok.data.body } : null;
-    },
-    death: (json) => {
-        const ok = deathFrame.safeParse(json);
-        return ok.success ? { type: "death", body: ok.data.body } : null;
-    },
-    status: (json) => {
-        const ok = statusFrame.safeParse(json);
-        return ok.success ? { type: "status", body: ok.data.body } : null;
-    },
-    bindings_updated: (json) => {
-        const ok = bindingsUpdatedFrame.safeParse(json);
-        return ok.success ? { type: "bindings_updated", body: ok.data.body } : null;
-    },
-    command_result: (json) => {
-        const ok = commandResultFrame.safeParse(json);
-        return ok.success ? { type: "command_result", id: ok.data.id, body: ok.data.body } : null;
-    },
-    query_result: (json) => {
-        const ok = queryResultFrame.safeParse(json);
-        return ok.success ? { type: "query_result", id: ok.data.id, body: ok.data.body } : null;
-    },
-};
+const SERVER_FRAME_PARSERS = new Map<string, (json: unknown) => ServerEventMessage | null>([
+    [
+        "pong",
+        (json) => {
+            const ok = pongFrame.safeParse(json);
+            return ok.success ? { type: "pong", id: ok.data.id, body: ok.data.body } : null;
+        },
+    ],
+    [
+        "chat",
+        (json) => {
+            const ok = gameChatFrame.safeParse(json);
+            return ok.success ? { type: "chat", body: ok.data.body } : null;
+        },
+    ],
+    [
+        "join",
+        (json) => {
+            const ok = joinFrame.safeParse(json);
+            return ok.success ? { type: "join", body: ok.data.body } : null;
+        },
+    ],
+    [
+        "leave",
+        (json) => {
+            const ok = leaveFrame.safeParse(json);
+            return ok.success ? { type: "leave", body: ok.data.body } : null;
+        },
+    ],
+    [
+        "death",
+        (json) => {
+            const ok = deathFrame.safeParse(json);
+            return ok.success ? { type: "death", body: ok.data.body } : null;
+        },
+    ],
+    [
+        "status",
+        (json) => {
+            const ok = statusFrame.safeParse(json);
+            return ok.success ? { type: "status", body: ok.data.body } : null;
+        },
+    ],
+    [
+        "bindings_updated",
+        (json) => {
+            const ok = bindingsUpdatedFrame.safeParse(json);
+            return ok.success ? { type: "bindings_updated", body: ok.data.body } : null;
+        },
+    ],
+    [
+        "command_result",
+        (json) => {
+            const ok = commandResultFrame.safeParse(json);
+            return ok.success
+                ? { type: "command_result", id: ok.data.id, body: ok.data.body }
+                : null;
+        },
+    ],
+    [
+        "query_result",
+        (json) => {
+            const ok = queryResultFrame.safeParse(json);
+            return ok.success ? { type: "query_result", id: ok.data.id, body: ok.data.body } : null;
+        },
+    ],
+]);
 
 /** kurobridge-ws 客户端连接（子协议 + hello + 应用层 ping + 感知 close code 的指数退避）。 */
 export class KurobotConnection {
@@ -230,13 +259,11 @@ export class KurobotConnection {
         let ws: WebSocket;
         try {
             ws = new WebSocket(this.opts.url, WS_SUBPROTOCOL);
-        } catch (err: unknown) {
-            const detail = errorMessage(err);
-            this.log.error(
-                { err: detail, url: this.opts.url },
-                "kurobot: WebSocket 构造失败（非法 URL），永久停止",
-            );
-            this.reject(`WebSocket 构造失败: ${detail}`);
+        } catch {
+            const detail = "WebSocket 构造失败（非法 URL），永久停止";
+            // 构造异常可能原样包含无法解析的 URL 和凭证。
+            this.log.error({}, `kurobot: ${detail}`);
+            this.reject(detail);
             return;
         }
         this.ws = ws;
@@ -307,7 +334,7 @@ export class KurobotConnection {
 
     /** 已知 type 的具体 schema 校验（未知 type 走容忍；body 非法 warn 丢弃）。 */
     private parseServerFrame(type: string, json: unknown): ServerEventMessage | null {
-        const parser = SERVER_FRAME_PARSERS[type];
+        const parser = SERVER_FRAME_PARSERS.get(type);
         if (parser === undefined) {
             this.handleUnknownFrame(type, headerId(json));
             return null;

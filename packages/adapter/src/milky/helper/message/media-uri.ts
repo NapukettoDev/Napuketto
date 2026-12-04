@@ -12,6 +12,7 @@ import { open, rename } from "node:fs/promises";
 import { kernelError } from "@napuketto/kernel";
 import { detectFileType, inferExtension, type MediaOutboundPolicy } from "@napuketto/media";
 import { mediaDownloader } from "../../../internal/domain/media.js";
+import type { MessageMediaBudget } from "../../../internal/domain/message-media-budget.js";
 import { resolveLocalMedia } from "../../../internal/infra/local-media.js";
 import { cacheMediaFile } from "../../../internal/infra/media-cache.js";
 
@@ -29,6 +30,7 @@ export async function resolveMediaUri(
     mediaDir: string | undefined,
     outboundPolicy?: MediaOutboundPolicy,
     signal?: AbortSignal,
+    budget?: MessageMediaBudget,
 ): Promise<string> {
     if (mediaDir === undefined || mediaDir === "") {
         throw kernelError(
@@ -37,11 +39,12 @@ export async function resolveMediaUri(
         );
     }
     if (uri.startsWith(BASE64_SCHEME)) {
-        return await writeBase64(uri, mediaDir, signal);
+        return await writeBase64(uri, mediaDir, signal, budget);
     }
-    return await cacheMediaFile(mediaDir, inferExtension(null, uri), async (dest) => {
-        await mediaDownloader(outboundPolicy)(uri, dest);
+    const path = await cacheMediaFile(mediaDir, inferExtension(null, uri), async (dest) => {
+        await mediaDownloader(outboundPolicy)(uri, dest, { maxBytes: budget?.downloadMaxBytes });
     });
+    return budget === undefined ? path : await budget.addFile(path);
 }
 
 /** 发送段与上传类动作共用相同的 URI 授权与下载规则。 */
@@ -50,15 +53,23 @@ export async function resolveUriToPath(
     mediaDir: string | undefined,
     outboundPolicy?: MediaOutboundPolicy,
     localMediaRoots?: readonly string[],
+    budget?: MessageMediaBudget,
 ): Promise<string> {
     if (HTTP_URL_RE.test(uri) || uri.startsWith(BASE64_SCHEME)) {
-        return await resolveMediaUri(uri, mediaDir, outboundPolicy);
+        return await resolveMediaUri(uri, mediaDir, outboundPolicy, undefined, budget);
     }
-    return await resolveLocalMedia(uri, localMediaRoots);
+    return budget === undefined
+        ? await resolveLocalMedia(uri, localMediaRoots)
+        : await budget.resolveLocal(uri, localMediaRoots);
 }
 
 /** base64 载荷 → 落盘（先写 .bin，探测到扩展名再改名）。 */
-async function writeBase64(uri: string, mediaDir: string, signal?: AbortSignal): Promise<string> {
+async function writeBase64(
+    uri: string,
+    mediaDir: string,
+    signal?: AbortSignal,
+    budget?: MessageMediaBudget,
+): Promise<string> {
     signal?.throwIfAborted();
     const start = BASE64_SCHEME.length;
     const length = uri.length - start;
@@ -72,6 +83,7 @@ async function writeBase64(uri: string, mediaDir: string, signal?: AbortSignal):
     const expectedBytes = Math.floor((chars * 3) / 4);
     if (expectedBytes > MAX_DATA_BYTES)
         throw kernelError("base64:// 解码媒体超出限制", "INVALID_PARAM");
+    budget?.addBytes(expectedBytes);
     return await cacheMediaFile(mediaDir, ".bin", async (raw) => {
         await writeBase64Chunks(raw, uri, start + chars, expectedBytes, signal);
         const type = await detectFileType(raw, { signal }).catch(() => undefined);

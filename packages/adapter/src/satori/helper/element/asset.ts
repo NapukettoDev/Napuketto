@@ -1,7 +1,7 @@
 import { kernelError } from "@napuketto/kernel";
 import { inferExtension, type MediaOutboundPolicy } from "@napuketto/media";
 import { downloadProtocolMedia } from "../../../internal/domain/media.js";
-import { resolveLocalMedia } from "../../../internal/infra/local-media.js";
+import type { MessageMediaBudget } from "../../../internal/domain/message-media-budget.js";
 import { cacheMediaFile, leaseInternalMedia } from "../../../internal/infra/media-cache.js";
 
 /** http(s) URL 前缀。 */
@@ -18,12 +18,13 @@ interface AssetOptions {
     outboundPolicy?: MediaOutboundPolicy | undefined;
     localMediaRoots?: readonly string[] | undefined;
     account?: string;
+    budget: MessageMediaBudget;
 }
 
 export async function resolveAsset(
     src: string,
     cacheDir: string,
-    opts: AssetOptions = {},
+    opts: AssetOptions,
 ): Promise<string> {
     if (src.startsWith("internal:")) {
         const [platform, account, namespace, entry, file, extra] = src
@@ -40,15 +41,17 @@ export async function resolveAsset(
         ) {
             throw kernelError("内部媒体引用不属于当前平台及账号", "INVALID_PARAM");
         }
-        return await leaseInternalMedia(cacheDir, account, entry, file);
+        return await opts.budget.addFile(await leaseInternalMedia(cacheDir, account, entry, file));
     }
     if (HTTP_URL_RE.test(src)) {
-        return await cacheMediaFile(cacheDir, inferExtension(null, src), async (path) => {
+        const path = await cacheMediaFile(cacheDir, inferExtension(null, src), async (path) => {
             await downloadProtocolMedia(src, path, {
                 outboundPolicy: opts.outboundPolicy,
+                maxBytes: opts.budget.downloadMaxBytes,
                 errorLabel: "下载资源失败",
             });
         });
+        return await opts.budget.addFile(path);
     }
-    return await resolveLocalMedia(src, opts.localMediaRoots);
+    return await opts.budget.resolveLocal(src, opts.localMediaRoots);
 }

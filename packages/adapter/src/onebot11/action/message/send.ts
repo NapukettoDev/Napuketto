@@ -15,7 +15,7 @@ import { z } from "zod";
 import type { OneBotApi } from "../../api/onebot-api.js";
 import {
     applySendContext,
-    cqMessageToCanonical,
+    cqMessageToSegments,
     parseOB11MessageSegments,
     segmentsToCanonical,
 } from "../../helper/index.js";
@@ -66,14 +66,12 @@ async function sendOb11Message(
     payload: SendMsgPayload,
     deps: SendMsgDeps,
 ): Promise<{ message_id: number }> {
+    const segments =
+        typeof payload.message === "string"
+            ? cqMessageToSegments(payload.message, MAX_MESSAGE_SEGMENTS)
+            : parseOB11MessageSegments(payload.message);
     const peer = await resolveTargetPeer(payload, deps, "send_msg 需要 group_id 或 user_id");
-    // message: CQ 码字符串 → canonical；segment 数组 → 运行时守卫收窄 → canonical
-    let canonical: CanonicalElement[];
-    if (Array.isArray(payload.message)) {
-        canonical = segmentsToCanonical(parseOB11MessageSegments(payload.message));
-    } else {
-        canonical = cqMessageToCanonical(payload.message);
-    }
+    let canonical = segmentsToCanonical(segments);
     const prepared = await prepareOb11MessageMedia(canonical, deps, deps.getMessageMediaBudget?.());
     canonical = prepared.elements;
     try {

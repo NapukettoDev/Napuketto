@@ -87,10 +87,10 @@ export interface TemplateVars {
 
 /** 渲染模板：替换 {player}/{content}/{message} 占位符（未知占位符原样保留）。 */
 export function renderTemplate(template: string, vars: TemplateVars): string {
-    return template
-        .replaceAll("{player}", vars.player)
-        .replaceAll("{content}", vars.content ?? "")
-        .replaceAll("{message}", vars.message ?? "");
+    return template.replace(
+        /\{(player|content|message)\}/g,
+        (_, key: keyof TemplateVars) => vars[key] ?? "",
+    );
 }
 
 /** death 事件 → 群文本（message 空串时以「死亡了」代入：Bukkit deathMessage null 兜底）。 */

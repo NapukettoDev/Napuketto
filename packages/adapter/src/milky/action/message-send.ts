@@ -7,8 +7,10 @@
  */
 import type { CanonicalElement, Peer } from "@napuketto/kernel";
 import { errorMessage, isRecord, kernelError } from "@napuketto/kernel";
+import { MediaSizeLimitError } from "@napuketto/media";
 import { type ZodType, z } from "zod";
 import { prepareImageElements } from "../../internal/domain/media.js";
+import { MessageMediaBudget } from "../../internal/domain/message-media-budget.js";
 import type { MilkyApi } from "../api.js";
 import { resolveUriToPath } from "../helper/message/media-uri.js";
 import {
@@ -75,7 +77,9 @@ export async function sendMilkyMessage(
         return await sendForwardComposition(peer, segments, api);
     }
     const { elements, atUins } = outgoingSegmentsToCanonical(segments);
-    const resolved = await resolveElements(elements, atUins, api);
+    const budget = new MessageMediaBudget();
+    reserveMediaItems(elements, budget);
+    const resolved = await resolveElements(elements, atUins, api, budget);
     if (resolved.length === 0) {
         throw kernelError("消息内容为空（全部消息段不可用）", "INVALID_PARAM");
     }
@@ -103,20 +107,39 @@ async function sendForwardComposition(
     if (forward === undefined || forward.type !== "forward") {
         throw kernelError("forward 组装链收到非 forward 段", "UNKNOWN");
     }
-    const messages = narrowForwardMessages(forward.data);
-    const srcMsgIds: string[] = [];
-    for (const [i, item] of messages.entries()) {
-        const { elements, atUins } = outgoingSegmentsToCanonical(item.segments);
-        const resolved = await resolveElements(elements, atUins, api);
-        if (resolved.length === 0) {
+    const messages = narrowForwardMessages(forward.data).map(({ segments }) =>
+        outgoingSegmentsToCanonical(segments),
+    );
+    const budget = new MessageMediaBudget();
+    for (const [i, { elements }] of messages.entries()) {
+        if (elements.length === 0) {
             throw kernelError(`forward 第 ${i + 1} 条消息无可用内容段`, "INVALID_PARAM");
         }
-        const { msgId } = await api.msgApi.sendMessage(peer, resolved);
-        srcMsgIds.push(msgId);
+        reserveMediaItems(elements, budget);
     }
-    const { msgId } = await api.msgApi.sendForwardMessage(peer, peer, srcMsgIds);
-    await recallTempMessages(peer, srcMsgIds, api);
+    const prepared: CanonicalElement[][] = [];
+    for (const { elements, atUins } of messages) {
+        prepared.push(await resolveElements(elements, atUins, api, budget));
+    }
+    const srcMsgIds: string[] = [];
+    let msgId: string;
+    try {
+        for (const elements of prepared) {
+            const sent = await api.msgApi.sendMessage(peer, elements);
+            srcMsgIds.push(sent.msgId);
+        }
+        ({ msgId } = await api.msgApi.sendForwardMessage(peer, peer, srcMsgIds));
+    } finally {
+        if (srcMsgIds.length > 0) await recallTempMessages(peer, srcMsgIds, api);
+    }
     return await api.resolveSentOutput(peer, msgId);
+}
+
+function reserveMediaItems(
+    elements: readonly CanonicalElement[],
+    budget: MessageMediaBudget,
+): void {
+    budget.reserveItems(elements.filter((element) => "path" in element).length);
 }
 
 /** 收窄后的转发节点（只保留组装链真正消费的 segments）。 */
@@ -135,6 +158,9 @@ function narrowForwardMessages(data: Record<string, unknown>): NarrowedForwardMe
     if (!Array.isArray(raw) || raw.length === 0) {
         throw kernelError("forward 段 messages 必须是非空数组", "INVALID_PARAM");
     }
+    if (raw.length > MAX_OUTGOING_SEGMENTS) {
+        throw kernelError(`forward 节点数超过 ${MAX_OUTGOING_SEGMENTS}`, "INVALID_PARAM");
+    }
     const out: NarrowedForwardMessage[] = [];
     for (const item of raw) {
         if (!isRecord(item)) {
@@ -143,6 +169,9 @@ function narrowForwardMessages(data: Record<string, unknown>): NarrowedForwardMe
         const segments = item["segments"];
         if (!Array.isArray(segments) || segments.length === 0) {
             throw kernelError("forward 段 messages 项的 segments 必须是非空数组", "INVALID_PARAM");
+        }
+        if (segments.length > MAX_OUTGOING_SEGMENTS) {
+            throw kernelError(`forward 节点的段数超过 ${MAX_OUTGOING_SEGMENTS}`, "INVALID_PARAM");
         }
         const narrowed: RawOutgoingSegment[] = [];
         for (const segment of segments) {
@@ -159,7 +188,7 @@ function narrowForwardMessages(data: Record<string, unknown>): NarrowedForwardMe
     return out;
 }
 
-/** 临时消息清理（best-effort：失败只留可见垃圾，转发已发出——warn 可观测不抛）。 */
+/** 临时消息清理（best-effort：保持转发的原始结果）。 */
 async function recallTempMessages(peer: Peer, msgIds: string[], api: MilkyApi): Promise<void> {
     try {
         await api.msgApi.recallMessage(peer, msgIds);
@@ -170,7 +199,7 @@ async function recallTempMessages(peer: Peer, msgIds: string[], api: MilkyApi): 
                 count: msgIds.length,
                 error: errorMessage(e),
             },
-            "milky: forward 临时消息撤回失败（转发已发出）",
+            "milky: forward 临时消息撤回失败",
         );
     }
 }
@@ -183,11 +212,12 @@ async function resolveElements(
     elements: CanonicalElement[],
     atUins: string[],
     api: MilkyApi,
+    budget: MessageMediaBudget,
 ): Promise<CanonicalElement[]> {
     const uinToUid = await resolveAtUins(atUins, api);
     const out: CanonicalElement[] = [];
     for (const el of elements) {
-        out.push(await resolveElement(el, uinToUid, api));
+        out.push(await resolveElement(el, uinToUid, api, budget));
     }
     // 图片尺寸/MIME 在 URI 落盘之后探测（探测对象是本地副本）；同时覆盖普通
     // 发送与 forward 组装链的每条临时消息。
@@ -219,20 +249,27 @@ async function resolveElement(
     el: CanonicalElement,
     uinToUid: Map<string, string> | undefined,
     api: MilkyApi,
+    budget: MessageMediaBudget,
 ): Promise<CanonicalElement> {
     if (el.type === "at" && el.target !== "all") {
         return { ...el, target: uinToUid?.get(el.target) ?? el.target };
     }
     if ("path" in el) {
-        return {
-            ...el,
-            path: await resolveUriToPath(
+        try {
+            const path = await resolveUriToPath(
                 el.path,
                 api.mediaDir,
                 api.getMediaOutboundPolicy?.(),
                 api.getLocalMediaRoots?.(),
-            ),
-        };
+                budget,
+            );
+            return { ...el, path };
+        } catch (err) {
+            if (err instanceof MediaSizeLimitError) {
+                throw kernelError(err.message, "INVALID_PARAM", { cause: err });
+            }
+            throw err;
+        }
     }
     return el;
 }

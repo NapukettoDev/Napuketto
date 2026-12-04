@@ -14,6 +14,7 @@
  * - 未配对的标签视为文本内容的一部分
  * - 文本内容前后包含换行符的连续空白会被忽略
  */
+import { kernelError } from "@napuketto/kernel";
 import { readTag, readTagName } from "./parse-tag.js";
 
 /** Satori 消息元素（与规范 satori-parse 形状一致；type="text" 为文本节点）。 */
@@ -57,10 +58,12 @@ function encodeAttr(input: string): string {
 
 /** 行首连续空白。 */
 const LEADING_WS_RE = /^\s+/;
-/** 行尾连续空白。 */
-const TRAILING_WS_RE = /\s+$/;
 /** 换行符。 */
 const NEWLINE_RE = /[\r\n]/;
+
+const MAX_TAG_DEPTH = 64;
+const MAX_NODES = 2048;
+const MAX_ATTRS = 4096;
 
 /**
  * 文本规范化：开头/结尾的「包含换行符的连续空白」被忽略（规范），
@@ -68,15 +71,10 @@ const NEWLINE_RE = /[\r\n]/;
  */
 function normalizeText(raw: string): string {
     const leading = LEADING_WS_RE.exec(raw);
-    const trailing = TRAILING_WS_RE.exec(raw);
-    let out = raw;
-    if (leading !== null && NEWLINE_RE.test(leading[0])) {
-        out = out.slice(leading[0].length);
-    }
-    if (trailing !== null && NEWLINE_RE.test(trailing[0])) {
-        out = out.slice(0, -trailing[0].length);
-    }
-    return out;
+    const start = leading !== null && NEWLINE_RE.test(leading[0]) ? leading[0].length : 0;
+    const trailingStart = raw.trimEnd().length;
+    const end = NEWLINE_RE.test(raw.slice(trailingStart)) ? trailingStart : raw.length;
+    return raw.slice(start, end);
 }
 
 /** 解析状态（挂载根 / 标签栈 / 文本缓冲）。 */
@@ -84,6 +82,8 @@ interface ParseState {
     readonly root: SatoriElement[];
     readonly stack: SatoriElement[];
     text: string;
+    nodes: number;
+    remainingAttrs: number;
 }
 
 /** 当前挂载数组（栈顶元素 children 或根数组）。 */
@@ -96,12 +96,20 @@ function mountPoint(state: ParseState): SatoriElement[] {
     return top.children;
 }
 
+function pushNode(state: ParseState, node: SatoriElement): void {
+    if (state.nodes === MAX_NODES) {
+        throw kernelError(`Satori 消息节点数超过 ${MAX_NODES}`, "INVALID_PARAM");
+    }
+    state.nodes += 1;
+    mountPoint(state).push(node);
+}
+
 /** 归一化文本落位到当前挂载点。 */
 function pushText(state: ParseState): void {
     const normalized = normalizeText(state.text);
     state.text = "";
     if (normalized !== "") {
-        mountPoint(state).push({ type: "text", text: normalized });
+        pushNode(state, { type: "text", text: normalized });
     }
 }
 
@@ -135,10 +143,16 @@ function closeTag(state: ParseState, source: string, lt: number, slashPos: numbe
 
 /**
  * 解析 Satori 消息字符串 → 元素树。
- * 容错：未配对标签/非法标签按文本保留；解析不抛错（消息内容宽容）。
+ * 未配对或非法标签按文本保留，结构超限时拒绝。
  */
 export function parseElements(source: string): SatoriElement[] {
-    const state: ParseState = { root: [], stack: [], text: "" };
+    const state: ParseState = {
+        root: [],
+        stack: [],
+        text: "",
+        nodes: 0,
+        remainingAttrs: MAX_ATTRS,
+    };
     let i = 0;
     while (i < source.length) {
         const lt = source.indexOf("<", i);
@@ -167,14 +181,18 @@ export function parseElements(source: string): SatoriElement[] {
             continue;
         }
         // 起始 / 自闭合标签
-        const tag = readTag(source, i);
+        const tag = readTag(source, i, state.remainingAttrs);
         if (tag.name === "") {
             state.text += "<";
             continue;
         }
+        if (state.stack.length === MAX_TAG_DEPTH) {
+            throw kernelError(`Satori 消息标签深度超过 ${MAX_TAG_DEPTH}`, "INVALID_PARAM");
+        }
+        state.remainingAttrs -= tag.attrCount;
         pushText(state);
         const el: SatoriElement = { type: tag.name, attrs: tag.attrs };
-        mountPoint(state).push(el);
+        pushNode(state, el);
         if (!tag.selfClosing) {
             state.stack.push(el);
         }

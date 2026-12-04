@@ -7,7 +7,6 @@
  * - 便捷方法 uinToUid / uidToUin 委托 groupApi（at 转换 / 私聊发送用）。
  * - cacheDir 供消息元素发方向资源下载（img/audio/video/file 的 http(s) src）。
  */
-import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type {
     FriendApi,
@@ -21,7 +20,7 @@ import { ChatType, errorMessage, type Peer } from "@napuketto/kernel";
 import type { MediaOutboundPolicy } from "@napuketto/media";
 import { bindLocalMediaRoots, exportQqMedia } from "../../internal/infra/local-media.js";
 import type { AdapterLoggerLike } from "../../internal/infra/log.js";
-import { MediaCache } from "../../internal/infra/media-cache.js";
+import { MEDIA_TEMP_ROOT, MediaCache } from "../../internal/infra/media-cache.js";
 import type { SatoriToCanonicalDeps } from "../helper/element/media-convert.js";
 
 /** SatoriApi 构造参数。 */
@@ -35,7 +34,7 @@ export interface SatoriApiOptions {
     profileApi: ProfileApi;
     /** 登录身份（login.get / READY logins 用）。 */
     self: { uin: string; nickname: string };
-    /** 媒体资源下载缓存目录（缺省 `os.tmpdir()/napuketto-satori-cache`）。 */
+    /** 媒体资源下载缓存目录（缺省为当前用户媒体临时根下的 satori 目录）。 */
     cacheDir?: string | undefined;
     mediaBaseDir?: string | undefined;
     /** 群/成员缓存（guild.member.get / user.get 读缓存用）。 */
@@ -83,7 +82,7 @@ export class SatoriApi {
         this.profileApi = opts.profileApi;
         this.self = opts.self;
         this.selfUin = opts.self.uin;
-        this.cacheDir = opts.cacheDir ?? join(tmpdir(), "napuketto-satori-cache");
+        this.cacheDir = opts.cacheDir ?? join(MEDIA_TEMP_ROOT, "satori");
         this.logger = opts.logger;
         this.mediaCache = new MediaCache({
             root: this.cacheDir,

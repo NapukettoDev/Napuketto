@@ -85,14 +85,13 @@ export class KurobotMessageHandler {
     /** 发 command 请求帧（登记 pending 表供 command_result 关联）。 */
     private sendCommand(channel: string, command: string, userId: string): void {
         const id = randomUUID();
-        this.session.pendingCommands.set(id, channel);
         const sent = this.conn.send({
             type: "command",
             id,
             body: { command, source: { channel, userId } },
         });
-        if (sent !== true) {
-            this.session.pendingCommands.delete(id);
+        if (sent) {
+            this.session.trackCommand(id, channel);
         }
     }
 }

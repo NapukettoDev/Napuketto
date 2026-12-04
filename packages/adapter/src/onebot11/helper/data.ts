@@ -12,6 +12,7 @@
  */
 
 import type { CanonicalElement } from "@napuketto/kernel";
+import { kernelError } from "@napuketto/kernel";
 import type { OB11MessageSegment } from "../types/index.js";
 import {
     canonicalToSegment,
@@ -177,9 +178,13 @@ export function applySendContext(
 }
 
 /** CQ 码字符串 → OB11 segment 数组（未知 CQ 类型保留为 text 段原文）。 */
-export function cqMessageToSegments(text: string): OB11MessageSegment[] {
+export function cqMessageToSegments(text: string, maxSegments = Infinity): OB11MessageSegment[] {
+    const parts = parseCqMessage(text);
+    if (parts.length > maxSegments) {
+        throw kernelError(`消息段数超过 ${maxSegments}`, "INVALID_PARAM");
+    }
     const segments: OB11MessageSegment[] = [];
-    for (const part of parseCqMessage(text)) {
+    for (const part of parts) {
         if (typeof part === "string") {
             if (part.length > 0) {
                 segments.push({ type: "text", data: { text: part } });
