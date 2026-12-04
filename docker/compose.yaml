@@ -32,8 +32,8 @@ services:
             TZ: ${TZ:-Asia/Shanghai}
             NAPUKETTO_LOG_LEVEL: ${NAPUKETTO_LOG_LEVEL:-info}
         volumes:
-            # 必填：配置文件缺失时入口脚本会给出提示并以 78 退出
-            - ./napuketto.toml:/app/napuketto.toml
+            # 必填：配置文件缺失时入口脚本会给出提示并以 78 退出；默认只读挂载，如需在容器内修改配置可去掉 :ro
+            - ./napuketto.toml:/app/napuketto.toml:ro
             # 数据根：账号目录 / 日志 / 二维码 / QQ 原生文件（约 300MB）
             - ./.napuketto:/app/.napuketto
             # 可选：复用宿主机已安装的 Linux QQ，跳过约 190MB 下载

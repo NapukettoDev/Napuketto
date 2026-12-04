@@ -8,6 +8,10 @@ const BLOCK_SIZE = 64 * 1024;
 const FOLLOW_INTERVAL_MS = 250;
 const LF = 10;
 
+/** 单行长度上限（64 KiB）：与 runtime/process/lines.ts 对齐，防止无换行超大日志耗尽内存。 */
+export const MAX_LOG_LINE_LENGTH = 64 * 1024;
+const TRUNCATED_SUFFIX = "…[truncated]";
+
 type MatchLine = (line: string) => boolean;
 type WriteLine = (line: string) => Promise<void>;
 
@@ -17,6 +21,7 @@ export interface LogTailOptions {
     signal: AbortSignal;
     matches: MatchLine;
     write: WriteLine;
+    maxLineLength?: number;
 }
 
 async function openLog(path: string): Promise<FileHandle | undefined> {
@@ -42,6 +47,68 @@ interface ReverseLine {
     bytes: Buffer;
     start: number;
     complete: boolean;
+    truncated: boolean;
+}
+
+/**
+ * 反向扫描时的定长行头缓冲区：按从后往前的顺序追加前缀片段，始终只保留
+ * 最靠近行首的 `maxBytes` 字节（超出部分从行尾丢弃），确保无换行大文件内存有界。
+ */
+class ReverseLineBuffer {
+    #parts: Buffer[] = [];
+    #bytes = 0;
+    #truncated = false;
+    readonly #maxBytes: number;
+
+    constructor(maxBytes: number) {
+        this.#maxBytes = maxBytes;
+    }
+
+    prepend(segment: Buffer): void {
+        if (segment.length === 0) {
+            return;
+        }
+        if (segment.length > this.#maxBytes) {
+            this.#parts = [segment.subarray(0, this.#maxBytes)];
+            this.#bytes = this.#maxBytes;
+            this.#truncated = true;
+            return;
+        }
+        this.#parts.push(segment);
+        this.#bytes += segment.length;
+        if (this.#bytes <= this.#maxBytes) {
+            return;
+        }
+        this.#truncated = true;
+        let overflow = this.#bytes - this.#maxBytes;
+        let dropIndex = 0;
+        while (overflow > 0 && dropIndex < this.#parts.length) {
+            const tail = this.#parts[dropIndex];
+            if (tail === undefined) {
+                break;
+            }
+            if (tail.length <= overflow) {
+                overflow -= tail.length;
+                dropIndex += 1;
+            } else {
+                this.#parts[dropIndex] = tail.subarray(0, tail.length - overflow);
+                overflow = 0;
+            }
+        }
+        if (dropIndex > 0) {
+            this.#parts.splice(0, dropIndex);
+        }
+        this.#bytes = this.#maxBytes;
+    }
+
+    flush(): { bytes: Buffer; truncated: boolean } {
+        const bytes = Buffer.concat(this.#parts.reverse());
+        const truncated = this.#truncated;
+        this.#parts = [];
+        this.#bytes = 0;
+        this.#truncated = false;
+        return { bytes, truncated };
+    }
 }
 
 /** Work backwards on bytes so newline detection and UTF-8 characters survive block boundaries. */
@@ -49,10 +116,11 @@ async function* reverseLines(
     file: FileHandle,
     size: number,
     signal: AbortSignal,
+    maxLineBytes: number,
 ): AsyncGenerator<ReverseLine> {
     let head = size;
     let complete = false;
-    let parts: Buffer[] = [];
+    const buffer = new ReverseLineBuffer(maxLineBytes);
     for (let offset = size; offset > 0 && !signal.aborted; ) {
         const length = Math.min(offset, BLOCK_SIZE);
         offset -= length;
@@ -65,23 +133,32 @@ async function* reverseLines(
         let end = length;
         while (end > 0) {
             const newline = block.lastIndexOf(LF, end - 1);
-            parts.push(block.subarray(newline + 1, end));
+            buffer.prepend(block.subarray(newline + 1, end));
             if (newline === -1) {
                 break;
             }
             const start = offset + newline + 1;
+            const { bytes, truncated } = buffer.flush();
             if (complete || start < head) {
-                yield { bytes: Buffer.concat(parts.reverse()), start, complete };
+                yield { bytes, start, complete, truncated };
             }
-            parts = [];
             complete = true;
             head = start - 1;
             end = newline;
         }
     }
     if ((size > 0 || complete) && !signal.aborted) {
-        yield { bytes: Buffer.concat(parts.reverse()), start: 0, complete };
+        const { bytes, truncated } = buffer.flush();
+        yield { bytes, start: 0, complete, truncated };
     }
+}
+
+function decodeReverseLine(line: ReverseLine): string {
+    const raw = line.truncated
+        ? new StringDecoder("utf8").write(line.bytes)
+        : line.bytes.toString("utf8");
+    const text = raw.replace(/\r$/, "");
+    return line.truncated ? `${text}${TRUNCATED_SUFFIX}` : text;
 }
 
 async function readHistory(file: FileHandle, size: number, opts: LogTailOptions): Promise<number> {
@@ -90,11 +167,12 @@ async function readHistory(file: FileHandle, size: number, opts: LogTailOptions)
     if (opts.limit === 0 && !opts.follow) {
         return offset;
     }
-    for await (const line of reverseLines(file, size, opts.signal)) {
+    const maxLineLength = opts.maxLineLength ?? MAX_LOG_LINE_LENGTH;
+    for await (const line of reverseLines(file, size, opts.signal, maxLineLength)) {
         if (opts.follow && !line.complete) {
             offset = line.start;
         } else if (history.length < opts.limit) {
-            const text = line.bytes.toString("utf8").replace(/\r$/, "");
+            const text = decodeReverseLine(line);
             if (opts.matches(text)) {
                 history.push(text);
             }
@@ -115,14 +193,17 @@ async function readHistory(file: FileHandle, size: number, opts: LogTailOptions)
 class FollowLog {
     #decoder = new StringDecoder("utf8");
     #partial = "";
+    #discarding = false;
     #info: Stats;
     #offset: number;
+    readonly #maxLineLength: number;
     readonly #opts: LogTailOptions;
 
     constructor(info: Stats, offset: number, opts: LogTailOptions) {
         this.#info = info;
         this.#offset = offset;
         this.#opts = opts;
+        this.#maxLineLength = opts.maxLineLength ?? MAX_LOG_LINE_LENGTH;
     }
 
     async read(file: FileHandle, info: Stats): Promise<void> {
@@ -134,6 +215,7 @@ class FollowLog {
             this.#offset = 0;
             this.#decoder = new StringDecoder("utf8");
             this.#partial = "";
+            this.#discarding = false;
         }
         this.#info = info;
         const remaining = info.size - this.#offset;
@@ -153,21 +235,34 @@ class FollowLog {
     }
 
     async #writeCompleteLines(text: string): Promise<void> {
-        const lines = text.split("\n");
-        if (lines.length === 1) {
-            this.#partial += text;
-            return;
-        }
-        lines[0] = this.#partial + lines[0];
-        this.#partial = lines.pop() ?? "";
-        for (const raw of lines) {
+        let cursor = 0;
+        while (cursor < text.length) {
+            const newline = text.indexOf("\n", cursor);
+            const end = newline === -1 ? text.length : newline;
+            if (!this.#discarding) {
+                const segment = text.slice(cursor, end);
+                const remaining = this.#maxLineLength - this.#partial.length;
+                if (segment.length <= remaining) {
+                    this.#partial += segment;
+                } else {
+                    this.#partial += segment.slice(0, Math.max(remaining, 0));
+                    this.#discarding = true;
+                }
+            }
+            if (newline === -1) {
+                return;
+            }
+            const raw = this.#partial.replace(/\r$/, "");
+            const line = this.#discarding ? `${raw}${TRUNCATED_SUFFIX}` : raw;
+            this.#partial = "";
+            this.#discarding = false;
             if (this.#opts.signal.aborted) {
                 return;
             }
-            const line = raw.replace(/\r$/, "");
             if (this.#opts.matches(line)) {
                 await this.#opts.write(line);
             }
+            cursor = newline + 1;
         }
     }
 }

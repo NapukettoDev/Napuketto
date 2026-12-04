@@ -31,6 +31,7 @@ import { QR_LINE_PREFIX, renderQrLine } from "../console/qr.js";
 import { CONSOLE_CHILD_ENV, shouldEnableConsole, TerminalConsole } from "../console/terminal.js";
 import {
     type AccountRuntime,
+    checkProcessIdentity,
     killProcessTree,
     patchAccountRuntime,
     readAccountRuntime,
@@ -426,17 +427,32 @@ function stopAll(ctx: SupervisorCtx, finish: (code: number) => void): () => void
     };
 }
 
-function forceStopAccount(ctx: SupervisorCtx, uin: string, child: ChildProcess): void {
+export function forceStopAccount(
+    ctx: Pick<SupervisorCtx, "dataRoot">,
+    uin: string,
+    child: ChildProcess,
+    kill: typeof killProcessTree = killProcessTree,
+): void {
     const pid = child.pid;
     if (pid === undefined || child.exitCode !== null || child.signalCode !== null) {
         return;
     }
     const runtime = readAccountRuntime(ctx.dataRoot, uin);
-    killProcessTree(pid, {
+    const extraPids: number[] = [];
+    if (runtime?.pid === pid && runtime.selfHostPid !== undefined) {
+        const identity = checkProcessIdentity(runtime.selfHostPid, runtime.selfHostCmdline);
+        if (identity === "mismatch") {
+            logger.warn(
+                { uin, role: "self-host", pid: runtime.selfHostPid },
+                "PID 已被无关进程复用（命令行不匹配），跳过强杀以避免误杀",
+            );
+        } else {
+            extraPids.push(runtime.selfHostPid);
+        }
+    }
+    kill(pid, {
         graceMs: 0,
-        ...(runtime?.pid === pid && runtime.selfHostPid !== undefined
-            ? { extraPids: [runtime.selfHostPid] }
-            : {}),
+        ...(extraPids.length > 0 ? { extraPids } : {}),
         onError: (message) => logger.warn({ uin, message }, "强制停止失败"),
     });
 }

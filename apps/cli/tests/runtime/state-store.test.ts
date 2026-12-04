@@ -1,14 +1,150 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import process from "node:process";
 import { expect, vi } from "vitest";
+import { forceStopAccount } from "../../src/runtime/process/supervisor.js";
 import {
     type AccountRuntime,
     accountDir,
+    type KillProcessTreeOptions,
     readAccountRuntime,
+    runtimeStatePath,
     writeAccountRuntime,
 } from "../../src/runtime/state/index.js";
-import { cliTest } from "../commands/support.js";
+import { renderStatusPanel } from "../../src/runtime/state/status-view.js";
+import { cliTest, inheritedEnv } from "../commands/support.js";
+
+const supportsCmdline = process.platform === "win32" || process.platform === "linux";
+
+async function spawnFixture(marker: string): Promise<{
+    child: ChildProcess;
+    pid: number;
+    stop: () => Promise<void>;
+}> {
+    const child = spawn(process.execPath, ["--eval", "setInterval(() => {}, 1000)", "--", marker], {
+        stdio: "ignore",
+        windowsHide: true,
+        env: inheritedEnv,
+    });
+    const closed = new Promise<void>((resolve) => child.once("close", resolve));
+    await once(child, "spawn");
+    const pid = child.pid;
+    if (pid === undefined) {
+        throw new Error("Fixture process has no PID");
+    }
+    return {
+        child,
+        pid,
+        async stop() {
+            if (child.exitCode === null && child.signalCode === null) {
+                child.kill();
+            }
+            await closed;
+        },
+    };
+}
+
+cliTest("readAccountRuntime 拒绝 uin 与目录名不匹配的状态文件，且落盘权限为 0o600", ({ cli }) => {
+    const state: AccountRuntime = {
+        uin: "10001",
+        pid: process.pid,
+        startedAt: "2026-01-01T00:00:00.000Z",
+        kind: "supervisor-child",
+        status: "running",
+    };
+    writeAccountRuntime(cli.dataDir, state);
+    if (process.platform !== "win32") {
+        expect(fs.statSync(runtimeStatePath(cli.dataDir, "10001")).mode & 0o777).toBe(0o600);
+    }
+    expect(readAccountRuntime(cli.dataDir, "10001")).toEqual(state);
+
+    // 篡改文件内 uin 为其他账号：读取方必须拒绝
+    fs.writeFileSync(
+        runtimeStatePath(cli.dataDir, "10001"),
+        JSON.stringify({ ...state, uin: "20002" }),
+        "utf8",
+    );
+    expect(readAccountRuntime(cli.dataDir, "10001")).toBeNull();
+});
+
+cliTest.runIf(supportsCmdline)(
+    "forceStopAccount 在 selfHostPid 命令行不匹配时跳过强杀该 PID，匹配时纳入强杀列表",
+    async ({ cli }) => {
+        const boot = await spawnFixture("supervisor-boot-fixture");
+        const selfHost = await spawnFixture("supervisor-self-host-fixture");
+        try {
+            const calls: Array<{ pid: number; options: KillProcessTreeOptions | undefined }> = [];
+            const captureKill = (pid: number, options?: KillProcessTreeOptions): void => {
+                calls.push({ pid, options });
+            };
+
+            writeAccountRuntime(cli.dataDir, {
+                uin: "10001",
+                pid: boot.pid,
+                selfHostPid: selfHost.pid,
+                selfHostCmdline: "unrelated-reused-process-cmdline",
+                startedAt: "2026-01-01T00:00:00.000Z",
+                kind: "supervisor-child",
+                status: "running",
+            });
+            forceStopAccount({ dataRoot: cli.dataDir }, "10001", boot.child, captureKill);
+            expect(calls).toHaveLength(1);
+            expect(calls[0]?.pid).toBe(boot.pid);
+            expect(calls[0]?.options?.extraPids).toBeUndefined();
+
+            writeAccountRuntime(cli.dataDir, {
+                uin: "10001",
+                pid: boot.pid,
+                selfHostPid: selfHost.pid,
+                selfHostCmdline: "supervisor-self-host-fixture",
+                startedAt: "2026-01-01T00:00:00.000Z",
+                kind: "supervisor-child",
+                status: "running",
+            });
+            forceStopAccount({ dataRoot: cli.dataDir }, "10001", boot.child, captureKill);
+            expect(calls).toHaveLength(2);
+            expect(calls[1]?.pid).toBe(boot.pid);
+            expect(calls[1]?.options?.extraPids).toEqual([selfHost.pid]);
+        } finally {
+            await boot.stop();
+            await selfHost.stop();
+        }
+    },
+);
+
+cliTest("renderStatusPanel 在 TTY 下剥离 account.uin 中的 VT 与 C1 控制字符", () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+    Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+    try {
+        const panel = renderStatusPanel({
+            supervisor: null,
+            accounts: [
+                {
+                    uin: "\x1b[31m10001\x1b]0;pwn\x07\u009b2J\u0085",
+                    pid: 1234,
+                    alive: false,
+                    kind: "single-boot",
+                    startedAt: "2026-01-01T00:00:00.000Z",
+                    restartCount: 0,
+                    exitCode: 0,
+                },
+            ],
+        });
+        expect(panel).toContain("10001");
+        expect(panel).not.toContain("pwn");
+        expect(panel).not.toContain("\x1b[31m");
+        expect(panel).not.toContain("\u009b");
+        expect(panel).not.toContain("\u0085");
+    } finally {
+        if (descriptor !== undefined) {
+            Object.defineProperty(process.stdout, "isTTY", descriptor);
+        } else {
+            delete (process.stdout as { isTTY?: boolean }).isTTY;
+        }
+    }
+});
 
 cliTest.skipIf(process.platform !== "win32")(
     "Windows 原子替换遇到 EPERM 时重试，永久失败时保留已提交状态",

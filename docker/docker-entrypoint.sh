@@ -23,7 +23,7 @@ if [ ! -f "$CONFIG" ]; then
 
 请把项目的 napuketto.toml 挂载进容器，例如：
   volumes:
-    - ./napuketto.toml:/app/napuketto.toml
+    - ./napuketto.toml:/app/napuketto.toml:ro
 
 没有现成配置时，可从模板开始（仓库 docker/napuketto.toml.example）：
   cp napuketto.toml.example napuketto.toml
@@ -38,12 +38,14 @@ mkdir -p "$DATA_ROOT"
 
 # 只在属主不是 node 时对齐一次；.owner-ok 标记避免 Windows/macOS 的 bind mount
 # 每次启动都重复 chown 整个数据根（QQ 原生文件约 300MB）。
+# 标记文件须降权为 node 且确认非符号链接后再写，避免以 root 截断任意目标文件。
 if [ "$(id -u)" = "0" ]; then
-    if [ "$(stat -c %u "$DATA_ROOT")" != "1000" ] && [ ! -f "$DATA_ROOT/.owner-ok" ]; then
+    if [ "$(stat -c %u "$DATA_ROOT")" != "1000" ] && [ ! -e "$DATA_ROOT/.owner-ok" ] && [ ! -L "$DATA_ROOT/.owner-ok" ]; then
         chown -R node:node "$DATA_ROOT" 2>/dev/null || true
-        : >"$DATA_ROOT/.owner-ok" 2>/dev/null || true
+        setpriv --reuid=node --regid=node --init-groups --no-new-privs \
+            sh -c 'test ! -L "$1" && : >"$1"' _ "$DATA_ROOT/.owner-ok" 2>/dev/null || true
     fi
-    exec setpriv --reuid=node --regid=node --init-groups "$@"
+    exec setpriv --reuid=node --regid=node --init-groups --no-new-privs "$@"
 fi
 
 exec "$@"

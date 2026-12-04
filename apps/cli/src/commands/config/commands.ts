@@ -46,22 +46,22 @@ export interface ConfigOutputOptions {
 }
 
 /** config init：生成全局 TOML 配置文件（项目根）+ 数据根目录。
- * 文件不存在 → 写带注释模板；已存在 → 跳过（不覆盖用户配置）。
- * 输出原始模板内容（账号未填时解析会校验失败，init 只负责生成不校验）。 */
+ * 文件不存在 → 写带注释模板并输出模板内容；已存在 → 跳过且不向 stdout 输出原文件，
+ * 避免无意把用户配置里的真实 token 打印到终端或 CI 日志。 */
 export async function cmdConfigInit(opts: { dataDir?: string }): Promise<void> {
     const dataRoot = resolveDataRoot(opts.dataDir);
     mkdirSync(dataRoot, { recursive: true });
     const store = new CliConfigStore(dataRoot);
     const created = await ensureConfigTemplate(store.path);
-    const raw = await readFile(store.path, "utf8");
     logger.info({ dataRoot }, "数据根");
     if (created) {
+        const raw = await readFile(store.path, "utf8");
         logger.info({ path: store.path }, "全局配置已生成（请编辑 accounts 段填入 QQ 号）");
+        // 新建模板不含真实凭据，原样输出到 stdout 便于脚本消费
+        process.stdout.write(raw);
     } else {
         logger.info({ path: store.path }, "全局配置已存在（跳过生成，避免覆盖用户配置）");
     }
-    // TOML 内容为功能输出（机器可读），保持原样 stdout，不做日志包装
-    process.stdout.write(raw);
 }
 
 /** config list：列出全局配置与各账号目录（stdout 敏感字段默认脱敏）。 */

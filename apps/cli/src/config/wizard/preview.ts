@@ -4,9 +4,42 @@ import type { CliAccountConfig, CliConfig } from "../schema.js";
 import { PROTOCOL_NAMES, type ProtocolName } from "../template.js";
 import { isLoopbackHost, protocolListeners, type WizardListener } from "./listeners.js";
 
-const SENSITIVE_KEY = /^(?:token|access[_-]?token|secret|password)$/i;
+const SENSITIVE_KEY = /^(?:token|access[_-]?token|secret|password|authorization|api[_-]?key)$/i;
+const URL_SCHEME = /^(?:https?|wss?):\/\//i;
+const SENSITIVE_QUERY_KEY =
+    /^(?:token|access[_-]?token|secret|key|api[_-]?key|password|authorization)$/i;
+
+/** 脱敏 URL 中的 userinfo 与敏感查询参数；未命中敏感信息时原样返回。 */
+export function maskUrlSecrets(raw: string): string {
+    if (!URL_SCHEME.test(raw)) {
+        return raw;
+    }
+    const parsed = URL.parse(raw);
+    if (parsed === null) {
+        return raw;
+    }
+    let changed = false;
+    if (parsed.username !== "" || parsed.password !== "") {
+        parsed.username = "***";
+        parsed.password = "";
+        changed = true;
+    }
+    for (const key of new Set(parsed.searchParams.keys())) {
+        if (
+            SENSITIVE_QUERY_KEY.test(key) &&
+            parsed.searchParams.getAll(key).some((v) => v !== "")
+        ) {
+            parsed.searchParams.set(key, "***");
+            changed = true;
+        }
+    }
+    return changed ? parsed.toString() : raw;
+}
 
 function maskSecrets(value: unknown): unknown {
+    if (typeof value === "string") {
+        return maskUrlSecrets(value);
+    }
     if (Array.isArray(value)) {
         return value.map(maskSecrets);
     }
@@ -186,7 +219,7 @@ function protocolDetail(protocol: ProtocolName, section: Record<string, unknown>
     if (protocol === "kurobot") {
         const url =
             typeof section["url"] === "string" && section["url"] !== ""
-                ? section["url"]
+                ? maskUrlSecrets(section["url"])
                 : "未配置地址";
         const token = hasCredential(section["token"]) ? ", token=***" : "";
         return `kurobot (${url}${token})`;

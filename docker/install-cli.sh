@@ -24,4 +24,4 @@ if [ "$actual" != "$integrity" ]; then
     exit 2
 fi
 
-npm install -g --no-fund --no-audit --prefix "$prefix" "$archive"
+npm install -g --ignore-scripts --no-fund --no-audit --prefix "$prefix" "$archive"

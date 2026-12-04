@@ -122,12 +122,18 @@ function replaceRuntimeFile(source: string, target: string): void {
  * 避免 supervisor / boot 并发写同一目录时互相踩临时文件；写入或替换失败时清理
  * 临时文件后原样抛出。
  */
+/** 状态文件权限（仅属主可读写，防止同机其他用户窥探或篡改运行时状态）。 */
+const RUNTIME_FILE_MODE = 0o600;
+
 function writeJsonAtomic(path: string, value: AccountRuntime | SupervisorRuntime): void {
     const dir = dirname(path);
     mkdirSync(dir, { recursive: true });
     const tmpPath = join(dir, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
     try {
-        writeFileSync(tmpPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+        writeFileSync(tmpPath, `${JSON.stringify(value, null, 2)}\n`, {
+            encoding: "utf8",
+            mode: RUNTIME_FILE_MODE,
+        });
         replaceRuntimeFile(tmpPath, path);
     } catch (err) {
         removeIfExists(tmpPath);
@@ -222,10 +228,10 @@ function isSupervisorRuntime(val: unknown): val is SupervisorRuntime {
     );
 }
 
-/** 读账号运行时状态（缺失/损坏返回 null）。 */
+/** 读账号运行时状态（缺失/损坏/uin 与目录不匹配返回 null）。 */
 export function readAccountRuntime(dataRoot: string, uin: string): AccountRuntime | null {
     const raw = readJson(runtimeStatePath(dataRoot, uin));
-    return isAccountRuntime(raw) ? raw : null;
+    return isAccountRuntime(raw) && raw.uin === uin ? raw : null;
 }
 
 /** 写 supervisor 运行时状态（数据根缺省时自动创建——首次在新目录 start 不再 ENOENT）。 */

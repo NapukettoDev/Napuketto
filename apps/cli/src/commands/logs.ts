@@ -1,9 +1,15 @@
 import { once } from "node:events";
 import process from "node:process";
+import { stripVTControlCharacters } from "node:util";
 import { getErrorCode, isRecord, kernelError } from "@napuketto/kernel";
 import { parseCliQq } from "../config/schema.js";
 import { resolveCliLogFile } from "../logger.js";
 import { tailLog } from "../runtime/diagnostics/log-tail.js";
+
+/** 剥离 VT 转义序列与 C1 控制字符，防止恶意日志内容向 TTY 注入终端控制指令。 */
+function stripTerminalControls(text: string): string {
+    return stripVTControlCharacters(text).replace(/[\u0080-\u009f]/gu, "");
+}
 
 export interface LogsOptions {
     qq?: string;
@@ -55,6 +61,7 @@ export async function cmdLogs(dataRoot: string, opts: LogsOptions): Promise<void
     if (follow) {
         process.once("SIGINT", stop);
     }
+    const sanitize = process.stdout.isTTY === true;
     try {
         const found = await tailLog(path, {
             limit,
@@ -62,7 +69,8 @@ export async function cmdLogs(dataRoot: string, opts: LogsOptions): Promise<void
             signal,
             matches: (line) => qq === undefined || matchesAccount(line, qq),
             write: async (line) => {
-                if (!process.stdout.write(`${line}\n`)) {
+                const output = sanitize ? stripTerminalControls(line) : line;
+                if (!process.stdout.write(`${output}\n`)) {
                     await once(process.stdout, "drain", { signal });
                 }
             },

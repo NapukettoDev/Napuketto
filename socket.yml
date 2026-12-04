@@ -9,10 +9,13 @@ version: 2
 projectIgnorePaths: []
 triggerPaths:
   - "package.json"
+  - "packages/*/package.json"
+  - "apps/*/package.json"
   - "pnpm-lock.yaml"
   - "pnpm-workspace.yaml"
   - ".github/workflows/**"
   - "docker/Dockerfile"
+  - "docker/install-cli.sh"
 githubApp:
   enabled: true
   # 保留安全告警评论与 check run，关闭常规 PR 的依赖概览表评论以减少噪音

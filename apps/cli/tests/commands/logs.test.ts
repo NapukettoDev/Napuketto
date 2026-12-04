@@ -5,7 +5,8 @@ import { join } from "node:path";
 import process from "node:process";
 import { setTimeout } from "node:timers/promises";
 import { expect } from "vitest";
-import { cliEntry, cliTest, inheritedEnv } from "./support.js";
+import { MAX_LOG_LINE_LENGTH, tailLog } from "../../src/runtime/diagnostics/log-tail.js";
+import { cliEntry, cliTest, inheritedEnv, ttyArgs } from "./support.js";
 
 const UIN = "10001";
 const OTHER = "10002";
@@ -139,3 +140,58 @@ cliTest(
         }
     },
 );
+
+cliTest("log-tail 在历史读取与 follow 模式下均截断超长行并附加标记", async ({ cli }) => {
+    await mkdir(cli.dataDir);
+    const logPath = join(cli.dataDir, LOG_NAME);
+    const overlongHistory = `HEAD-${"A".repeat(MAX_LOG_LINE_LENGTH + 4096)}-TAIL`;
+    const normalHistory = "normal-history-line";
+    await writeFile(logPath, `${overlongHistory}\n${normalHistory}\n`);
+
+    const controller = new AbortController();
+    const collected: string[] = [];
+    const running = tailLog(logPath, {
+        limit: 10,
+        follow: true,
+        signal: controller.signal,
+        matches: () => true,
+        write: async (line) => {
+            collected.push(line);
+        },
+    });
+    try {
+        await expect.poll(() => collected.length, { timeout: 4000 }).toBe(2);
+        expect(collected[0]).toBe(`${overlongHistory.slice(0, MAX_LOG_LINE_LENGTH)}…[truncated]`);
+        expect(collected[1]).toBe(normalHistory);
+
+        const overlongFollow = `FOLLOW-${"B".repeat(MAX_LOG_LINE_LENGTH + 4096)}-END`;
+        const normalFollow = "normal-follow-line";
+        await appendFile(logPath, `${overlongFollow}\n${normalFollow}\n`);
+
+        await expect.poll(() => collected.length, { timeout: 4000 }).toBe(4);
+        expect(collected[2]).toBe(`${overlongFollow.slice(0, MAX_LOG_LINE_LENGTH)}…[truncated]`);
+        expect(collected[3]).toBe(normalFollow);
+    } finally {
+        controller.abort();
+        await running.catch(() => undefined);
+    }
+});
+
+cliTest("logs 在 TTY 下剥离 VT 与 C1 控制字符，非 TTY 管道保留原文", async ({ cli }) => {
+    await mkdir(cli.dataDir);
+    await writeFile(cli.configPath, LOG_CONFIG);
+    const rawLine = "\x1b[31mred\x1b[0m \x1b]0;injected-title\x07 \u009b2J\u0085plain";
+    await writeFile(join(cli.dataDir, LOG_NAME), `${rawLine}\n`);
+
+    const tty = await cli.run(["logs", "-n", "1"], {}, ttyArgs);
+    expect(tty.code, tty.stderr).toBe(0);
+    expect(tty.stdout).toBe("red  plain\n");
+    expect(tty.stdout).not.toContain("\x1b");
+    expect(tty.stdout).not.toContain("injected-title");
+    expect(tty.stdout).not.toContain("\u009b");
+    expect(tty.stdout).not.toContain("\u0085");
+
+    const pipe = await cli.run(["logs", "-n", "1"]);
+    expect(pipe.code, pipe.stderr).toBe(0);
+    expect(pipe.stdout).toBe(`${rawLine}\n`);
+});

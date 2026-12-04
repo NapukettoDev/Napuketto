@@ -183,6 +183,21 @@ async function configureListener(
     });
 }
 
+export function validateKurobotUrl(input: string | undefined, fallback = ""): string | undefined {
+    const value = (input || fallback).trim();
+    const url = URL.parse(value);
+    if (
+        !/^wss?:\/\/[^/]/.test(value) ||
+        !url?.hostname ||
+        url.username !== "" ||
+        url.password !== "" ||
+        value.includes("#")
+    ) {
+        return "请输入有效的 ws:// 或 wss:// 服务端地址，地址中不能包含用户名、密码或片段。";
+    }
+    return;
+}
+
 async function configureKurobot(
     section: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
@@ -192,14 +207,7 @@ async function configureKurobot(
             message: "KuroBot 服务端地址",
             placeholder: current,
             defaultValue: current,
-            validate(input) {
-                const value = (input || current).trim();
-                const url = URL.parse(value);
-                if (!url?.hostname || !/^wss?:\/\//.test(value)) {
-                    return "请输入有效的 ws:// 或 wss:// 服务端地址";
-                }
-                return;
-            },
+            validate: (input) => validateKurobotUrl(input, current),
         }),
     ).trim();
     log.info("KuroBot Token 需与服务端配置一致。");

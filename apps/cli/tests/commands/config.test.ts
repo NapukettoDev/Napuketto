@@ -14,6 +14,7 @@ cliTest("config init 与首次启动写入同一份默认模板", async ({ cli }
     const init = await cli.run(["config", "init"], {}, ttyArgs);
     expect(init.code, init.stdout + init.stderr).toBe(0);
     expect(init.stdout).not.toContain(bannerStart);
+    expect(init.stdout).toContain(expected);
     expect(await readFile(cli.configPath, "utf8")).toBe(expected);
 
     await unlink(cli.configPath);
@@ -21,6 +22,19 @@ cliTest("config init 与首次启动写入同一份默认模板", async ({ cli }
     expect(startup.code, startup.stdout + startup.stderr).toBe(78);
     expect(startup.stdout).toContain("模板占位值");
     expect(await readFile(cli.configPath, "utf8")).toBe(expected);
+});
+
+cliTest("config init 在配置已存在时不向 stdout 输出原文件内容", async ({ cli }) => {
+    const secret = "fixture-existing-init-secret";
+    const existing = `${FILE_CONFIG}[accounts.onebot11]\ntoken = "${secret}"\n`;
+    await writeFile(cli.configPath, existing);
+
+    const init = await cli.run(["config", "init"], TOML_ONLY);
+    expect(init.code, init.stdout + init.stderr).toBe(0);
+    expect(init.stdout).toBe("");
+    expect(init.stdout).not.toContain(secret);
+    expect(init.stderr).not.toContain(secret);
+    expect(await readFile(cli.configPath, "utf8")).toBe(existing);
 });
 
 cliTest.for(["默认启动", "supervisor"])(

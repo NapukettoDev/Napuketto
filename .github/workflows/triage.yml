@@ -39,36 +39,38 @@ on:
 jobs:
   triage-issue:
     if: github.event_name == 'issues'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       issues: write
     steps:
       - name: 自动指派并标记待分诊
         run: |
-          gh issue edit "${{ github.event.issue.number }}" \
+          gh issue edit "$ISSUE_NUMBER" \
             --repo "$GITHUB_REPOSITORY" \
             --add-assignee "Oppenheymu" \
             --add-label "needs triage"
         env:
           GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
 
   assign-pr:
     if: github.event_name == 'pull_request_target' && github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       pull-requests: write
     steps:
       - name: 自动指派维护者
         run: |
-          gh pr edit "${{ github.event.pull_request.number }}" \
+          gh pr edit "$PR_NUMBER" \
             --repo "$GITHUB_REPOSITORY" \
             --add-assignee "Oppenheymu"
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
 
   label-pr:
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: write

@@ -1,4 +1,5 @@
-import { styleText } from "node:util";
+import process from "node:process";
+import { stripVTControlCharacters, styleText } from "node:util";
 import { isPidAlive } from "./control.js";
 import {
     type AccountRuntime,
@@ -96,13 +97,19 @@ function colorState(label: string): string {
     return styleText(label === "运行中" ? "green" : "yellow", label);
 }
 
+function sanitizeCell(text: string): string {
+    return process.stdout.isTTY === true
+        ? stripVTControlCharacters(text).replace(/[\u0080-\u009f]/gu, "")
+        : text;
+}
+
 function accountCells(account: AccountStatusRow, now: number): string[] {
     const pid =
         account.selfHostPid === undefined
             ? `${account.pid}`
             : `${account.pid} (${account.selfHostPid})`;
     return [
-        account.uin,
+        sanitizeCell(account.uin),
         stateLabel(account.alive),
         account.kind === "supervisor-child" ? "托管" : "单账号",
         pid,

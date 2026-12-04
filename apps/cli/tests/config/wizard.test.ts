@@ -2,6 +2,7 @@ import { stripVTControlCharacters } from "node:util";
 import { milkyConfigSchema } from "@napuketto/adapter";
 import { parseToml, stringifyToml } from "@napuketto/kernel";
 import { describe, expect, test } from "vitest";
+import { validateKurobotUrl } from "../../src/commands/config/wizard-protocols.js";
 import { parseCliConfig } from "../../src/config/schema.js";
 import {
     occupiedListenerPorts,
@@ -11,6 +12,7 @@ import {
 } from "../../src/config/wizard/listeners.js";
 import {
     configOutputRecord,
+    maskUrlSecrets,
     renderChangeSummary,
     summarizeConfigChanges,
 } from "../../src/config/wizard/preview.js";
@@ -266,5 +268,83 @@ describe("向导配置预览", () => {
         expect(
             renderChangeSummary(original, next).map((line) => stripVTControlCharacters(line)),
         ).toEqual(["~ autoRestart = false"]);
+    });
+
+    test("脱敏 authorization、apiKey 键名以及 URL 中的 userinfo 与敏感查询参数", () => {
+        const sensitive = parseCliConfig({
+            accounts: [
+                {
+                    qq: "20002",
+                    onebot11: {
+                        authorization: "Bearer fixture-auth-secret",
+                        apiKey: "fixture-api-key-camel",
+                        api_key: "fixture-api-key-snake",
+                        "api-key": "fixture-api-key-kebab",
+                        wsReverseUrls: [
+                            {
+                                enabled: true,
+                                url: "wss://user:pass@ws.example.invalid/bot?token=fixture-ws-tok&keep=1",
+                            },
+                        ],
+                        httpPostUrls: [
+                            {
+                                enabled: true,
+                                url: "https://hook:pwd@hook.example.invalid/ev?access_token=fixture-at&secret=fixture-sec&key=fixture-k",
+                            },
+                        ],
+                    },
+                    kurobot: {
+                        url: "wss://kuro:pw@kuro.example.invalid:25580/ws?token=fixture-kuro-tok",
+                        token: "fixture-kuro-field",
+                    },
+                },
+            ],
+        });
+        const rendered = stringifyToml(configOutputRecord(sensitive));
+        expect(rendered).not.toContain("fixture");
+        expect(rendered).not.toContain("user:pass");
+        expect(rendered).not.toContain("hook:pwd");
+        expect(rendered).not.toContain("kuro:pw");
+        expect(parseToml(rendered)).toMatchObject({
+            accounts: [
+                {
+                    onebot11: {
+                        authorization: "***",
+                        apiKey: "***",
+                        api_key: "***",
+                        "api-key": "***",
+                        wsReverseUrls: [
+                            { url: "wss://***@ws.example.invalid/bot?token=***&keep=1" },
+                        ],
+                        httpPostUrls: [
+                            {
+                                url: "https://***@hook.example.invalid/ev?access_token=***&secret=***&key=***",
+                            },
+                        ],
+                    },
+                    kurobot: {
+                        url: "wss://***@kuro.example.invalid:25580/ws?token=***",
+                        token: "***",
+                    },
+                },
+            ],
+        });
+        const summary = renderChangeSummary(previous, sensitive)
+            .map((line) => stripVTControlCharacters(line))
+            .join("\n");
+        expect(summary).not.toContain("fixture");
+        expect(summary).not.toContain("kuro:pw");
+        expect(summary).toContain("wss://***@kuro.example.invalid:25580/ws?token=***");
+        expect(maskUrlSecrets("ws://127.0.0.1:25580")).toBe("ws://127.0.0.1:25580");
+    });
+
+    test("KuroBot 地址校验拒绝 userinfo 与片段，允许正常 ws/wss 地址", () => {
+        expect(validateKurobotUrl("ws://127.0.0.1:25580")).toBeUndefined();
+        expect(validateKurobotUrl("wss://kuro.example.invalid:25580/ws")).toBeUndefined();
+        expect(validateKurobotUrl("wss://user:pass@kuro.example.invalid:25580")).toBeDefined();
+        expect(validateKurobotUrl("wss://user@kuro.example.invalid:25580")).toBeDefined();
+        expect(validateKurobotUrl("wss://:pass@kuro.example.invalid:25580")).toBeDefined();
+        expect(validateKurobotUrl("wss://kuro.example.invalid:25580/#frag")).toBeDefined();
+        expect(validateKurobotUrl("http://127.0.0.1:25580")).toBeDefined();
     });
 });
