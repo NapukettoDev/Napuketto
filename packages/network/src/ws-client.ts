@@ -8,11 +8,12 @@
  */
 import { type ClientOptions, WebSocket } from "ws";
 import { isWsOpen, type Respond, type TransportAdapter, type WsClientOptions } from "./types.js";
-import { sendWsText, startWsHeartbeat, wsPayloadLimit } from "./ws-flow.js";
+import { dispatchWsRequest, sendWsText, startWsHeartbeat, wsPayloadLimit } from "./ws-flow.js";
 
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const DEFAULT_MAX_RECONNECT_DELAY_MS = 30_000;
 const DEFAULT_RECONNECT_JITTER_RATIO = 0.2;
+const HANDSHAKE_TIMEOUT_MS = 15_000;
 
 function reconnectDelay(
     reconnect: NonNullable<WsClientOptions["reconnect"]>,
@@ -118,6 +119,8 @@ export class WsClient implements TransportAdapter {
         const { headers, rejectUnauthorized, maxPayloadBytes } = this.opts;
         return {
             maxPayload: wsPayloadLimit(maxPayloadBytes),
+            perMessageDeflate: false,
+            handshakeTimeout: HANDSHAKE_TIMEOUT_MS,
             skipUTF8Validation: false,
             ...(headers === undefined ? {} : { headers }),
             ...(rejectUnauthorized === undefined ? {} : { rejectUnauthorized }),
@@ -126,18 +129,9 @@ export class WsClient implements TransportAdapter {
 
     private bind(ws: WebSocket): void {
         ws.on("message", (raw) => {
-            let req: unknown;
-            try {
-                const parsed: unknown = JSON.parse(raw.toString());
-                req = parsed;
-            } catch {
-                return;
-            }
-            this.onRequest?.(req, (res) => {
-                if (isWsOpen(ws)) {
-                    sendWsText([ws], JSON.stringify(res), this.opts.maxBufferedBytes);
-                }
-            });
+            dispatchWsRequest(ws, raw, this.opts.maxBufferedBytes, (req, respond) =>
+                this.onRequest?.(req, respond),
+            );
         });
         ws.on("error", () => {
             // ws 库要求 error 监听避免未处理异常；错误会伴随 close 触发重连逻辑

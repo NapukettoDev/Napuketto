@@ -36,10 +36,7 @@ const V1_PREFIX = "/v1/";
  */
 const DEFAULT_IDENTIFY_TIMEOUT_MS = 10_000;
 
-/**
- * 鉴权失败关闭码：4004 = authentication failed（Satori SDK 生态惯例）。
- * 与 OB11 的 4401 区分，避免 SDK 把「未认证」误判成通用「拒绝」。
- */
+/** IDENTIFY 鉴权失败使用 4004（Satori SDK 约定）。 */
 const WS_CLOSE_CODE_UNAUTHORIZED = 4004;
 
 /** resource.method 路径模式（resource 与 method 均为字母开头的小写标识符，可含连字符/数字）。 */

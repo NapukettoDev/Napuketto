@@ -108,49 +108,75 @@ describe("WsClient", () => {
         expect(seenHeader).toBe("napuketto");
     });
 
-    it.each([false, true])("分片消息超过入站上限后重连且仍限长，压缩=%s", async (compress) => {
-        const stub = await serve({ perMessageDeflate: compress });
-        const maxPayloadBytes = 4096;
-        const client = makeClient({
-            url: stub.url,
-            maxPayloadBytes,
-            reconnect: { enabled: true, delayMs: 20 },
-        });
-        const onRequest = vi.fn();
-        client.onRequest = onRequest;
-        await client.open();
-        const peer = firstSocket(stub);
-        const text = "x".repeat(4085);
-        const accepted = JSON.stringify({ text });
-        expect(Buffer.byteLength(accepted)).toBe(maxPayloadBytes);
-        peer.send(accepted, { compress });
-        await vi.waitFor(() =>
-            expect(onRequest).toHaveBeenCalledWith({ text }, expect.any(Function)),
-        );
+    it.each([false, true])(
+        "分片消息超过上限后重连且继续限长，服务端支持压缩=%s",
+        async (offersCompression) => {
+            const stub = await serve({ perMessageDeflate: offersCompression });
+            const maxPayloadBytes = 4096;
+            const client = makeClient({
+                url: stub.url,
+                maxPayloadBytes,
+                reconnect: { enabled: true, delayMs: 20 },
+            });
+            const onRequest = vi.fn();
+            client.onRequest = onRequest;
+            await client.open();
+            const peer = firstSocket(stub);
+            expect(peer.extensions).toBe("");
+            const text = "x".repeat(4085);
+            const accepted = JSON.stringify({ text });
+            expect(Buffer.byteLength(accepted)).toBe(maxPayloadBytes);
+            peer.send(accepted);
+            await vi.waitFor(() =>
+                expect(onRequest).toHaveBeenCalledWith({ text }, expect.any(Function)),
+            );
 
-        const tooLarge = JSON.stringify({ text: `${text}x` });
-        const firstClose = waitClose(peer);
-        const reconnect = once(stub.wss, "connection");
-        peer.send(tooLarge.slice(0, 2048), { fin: false, compress });
-        peer.send(tooLarge.slice(2048));
-        await expect(firstClose).resolves.toMatchObject({ code: 1009 });
-        await reconnect;
+            const tooLarge = JSON.stringify({ text: `${text}x` });
+            const firstClose = waitClose(peer);
+            const reconnect = once(stub.wss, "connection");
+            peer.send(tooLarge.slice(0, 2048), { fin: false });
+            peer.send(tooLarge.slice(2048));
+            await expect(firstClose).resolves.toMatchObject({ code: 1009 });
+            await reconnect;
 
-        const next = take(stub.sockets[1], "重连未见连接");
-        const nextClose = waitClose(next);
-        next.send(tooLarge, { compress });
-        await expect(nextClose).resolves.toMatchObject({ code: 1009 });
-        expect(onRequest).toHaveBeenCalledOnce();
-    });
+            const next = take(stub.sockets[1], "重连未见连接");
+            expect(next.extensions).toBe("");
+            const nextClose = waitClose(next);
+            next.send(tooLarge);
+            await expect(nextClose).resolves.toMatchObject({ code: 1009 });
+            expect(onRequest).toHaveBeenCalledOnce();
+        },
+    );
 
-    it("缺省接收上限拒绝解压后超过 32 MiB 的消息", async () => {
-        const stub = await serve({ perMessageDeflate: true });
+    it("缺省接收上限拒绝超过 32 MiB 的消息", async () => {
+        const stub = await serve();
         const client = makeClient({ url: stub.url });
         await client.open();
         const peer = firstSocket(stub);
         const closed = waitClose(peer);
-        peer.send(Buffer.alloc(32 * 1024 * 1024 + 1), { compress: true });
+        peer.send(Buffer.alloc(32 * 1024 * 1024 + 1));
         await expect(closed).resolves.toMatchObject({ code: 1009 });
+    });
+
+    it("握手等待超过 15 秒后中止连接", { timeout: 20_000 }, async () => {
+        const pending = Promise.withResolvers<Socket>();
+        const stub = await serve({
+            verifyClient(info, _done) {
+                info.req.socket.resume();
+                pending.resolve(info.req.socket);
+            },
+        });
+        const client = makeClient({ url: stub.url });
+        const startedAt = performance.now();
+        const failed = expect(client.open()).rejects.toThrow("Opening handshake has timed out");
+        const socket = await pending.promise;
+        try {
+            await Promise.all([failed, once(socket, "end")]);
+            expect(performance.now() - startedAt).toBeGreaterThanOrEqual(14_900);
+            expect(stub.sockets).toHaveLength(0);
+        } finally {
+            socket.destroy();
+        }
     });
 
     it("无服务时 open 失败 reject；失败后可再次尝试（不残留连接引用）", async () => {
@@ -229,6 +255,34 @@ describe("WsClient", () => {
         await expect(waitJsonMessage(serverSocket)).resolves.toEqual({ pong: { ping: 1 } });
     });
 
+    it("分发异常和延迟响应序列化失败后仍处理后续消息", async () => {
+        const stub = await serve();
+        const client = makeClient({ url: stub.url });
+        const delayed = Promise.withResolvers<void>();
+        client.onRequest = (req, respond) => {
+            if (req === "throw") throw new Error("分发失败");
+            if (req === "reject") return Promise.reject(new Error("异步分发失败"));
+            if (req === "bigint") {
+                queueMicrotask(() => {
+                    respond(1n);
+                    delayed.resolve();
+                });
+                return undefined;
+            }
+            respond(req);
+            return undefined;
+        };
+        await client.open();
+        const peer = firstSocket(stub);
+        const response = waitJsonMessage(peer);
+        peer.send('"throw"');
+        peer.send('"reject"');
+        peer.send('"bigint"');
+        await delayed.promise;
+        peer.send('"ok"');
+        await expect(response).resolves.toBe("ok");
+    });
+
     it("close 关闭连接并幂等（重复 close 安全）", async () => {
         const stub = await serve();
         const client = makeClient({ url: stub.url });
@@ -288,6 +342,41 @@ describe("WsClient", () => {
             await vi.advanceTimersByTimeAsync(1);
             await expect(closed).resolves.toMatchObject({ code: 1006 });
             expect(vi.getTimerCount()).toBe(0);
+        });
+
+        it("无效的短心跳间隔钳制到 1 毫秒，超长等待钳制到最大定时值", async () => {
+            const stub = await serve({ autoPong: false });
+            const client = makeClient({
+                url: stub.url,
+                heartbeat: { intervalMs: 0, pongTimeoutMs: 2_147_483_648 },
+            });
+            await client.open();
+            const socket = firstSocket(stub);
+            const ping = once(socket, "ping");
+            const closed = waitClose(socket);
+            await vi.advanceTimersByTimeAsync(1);
+            await ping;
+            await vi.advanceTimersByTimeAsync(2_147_483_646);
+            expect(socket.readyState).toBe(socket.OPEN);
+            await vi.advanceTimersByTimeAsync(1);
+            await expect(closed).resolves.toMatchObject({ code: 1006 });
+        });
+
+        it("零毫秒 pong 时限钳制为 1 毫秒", async () => {
+            const stub = await serve({ autoPong: false });
+            const client = makeClient({
+                url: stub.url,
+                heartbeat: { intervalMs: 10, pongTimeoutMs: 0 },
+            });
+            await client.open();
+            const socket = firstSocket(stub);
+            const ping = once(socket, "ping");
+            const closed = waitClose(socket);
+            await vi.advanceTimersByTimeAsync(10);
+            await ping;
+            expect(socket.readyState).toBe(socket.OPEN);
+            await vi.advanceTimersByTimeAsync(1);
+            await expect(closed).resolves.toMatchObject({ code: 1006 });
         });
     });
 

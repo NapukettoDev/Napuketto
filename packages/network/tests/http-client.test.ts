@@ -111,6 +111,34 @@ describe("HttpClient", () => {
         });
     }
 
+    it.each(["ftp://localhost", "file:///tmp/webhook", "ws://localhost", "/relative"])(
+        "构造时拒绝非 HTTP(S) URL：%s",
+        (url) => {
+            expect(() => new HttpClient({ url })).toThrow(TypeError);
+        },
+    );
+
+    it("HTTPS URL 可作为上报地址", () => {
+        expect(() => new HttpClient({ url: "https://localhost/webhook" })).not.toThrow();
+    });
+
+    it("重定向回报投递失败，重定向目标收不到请求或签名头", async () => {
+        const destination = await serve((_req, res) => res.end("unexpected"));
+        const source = await serve((_req, res) => {
+            res.writeHead(307, { location: destination.url }).end();
+        });
+        const failure = Promise.withResolvers<unknown>();
+        const client = makeClient({
+            url: source.url,
+            headers: { "x-webhook-signature": "test-signature" },
+            onError: failure.resolve,
+        });
+        client.send({ event: "sample" });
+        await expect(failure.promise).resolves.toBeInstanceOf(Error);
+        expect(source.requests[0]?.headers["x-webhook-signature"]).toBe("test-signature");
+        expect(destination.requests).toHaveLength(0);
+    });
+
     it("send 触发一次 POST：JSON body + 默认 content-type，2xx 不回调 onError", async () => {
         const stub = await serve((_req, res) => {
             res.statusCode = 200;

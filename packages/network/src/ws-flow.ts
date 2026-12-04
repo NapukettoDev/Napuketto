@@ -1,7 +1,10 @@
 import { randomBytes } from "node:crypto";
+import { types } from "node:util";
+import type { RawData } from "ws";
 import {
     DEFAULT_MAX_PAYLOAD_BYTES,
     isWsOpen,
+    type Respond,
     type WsHeartbeatOptions,
     type WsSocket,
 } from "./types.js";
@@ -9,6 +12,7 @@ import {
 const DEFAULT_MAX_BUFFERED_BYTES = 32 * 1024 * 1024;
 // 基础头 2 + 扩展长度 8 + 客户端掩码 4。
 const MAX_FRAME_HEADER_BYTES = 14;
+const MAX_HEARTBEAT_DELAY_MS = 2_147_483_647;
 
 export function wsPayloadLimit(bytes: number | undefined): number {
     // ws 将上限转换成 int32，溢出后可能不再限长。
@@ -39,11 +43,44 @@ export function sendWsText(
     }
 }
 
+/** 无法处理的请求或响应只影响该条消息。 */
+export function dispatchWsRequest(
+    socket: WsSocket,
+    raw: RawData,
+    maxBufferedBytes: number | undefined,
+    onRequest: (req: unknown, respond: Respond) => void,
+): void {
+    try {
+        const req: unknown = JSON.parse(raw.toString());
+        const result: unknown = onRequest(req, (res) => {
+            if (!isWsOpen(socket)) return;
+            try {
+                sendWsText([socket], JSON.stringify(res), maxBufferedBytes);
+            } catch {
+                // 允许异步 respond；丢弃单条无法发送的响应。
+            }
+        });
+        if (types.isPromise(result)) result.catch(() => undefined);
+    } catch {
+        // 跳过非 JSON 消息或分发失败，连接继续处理后续消息。
+    }
+}
+
+function heartbeatDelay(value: number, fallback: number): number {
+    const delay = Math.floor(value);
+    return Number.isNaN(delay) ? fallback : Math.min(MAX_HEARTBEAT_DELAY_MS, Math.max(1, delay));
+}
+
 /** 串行探测，每条连接最多等待一个 pong。返回幂等的停止函数。 */
 export function startWsHeartbeat(socket: WsSocket, opts: WsHeartbeatOptions): () => void {
-    const pongTimeoutMs = opts.pongTimeoutMs ?? Math.max(opts.intervalMs, 1_000);
+    const intervalMs = heartbeatDelay(opts.intervalMs, 1);
+    const defaultPongTimeoutMs = Math.max(intervalMs, 1_000);
+    const pongTimeoutMs = heartbeatDelay(
+        opts.pongTimeoutMs ?? defaultPongTimeoutMs,
+        defaultPongTimeoutMs,
+    );
     let expectedPong: Buffer | undefined;
-    let timer = setTimeout(ping, opts.intervalMs).unref();
+    let timer = setTimeout(ping, intervalMs).unref();
     socket.on("pong", onPong);
     socket.once("close", stop);
 
@@ -64,7 +101,7 @@ export function startWsHeartbeat(socket: WsSocket, opts: WsHeartbeatOptions): ()
         if (!expectedPong?.equals(pong)) return;
         expectedPong = undefined;
         clearTimeout(timer);
-        timer = setTimeout(ping, opts.intervalMs).unref();
+        timer = setTimeout(ping, intervalMs).unref();
     }
 
     function stop(): void {

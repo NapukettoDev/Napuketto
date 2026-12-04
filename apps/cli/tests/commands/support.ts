@@ -31,7 +31,7 @@ export const cliTest = test.extend("cli", async ({ onTestFinished }): Promise<Cl
     const root = await mkdtemp(join(tmpdir(), "napuketto-cli-"));
     const configPath = join(root, "napuketto.toml");
     const dataDir = join(root, "data");
-    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 }));
     return {
         root,
         configPath,

@@ -6,6 +6,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { createSseResponse, type SseClient } from "../src/sse.js";
+import { take } from "./test-support.js";
 
 /** 读流全部文本（读到流关闭为止）。 */
 async function readAll(res: Response): Promise<string> {
@@ -55,6 +56,104 @@ describe("createSseResponse", () => {
         expect(text).toBe("data: one\n\ndata: two\n\n");
     });
 
+    it("正文中的 CRLF、CR 和 LF 都作为 data 行，拒绝含换行的事件名", async () => {
+        const res = createSseResponse((client) => {
+            client.send("丢弃", "bad\nevent");
+            client.send("丢弃", "bad\revent");
+            client.send("first\r\nevent: user\r\nid: sample\r\n\rlast\n", "normal");
+            client.close();
+            return undefined;
+        });
+
+        expect(await readAll(res)).toBe(
+            "event: normal\ndata: first\ndata: event: user\ndata: id: sample\ndata: \ndata: last\ndata: \n\n",
+        );
+    });
+
+    it("未消费的 UTF-8 帧填满缓冲后关闭流并移除订阅", async () => {
+        const subscriptions = new Set<SseClient>();
+        let unsubscribed = 0;
+        const res = createSseResponse((client) => {
+            subscriptions.add(client);
+            return () => {
+                subscriptions.delete(client);
+                unsubscribed += 1;
+            };
+        });
+        const client = take(subscriptions.values().next().value, "缺少 SSE 订阅");
+        const data = "汉".repeat(200_000);
+        client.send(data);
+        expect(subscriptions.size).toBe(1);
+        client.send(data);
+        expect(subscriptions.size).toBe(0);
+
+        client.close();
+        client.send("closed");
+        expect(await readAll(res)).toBe(`data: ${data}\n\n`);
+        expect(unsubscribed).toBe(1);
+    });
+
+    it("消费端读走帧后释放字节预算", async () => {
+        let held: SseClient | undefined;
+        const res = createSseResponse((client) => {
+            held = client;
+            return undefined;
+        });
+        const client = take(held, "缺少 SSE 客户端");
+        const reader = take(res.body?.getReader(), "缺少 SSE reader");
+        const data = "x".repeat(700_000);
+        for (let count = 0; count < 2; count += 1) {
+            client.send(data);
+            const { value, done } = await reader.read();
+            expect(done).toBe(false);
+            expect(value?.byteLength).toBe(700_008);
+        }
+        client.close();
+        await expect(reader.read()).resolves.toMatchObject({ done: true });
+    });
+
+    it("同步关闭后仍执行接入回调迟交的退订函数，取消时不会重复执行", async () => {
+        let calls = 0;
+        const res = createSseResponse((client) => {
+            client.send("queued");
+            client.close();
+            return () => {
+                calls += 1;
+                client.close();
+            };
+        });
+        expect(calls).toBe(1);
+        await res.body?.cancel();
+        expect(calls).toBe(1);
+    });
+
+    it("Web Streams 写入异常结束流并退订一次", async () => {
+        const enqueueError = new TypeError("stream enqueue failed");
+        const enqueue = vi.spyOn(ReadableStreamDefaultController.prototype, "enqueue");
+        let held: SseClient | undefined;
+        let calls = 0;
+        try {
+            const res = createSseResponse((client) => {
+                held = client;
+                return () => {
+                    calls += 1;
+                };
+            });
+            const client = take(held, "缺少 SSE 客户端");
+            enqueue.mockImplementationOnce(() => {
+                throw enqueueError;
+            });
+            client.send("failed");
+            client.close();
+            client.send("closed");
+
+            await expect(res.text()).rejects.toBe(enqueueError);
+            expect(calls).toBe(1);
+        } finally {
+            enqueue.mockRestore();
+        }
+    });
+
     it("handler 返回退订函数：断开（cancel）时调用", async () => {
         const off = vi.fn();
         const res = createSseResponse((client) => {
@@ -78,7 +177,7 @@ describe("createSseResponse", () => {
         expect(text).toBe("data: before\n\n");
     });
 
-    it("流被 cancel 后 send → enqueue 抛错被吞、退订等价触发（断开竞态兜底）", async () => {
+    it("reader 取消后忽略后续推送并只退订一次", async () => {
         const off = vi.fn();
         let held: SseClient | undefined;
         const res = createSseResponse((client) => {

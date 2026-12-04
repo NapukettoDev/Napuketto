@@ -26,13 +26,33 @@ import {
 } from "./types.js";
 import { wsPayloadLimit } from "./ws-flow.js";
 
+const MAX_BODY_BYTES = 64 * 1024 * 1024;
+const MAX_HTTP_OPTION = 2_147_483_647;
+const DEFAULT_MAX_CONNECTIONS = 128;
+const DEFAULT_HEADERS_TIMEOUT_MS = 10_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
+const DEFAULT_KEEP_ALIVE_TIMEOUT_MS = 5_000;
+const KEEP_ALIVE_TIMEOUT_BUFFER_MS = 1_000;
+const CONNECTIONS_CHECK_INTERVAL_MS = 1_000;
+
 const HTTP_STATUS = {
     badRequest: 400,
     unauthorized: 401,
     payloadTooLarge: 413,
+    unsupportedMediaType: 415,
     internalError: 500,
     unavailable: 503,
 } as const;
+
+function positiveHttpOption(
+    value: number | undefined,
+    fallback: number,
+    max = MAX_HTTP_OPTION,
+): number {
+    return value !== undefined && Number.isSafeInteger(value) && value > 0 && value <= max
+        ? value
+        : fallback;
+}
 
 function toRequestContext(c: Context): RequestContext {
     const raw = c.req.header();
@@ -85,7 +105,11 @@ export class HttpServer implements TransportAdapter {
         // 在 JSON 解析前限制请求体大小；默认上限兼顾 base64 媒体。
         this.app.use(
             bodyLimit({
-                maxSize: opts.bodyLimitBytes ?? DEFAULT_MAX_BODY_BYTES,
+                maxSize: positiveHttpOption(
+                    opts.bodyLimitBytes,
+                    DEFAULT_MAX_BODY_BYTES,
+                    MAX_BODY_BYTES,
+                ),
                 onError: (c) => c.json({ error: "payload too large" }, HTTP_STATUS.payloadTooLarge),
             }),
         );
@@ -119,8 +143,15 @@ export class HttpServer implements TransportAdapter {
 
         let req: unknown;
         try {
-            const body: unknown = await c.req.json();
-            req = body;
+            const body = await c.req.text();
+            const mediaType = c.req.header("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+            if (body.length > 0 && mediaType !== undefined && mediaType !== "application/json") {
+                return c.json(
+                    { error: "unsupported media type" },
+                    HTTP_STATUS.unsupportedMediaType,
+                );
+            }
+            req = JSON.parse(body);
         } catch {
             return c.json({ error: "invalid json body" }, HTTP_STATUS.badRequest);
         }
@@ -167,7 +198,24 @@ export class HttpServer implements TransportAdapter {
     }
 
     private async start(): Promise<void> {
-        const server = createServer(getRequestListener(this.app.fetch));
+        const { opts } = this;
+        const requestTimeout = positiveHttpOption(opts.requestTimeout, DEFAULT_REQUEST_TIMEOUT_MS);
+        const headersTimeout = positiveHttpOption(opts.headersTimeout, DEFAULT_HEADERS_TIMEOUT_MS);
+        const server = createServer(
+            {
+                headersTimeout: Math.min(headersTimeout, requestTimeout),
+                requestTimeout,
+                keepAliveTimeout: positiveHttpOption(
+                    opts.keepAliveTimeout,
+                    DEFAULT_KEEP_ALIVE_TIMEOUT_MS,
+                    MAX_HTTP_OPTION - KEEP_ALIVE_TIMEOUT_BUFFER_MS,
+                ),
+                keepAliveTimeoutBuffer: KEEP_ALIVE_TIMEOUT_BUFFER_MS,
+                connectionsCheckingInterval: CONNECTIONS_CHECK_INTERVAL_MS,
+            },
+            getRequestListener(this.app.fetch),
+        );
+        server.maxConnections = positiveHttpOption(opts.maxConnections, DEFAULT_MAX_CONNECTIONS);
         this.server = server;
         server.on("connection", (socket) => {
             this.sockets.add(socket);

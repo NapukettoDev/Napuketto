@@ -15,8 +15,16 @@ import { createConnection } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { HttpServer } from "../src/http-server.js";
-import type { HttpServerOptions, RequestContext, Respond, WsUpgradeHook } from "../src/types.js";
+import {
+    DEFAULT_MAX_BODY_BYTES,
+    type HttpServerOptions,
+    type RequestContext,
+    type Respond,
+    type WsUpgradeHook,
+} from "../src/types.js";
 import { getFreePort, waitOpen } from "./test-support.js";
+
+const jsonHeaders = { "content-type": "application/json" };
 
 describe("HttpServer", () => {
     const servers: HttpServer[] = [];
@@ -66,7 +74,7 @@ describe("HttpServer", () => {
             };
         });
 
-        const res = await fetch(`${base}/x`, { method: "POST", body: "{}" });
+        const res = await fetch(`${base}/x`, { method: "POST", headers: jsonHeaders, body: "{}" });
         expect(res.status).toBe(404);
         expect(await res.json()).toEqual({ error: "not found" });
     });
@@ -78,7 +86,7 @@ describe("HttpServer", () => {
             };
         });
 
-        const res = await fetch(`${base}/x`, { method: "POST", body: "{}" });
+        const res = await fetch(`${base}/x`, { method: "POST", headers: jsonHeaders, body: "{}" });
         expect(res.status).toBe(200);
         expect(await res.text()).toBe("");
     });
@@ -90,7 +98,11 @@ describe("HttpServer", () => {
             };
         });
 
-        const res = await fetch(`${base}/v1/noop`, { method: "POST", body: "{}" });
+        const res = await fetch(`${base}/v1/noop`, {
+            method: "POST",
+            headers: jsonHeaders,
+            body: "{}",
+        });
         expect(res.status).toBe(204);
         expect(await res.text()).toBe("");
     });
@@ -178,10 +190,66 @@ describe("HttpServer", () => {
         expect(onRequest).not.toHaveBeenCalled();
     });
 
+    it("JSON 媒体类型接受 charset 和大小写变化，其他非空正文返回 415", async () => {
+        const { base } = await start((server) => {
+            server.onRequest = (req, respond) => respond(req);
+        });
+        const uri = `${base}/api`;
+        const accepted = await fetch(uri, {
+            method: "POST",
+            headers: { "content-type": "Application/JSON; charset=UTF-8" },
+            body: '{"ok":true}',
+        });
+        expect(accepted.status).toBe(200);
+        expect(await accepted.json()).toEqual({ ok: true });
+
+        const unsupported = await fetch(uri, { method: "POST", body: "{}" });
+        expect(unsupported.status).toBe(415);
+        expect(await unsupported.json()).toEqual({ error: "unsupported media type" });
+
+        const untyped = await fetch(uri, { method: "POST", body: Buffer.from("{}") });
+        expect(untyped.status).toBe(200);
+        expect(await untyped.json()).toEqual({});
+
+        const empty = await fetch(uri, { method: "POST", body: "" });
+        expect(empty.status).toBe(400);
+        expect(await empty.json()).toEqual({ error: "invalid json body" });
+    });
+
     it("超过 bodyLimitBytes → 413 {error: payload too large}", async () => {
         const { base } = await start(undefined, { bodyLimitBytes: 64 });
 
         const res = await fetch(`${base}/api`, { method: "POST", body: "x".repeat(200) });
+        expect(res.status).toBe(413);
+        expect(await res.json()).toEqual({ error: "payload too large" });
+    });
+
+    it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1])(
+        "非法请求体上限 %s 回退到默认值",
+        async (bodyLimitBytes) => {
+            const { base } = await start(
+                (server) => {
+                    server.onRequest = (req, respond) => respond(req);
+                },
+                { bodyLimitBytes },
+            );
+            const res = await fetch(`${base}/`, {
+                method: "POST",
+                headers: jsonHeaders,
+                body: '{"ok":true}',
+            });
+            expect(res.status).toBe(200);
+            expect(await res.json()).toEqual({ ok: true });
+        },
+    );
+
+    it("超过 64 MiB 的配置回退到默认请求体上限", async () => {
+        const { base } = await start(undefined, { bodyLimitBytes: 64 * 1024 * 1024 + 1 });
+        const res = await fetch(`${base}/`, {
+            method: "POST",
+            headers: jsonHeaders,
+            body: Buffer.alloc(DEFAULT_MAX_BODY_BYTES + 1, 0x20),
+        });
         expect(res.status).toBe(413);
         expect(await res.json()).toEqual({ error: "payload too large" });
     });
@@ -267,6 +335,7 @@ describe("HttpServer", () => {
         );
         const res = await fetch(`${base}/api`, {
             method: "POST",
+            headers: jsonHeaders,
             body: "{}",
             signal: AbortSignal.timeout(1000),
         });
@@ -294,7 +363,11 @@ describe("HttpServer", () => {
             },
             { timeoutMs: 30 },
         );
-        const res = await fetch(`${base}/api`, { method: "POST", body: "{}" });
+        const res = await fetch(`${base}/api`, {
+            method: "POST",
+            headers: jsonHeaders,
+            body: "{}",
+        });
         expect(res.status).toBe(201);
         expect(await res.json()).toEqual({ first: true });
         expect(toJSON).not.toHaveBeenCalled();
@@ -311,11 +384,19 @@ describe("HttpServer", () => {
                 });
             };
         });
-        const res = await fetch(`${base}/api`, { method: "POST", body: "{}" });
+        const res = await fetch(`${base}/api`, {
+            method: "POST",
+            headers: jsonHeaders,
+            body: "{}",
+        });
         expect(res.status).toBe(500);
         expect(await res.json()).toEqual({ error: "internal server error" });
         server.onRequest = (_req, respond) => respond({ ok: true });
-        const retry = await fetch(`${base}/api`, { method: "POST", body: "{}" });
+        const retry = await fetch(`${base}/api`, {
+            method: "POST",
+            headers: jsonHeaders,
+            body: "{}",
+        });
         expect(await retry.json()).toEqual({ ok: true });
     });
 

@@ -35,7 +35,7 @@ port = 3001
 | 正向 WS | `wsReverseUrls[]` | 主动连第三方，带重连与心跳 |
 
 - 鉴权：协议级 `token`，实例级可覆盖；接受 `Authorization: Bearer <token>`、裸
-  `Authorization: <token>` 或 `?access_token=`。WS 鉴权失败以 4401 关闭。
+  `Authorization: <token>` 或 `?access_token=`。WS 鉴权失败在升级前返回 HTTP 401。
 - 正向 WS 握手带 `X-Self-ID`、`x-client-role: Universal`、`User-Agent: OneBot/11`。
 - Webhook 按地址独立串行 POST，`timeoutMs`（缺省 5 秒）包含排队。每个地址最多等待
   64 条，活跃与等待正文合计最多 32 MiB。拒收和投递失败只记 warn，不重试；

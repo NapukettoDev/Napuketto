@@ -93,6 +93,25 @@ function removeIfExists(path: string): void {
     }
 }
 
+const WINDOWS_RENAME_RETRY_DELAYS_MS = [5, 10, 20, 40];
+const renameWait = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+
+function replaceRuntimeFile(source: string, target: string): void {
+    for (const delay of WINDOWS_RENAME_RETRY_DELAYS_MS) {
+        try {
+            renameSync(source, target);
+            return;
+        } catch (err) {
+            if (process.platform !== "win32" || !isRecord(err) || err["code"] !== "EPERM") {
+                throw err;
+            }
+            // Windows 上短暂打开的读取句柄可能阻止原子替换。
+            Atomics.wait(renameWait, 0, 0, delay);
+        }
+    }
+    renameSync(source, target);
+}
+
 /**
  * 原子写 JSON：同目录唯一临时文件 → rename 覆盖目标。
  *
@@ -109,7 +128,7 @@ function writeJsonAtomic(path: string, value: AccountRuntime | SupervisorRuntime
     const tmpPath = join(dir, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
     try {
         writeFileSync(tmpPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-        renameSync(tmpPath, path);
+        replaceRuntimeFile(tmpPath, path);
     } catch (err) {
         removeIfExists(tmpPath);
         throw err;
