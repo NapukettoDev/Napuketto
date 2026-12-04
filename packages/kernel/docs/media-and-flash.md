@@ -14,6 +14,9 @@
   1. `picWidth` / `picHeight` 优先取 canonical `size`；任一维度或 `mime` 缺失时，`apis/msg/image-meta.ts` 零依赖读取文件头（最多前 64 KiB）解析 PNG / GIF / BMP / WebP / JPEG 补齐，仍无有效正整数写 `0`。
   2. `picType` 由 `resolvePicType` 按 MIME（优先）/ 扩展名映射：PNG `1001`、WebP `1002`、BMP `1005`、GIF `2000`、JPG/未知 `1000`。硬编码 `0/0/1000` 会让手机端 QQ 显示空白。
   3. 探测失败静默降级（`{}`）不阻断发送。adapter 发送前可用 `@napuketto/media` 预填 `size`/`mime`；kernel 不依赖 media（解耦红线）。
+- **语音发送（`MsgApi.preparePttElement`）**：
+  1. `duration`（秒，最小 `1`）优先取 canonical `durationMs`；缺失时由 `apis/msg/silk-meta.ts` 零依赖流式扫描 SILK v3 帧头（支持标准 `#!SILK_V3` 与腾讯 `\x02#!SILK_V3` 头，按 `帧数 × 20ms` 精确统计，单次扫描上限 32 MiB）并四舍五入取秒。
+  2. 非 SILK 文件或扫描失败时静默回退 `Math.max(1, Math.floor(file.size / 1024 / 3))` 估算，不阻断发送。kernel 不依赖 media（解耦红线）。
 - **ARK 卡片收发**：`elementType 10` 的 `arkElement.bytesData` 接收方向原样透传为 `canonical {type:"json", raw}`，缺失或为空落 `unknown` + raw 兜底；发送方向 `toSendElements` 的 `json` 分支写 `{elementType: ARK, arkElement:{bytesData}}`，非字符串 `raw` 做 JSON 序列化（循环引用抛 `INVALID_PARAM`）。
 
 ## 入站图片路径防御与引用解析

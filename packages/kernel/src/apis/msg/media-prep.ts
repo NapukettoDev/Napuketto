@@ -43,6 +43,7 @@ import {
     VIDEO_SUB_BUSI_TYPE,
 } from "./media-contract.js";
 import { hashFile, statFile } from "./media-io.js";
+import { probeSilkDurationMs } from "./silk-meta.js";
 
 /**
  * 正整数校验：`0` / 负数 / 非安全整数一律视为「未探测到」。
@@ -177,7 +178,7 @@ export class MediaPreparer {
                     out.push(await this.prepareImageElement(el));
                     break;
                 case "voice":
-                    out.push(await this.preparePttElement(el.path));
+                    out.push(await this.preparePttElement(el));
                     break;
                 case "video":
                     out.push(await this.prepareVideoElement(el));
@@ -253,13 +254,21 @@ export class MediaPreparer {
      * （adapter，@napuketto/media 的 encodePcmToSilk）完成，此处接收的已是 silk 路径，
      * 仅做放置。kernel 不 import media（解耦红线）。
      */
-    private async preparePttElement(path: string): Promise<SendMessageElement> {
-        const file = await statFile(path);
-        const md5 = await hashFile(path);
-        const fileName = basename(path);
-        const relPath = await this.placeMediaFile(path, ElementType.PTT, md5, fileName);
-        // 时长估算（NapCat 同款规则：~3KB/s 语音码率，缺 ffprobe 时兜底）
-        const duration = Math.max(1, Math.floor(file.size / 1024 / 3));
+    private async preparePttElement(
+        el: Extract<CanonicalElement, { type: "voice" }>,
+    ): Promise<SendMessageElement> {
+        const file = await statFile(el.path);
+        const md5 = await hashFile(el.path);
+        const fileName = basename(el.path);
+        const relPath = await this.placeMediaFile(el.path, ElementType.PTT, md5, fileName);
+        const durationMs =
+            typeof el.durationMs === "number" && Number.isFinite(el.durationMs) && el.durationMs > 0
+                ? el.durationMs
+                : await probeSilkDurationMs(el.path);
+        const duration =
+            durationMs !== undefined
+                ? Math.max(1, Math.round(durationMs / 1000))
+                : Math.max(1, Math.floor(file.size / 1024 / 3));
         return {
             elementType: ElementType.PTT,
             elementId: "",

@@ -100,3 +100,79 @@ describe("MediaPreparer 路径边界与文件名清洗", () => {
         expect(copyCalled).toBe(false);
     });
 });
+
+function buildTencentSilk(frameCount: number, frameBytes: number): Buffer {
+    const header = Buffer.from("\u0002#!SILK_V3", "latin1");
+    const lenBuf = Buffer.alloc(2);
+    lenBuf.writeUInt16LE(frameBytes, 0);
+    const payload = Buffer.alloc(frameBytes, 0x42);
+    const parts: Buffer[] = [header];
+    for (let i = 0; i < frameCount; i++) {
+        parts.push(lenBuf, payload);
+    }
+    return Buffer.concat(parts);
+}
+
+describe("MediaPreparer 语音时长精确解析", () => {
+    function createPreparer(root: string): MediaPreparer {
+        const service = {
+            getRichMediaFilePathForGuild(req: { fileName: string }) {
+                return join(root, "nt_data", "Ptt", req.fileName);
+            },
+        } as unknown as NodeIKernelMsgService;
+        const util = {
+            copyFile() {
+                // 测试仅验证元素字段装配，不依赖原生复制
+            },
+        };
+        return new MediaPreparer(service, util, [root]);
+    }
+
+    it("按 SILK v3 帧头精确计算高码率语音秒数，不再被 3 KB/s 估算放大", async () => {
+        const root = createTempDir("napuketto-ptt-silk-");
+        const src = join(root, "music.silk");
+        // 500 帧 = 10 秒，每帧 120 字节 ≈ 60 KB（旧估算会错算成 19 秒）
+        writeFileSync(src, buildTencentSilk(500, 120));
+
+        const elements = await createPreparer(root).prepareSendElements([
+            { type: "voice", path: src },
+        ]);
+
+        expect(elements[0]).toMatchObject({
+            pttElement: {
+                duration: 10,
+            },
+        });
+    });
+
+    it("优先使用 canonical durationMs，极短语音至少 1 秒", async () => {
+        const root = createTempDir("napuketto-ptt-dur-");
+        const shortSilk = join(root, "short.silk");
+        writeFileSync(shortSilk, buildTencentSilk(2, 60)); // 40ms
+
+        const preparer = createPreparer(root);
+        const [fromCanonical, fromShortSilk] = await preparer.prepareSendElements([
+            { type: "voice", path: shortSilk, durationMs: 7600 },
+            { type: "voice", path: shortSilk },
+        ]);
+
+        expect(fromCanonical).toMatchObject({ pttElement: { duration: 8 } });
+        expect(fromShortSilk).toMatchObject({ pttElement: { duration: 1 } });
+    });
+
+    it("非 SILK 文件回退到字节估算且不阻断发送", async () => {
+        const root = createTempDir("napuketto-ptt-fallback-");
+        const raw = join(root, "raw.amr");
+        writeFileSync(raw, Buffer.alloc(15 * 1024, 0x33)); // 15 KiB → floor(15 / 3) = 5s
+
+        const elements = await createPreparer(root).prepareSendElements([
+            { type: "voice", path: raw },
+        ]);
+
+        expect(elements[0]).toMatchObject({
+            pttElement: {
+                duration: 5,
+            },
+        });
+    });
+});
