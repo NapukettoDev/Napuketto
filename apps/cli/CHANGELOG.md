@@ -1,5 +1,36 @@
 # @napuketto/cli
 
+## 0.15.6
+
+### Patch Changes
+
+- Updated dependencies [7b6858a]
+  - @napuketto/kernel@0.20.1
+  - @napuketto/loader@0.20.1
+  - @napuketto/adapter@0.27.5
+
+## 0.15.5
+
+### Patch Changes
+
+- Updated dependencies [87e063e]
+  - @napuketto/adapter@0.27.4
+
+## 0.15.4
+
+### Patch Changes
+
+- @napuketto/adapter@0.27.3
+
+## 0.15.3
+
+### Patch Changes
+
+- a86b273: 修复 Windows 上短暂的文件占用导致账号已启动、控制台仍读到旧进程状态的问题。运行时状态文件的原子替换会在短暂退避后重试。
+- Updated dependencies [a86b273]
+  - @napuketto/network@0.7.1
+  - @napuketto/adapter@0.27.2
+
 ## 0.15.2
 
 ### Patch Changes

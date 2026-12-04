@@ -21,9 +21,8 @@ import { collectGroupNotifyUids, resolveUin } from "../../../internal/domain/uid
 import type { OneBotApi } from "../../api/onebot-api.js";
 import { defineOb11Action, type Ob11Action } from "../base-action.js";
 
-const getGroupAddRequestSchema = z.object({
-    count: z.number().optional(),
-});
+const requestCount = z.number().int().min(0).max(100).optional();
+const getGroupAddRequestSchema = z.object({ count: requestCount });
 
 /** 默认获取数量。 */
 const DEFAULT_COUNT = 100;
@@ -126,7 +125,7 @@ export function createGroupNotifyActions(api: OneBotApi): Ob11Action[] {
                 sub_type: z.enum(["add", "invite"]).optional(),
                 approve: z.boolean().optional(),
                 reason: z.string().optional(),
-                count: z.number().optional(),
+                count: requestCount,
             }),
             handle: async (payload) => {
                 const count = payload.count ?? DEFAULT_COUNT;

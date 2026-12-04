@@ -9,8 +9,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { normalizeToPcm } from "../src/audio/pcm-normalizer.js";
 import { LOCAL_MEDIA_INPUT_OPTIONS } from "../src/process.js";
 import { MediaError } from "../src/types.js";
 import { extractVideoFrame, getVideoInfo, transcodeVideo } from "../src/video.js";
@@ -68,6 +69,49 @@ beforeEach(() => {
     execaMock.mockReset();
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+it("音频归一化、视频探测、抽帧与转码共用子进程上限", async () => {
+    const started = Promise.withResolvers<void>();
+    const exit = Promise.withResolvers<void>();
+    let active = 0;
+    let peak = 0;
+    execaMock.mockImplementation((command: string) => {
+        if (command === "ffprobe") return probe();
+        active += 1;
+        peak = Math.max(peak, active);
+        if (active === 2) started.resolve();
+        return Object.assign(
+            exit.promise.then(() => {
+                active -= 1;
+                return { exitCode: 0 };
+            }),
+            { stdout: Readable.from([Buffer.from("pcm")]) },
+        );
+    });
+    const audio = () => normalizeToPcm(input, dir, 16);
+    const jobs = Array.from({ length: 18 }, audio);
+    const outcomes = Promise.allSettled(jobs);
+    const target = join(dir, "thumb.png");
+    try {
+        await started.promise;
+        await expect(getVideoInfo(input)).rejects.toThrow("等待队列已满");
+        await expect(extractVideoFrame(input, target)).rejects.toThrow("等待队列已满");
+        await expect(transcodeVideo(input)).rejects.toThrow("等待队列已满");
+    } finally {
+        exit.resolve();
+        await outcomes;
+    }
+    await expect(Promise.all(jobs)).resolves.toEqual(
+        Array.from({ length: 18 }, () => Buffer.from("pcm")),
+    );
+    expect(peak).toBe(2);
+    expect(readdirSync(dir)).toEqual([basename(input)]);
+    await expect(getVideoInfo(input)).resolves.toEqual({
+        width: 640,
+        height: 360,
+        durationMs: 1250,
+    });
+});
 
 it("调用方上限在写盘前拦截视频转码和抽帧输出", async () => {
     mockVideo(() => mockFfmpegChild([PNG.subarray(0, 24), PNG.subarray(24)]));

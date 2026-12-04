@@ -14,6 +14,7 @@ import { kernelError, TicketApi } from "@napuketto/kernel";
 import { inferExtension } from "@napuketto/media";
 import { z } from "zod";
 import { downloadProtocolMedia } from "../../../internal/domain/media.js";
+import { assertTicketAccount, qqTicketDomain } from "../../../internal/domain/ticket-domain.js";
 import { resolveLocalMedia } from "../../../internal/infra/local-media.js";
 import { cacheMediaFile } from "../../../internal/infra/media-cache.js";
 import type { OneBotApi } from "../../api/onebot-api.js";
@@ -28,18 +29,14 @@ const DEFAULT_DOMAIN = "v2.qq.com";
 /** 默认域名（bkn 计算用）。 */
 const BKN_DOMAIN = "qun.qq.com";
 
-const getCookiesSchema = z.object({
-    domain: z.string().optional(),
-    user_id: z.number().optional(),
+const ticketParamsSchema = z.object({
+    domain: qqTicketDomain.optional(),
+    user_id: z.number().int().optional(),
 });
 
 const getClientkeySchema = z.object({});
 
 const getCsrfTokenSchema = z.object({});
-
-const getCredentialsSchema = z.object({
-    domain: z.string().optional(),
-});
 
 const setSelfLongnickSchema = z.object({
     longNick: z.string(),
@@ -55,6 +52,15 @@ const setQQAvatarSchema = z.object({
     /** 本地路径（URL 需先下载，由装配方 cacheDir 支持）。 */
     file: z.string(),
 });
+
+function getOwnCookies(
+    api: OneBotApi,
+    domain: string,
+    userId?: number,
+): Promise<Record<string, string>> {
+    assertTicketAccount(api.selfUin, userId);
+    return api.ticketApi.getCookies(domain, api.selfUin);
+}
 
 /** URL 头像下载到缓存目录（cacheDir 缺省抛错）。 */
 async function downloadAvatarToCache(url: string, api: OneBotApi): Promise<string> {
@@ -91,14 +97,10 @@ export function createSystemAccountActions(api: OneBotApi): Ob11Action[] {
         }),
         defineOb11Action({
             name: "get_cookies",
-            schema: getCookiesSchema,
+            schema: ticketParamsSchema,
             handle: (payload): Promise<Record<string, string>> => {
                 const domain = payload.domain ?? DEFAULT_DOMAIN;
-                let uin = api.selfUin;
-                if (payload.user_id !== undefined) {
-                    uin = String(payload.user_id);
-                }
-                return api.ticketApi.getCookies(domain, uin);
+                return getOwnCookies(api, domain, payload.user_id);
             },
         }),
         defineOb11Action({
@@ -112,10 +114,10 @@ export function createSystemAccountActions(api: OneBotApi): Ob11Action[] {
         }),
         defineOb11Action({
             name: "get_credentials",
-            schema: getCredentialsSchema,
+            schema: ticketParamsSchema,
             handle: async (payload) => {
                 const domain = payload.domain ?? BKN_DOMAIN;
-                const cookies = await api.ticketApi.getCookies(domain, api.selfUin);
+                const cookies = await getOwnCookies(api, domain, payload.user_id);
                 return {
                     cookies,
                     csrf_token: Number(TicketApi.getBkn(cookies["skey"] ?? "")),

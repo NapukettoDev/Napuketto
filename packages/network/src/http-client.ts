@@ -13,6 +13,7 @@ interface HttpDelivery {
 
 export class HttpClient implements TransportAdapter {
     private readonly opts: HttpClientOptions;
+    private readonly url: URL;
     private readonly timeoutMs: number;
     private readonly queue: HttpDelivery[] = [];
     private pendingBytes = 0;
@@ -20,6 +21,11 @@ export class HttpClient implements TransportAdapter {
     private active: Promise<void> | undefined;
 
     constructor(opts: HttpClientOptions) {
+        const url = new URL(opts.url);
+        if (url.protocol !== "http:" && url.protocol !== "https:") {
+            throw new TypeError("HTTP 上报地址必须使用 http: 或 https:");
+        }
+        this.url = url;
         this.opts = opts;
         const timeout = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
         this.timeoutMs =
@@ -106,8 +112,9 @@ export class HttpClient implements TransportAdapter {
         const signal = AbortSignal.any([shutdown, timeout.signal]);
         const timer = setTimeout(() => timeout.abort(timeoutError), remaining).unref();
         try {
-            const res = await fetch(this.opts.url, {
+            const res = await fetch(this.url, {
                 method: "POST",
+                redirect: "error",
                 headers: { "content-type": "application/json", ...this.opts.headers },
                 ...(delivery.body === undefined ? {} : { body: delivery.body }),
                 signal,

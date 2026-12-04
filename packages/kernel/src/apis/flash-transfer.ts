@@ -13,6 +13,7 @@ import type {
     NodeIQQNTWrapperSession,
     Peer,
 } from "../types/index.js";
+import { assertRegularFile } from "./regular-file.js";
 import { checkLooseResult } from "./result.js";
 
 /** 上传默认超时（毫秒）：大文件留足时间，超时抛 TIMEOUT 而不是静默挂住。 */
@@ -63,6 +64,9 @@ export class FlashTransferApi {
     ): Promise<FlashTransferUploadResult> {
         if (paths.length === 0) {
             throw kernelError("闪传上传需要至少一个文件路径", "INVALID_PARAM");
+        }
+        for (const filePath of paths) {
+            await assertRegularFile(filePath, "闪传");
         }
         const timeoutMs = options.timeoutMs ?? UPLOAD_TIMEOUT_MS;
         const state = createUploadState();

@@ -269,7 +269,8 @@ supervisor 与 `restart` 派生进程使用。终端与信号由 CLI 原有处�
   `restartCount`，便于区分托管子进程与单账号 boot。
 - **状态文件原子写**：`runtime.json` / `supervisor.json` 统一走「同目录唯一临时文件 +
   rename」（Windows 由 libuv 以 `MOVEFILE_REPLACE_EXISTING` 覆盖，不先删目标），
-  异常时清理临时文件；并发 `status`/`stop` 不会读到截断 JSON。
+  并发 `status`/`stop` 不会读到截断 JSON。Windows 替换返回 `EPERM` 时短暂退避并
+  有界重试，同一临时文件保留到替换成功或最终失败，最终失败后清理临时文件。
 - **supervisor 空闲退出**：追踪每条守护重启的定时器（`pendingRestarts`），`stopAll`
   统一 `clearTimeout`；当 `children` 与 `pendingRestarts` 均空时结束常驻——
   `autoRestart=false` 全部退出收尾为 0，全部因 `78` 退出透传 `78`，其他异常收尾为 1。
@@ -298,7 +299,8 @@ supervisor 与 `restart` 派生进程使用。终端与信号由 CLI 原有处�
   终止与 detached 拉起在系统调用边界记录。已观察到退出的测试进程在该边界报告
   `ESRCH`，避免裸 PID 被系统复用后改变用例前提。存活进程继续走系统探测。
   旧状态缺少指纹时，supervisor 和 boot 保持兼容；无可结束的 boot 时，缺少指纹的 self-host 跳过树杀。
-- 控制台的优雅停号测试等待对应 PID 输出就绪日志。supervisor 写入 PID 时，子进程可能尚未开始运行。
+- 控制台的启停测试用启动时间区分进程实例，并等待对应 PID 在操作之后输出就绪日志。
+  系统可以复用 PID，supervisor 写入 PID 时子进程也可能尚未开始运行。
 
 ## 变更检查清单
 - [ ] 新文件归属明确；顶层不再新增散落模块

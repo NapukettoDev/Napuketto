@@ -10,6 +10,52 @@
 import { describe, expect, it } from "vitest";
 import type { SatoriElement } from "../../../../src/satori/helper/element/element.js";
 import { parseElements, renderElements } from "../../../../src/satori/helper/element/element.js";
+import { parseContentToCanonical } from "../../../../src/satori/helper/element/element-convert.js";
+
+it("构造函数等未知元素名按普通标签展开子节点", async () => {
+    await expect(
+        parseContentToCanonical("<constructor/><toString>正文</toString>", {
+            cacheDir: "",
+            uinToUid: async () => new Map(),
+        }),
+    ).resolves.toEqual([{ type: "text", text: "正文" }]);
+});
+
+it("属性允许任意合法键，未知或越界实体保留原文", () => {
+    const unknown = "&toString;&constructor;&unknown;&#-1;&#1114112;&#x110000;&#12x; &a b;";
+    const [el] = parseElements(
+        `<at __proto__="值" name="${unknown} &#0;&#1114111;&#x10ffff;&amp;"/>`,
+    );
+    expect(Object.getPrototypeOf(el?.attrs)).toBeNull();
+    expect(Object.entries(el?.attrs ?? {})).toContainEqual(["__proto__", "值"]);
+    expect(el?.attrs?.["name"]).toBe(`${unknown} \0\u{10ffff}\u{10ffff}&`);
+});
+
+it("长实体候选与紧邻的合法实体分别处理", () => {
+    const text = `&${"x".repeat(33)};${"&".repeat(4096)}&amp;`;
+    const [el] = parseElements(`<at name="${text}"/>`);
+    expect(el?.attrs?.["name"]).toBe(`&${"x".repeat(33)};${"&".repeat(4097)}`);
+});
+
+it("64 层标签可以渲染，更深标签被拒绝", () => {
+    const nested = (depth: number): string => `${"<b>".repeat(depth)}文本${"</b>".repeat(depth)}`;
+    const valid = nested(64);
+    expect(renderElements(parseElements(valid))).toBe(valid);
+    expect(() => parseElements(nested(65))).toThrow(/标签深度/);
+});
+
+it("累计节点数包括文本节点", () => {
+    const content = "文<br/>".repeat(1024);
+    expect(parseElements(content)).toHaveLength(2048);
+    expect(() => parseElements(`${content}末尾`)).toThrow(/节点数/);
+});
+
+it("限制每个标签及全文的属性数，重复属性仍计数", () => {
+    const tag = `<at${" id=1".repeat(128)} />`;
+    expect(parseElements(tag.repeat(32))).toHaveLength(32);
+    expect(() => parseElements(`${tag.repeat(32)}<at id="1"/>`)).toThrow(/属性数/);
+    expect(() => parseElements(`<at${" id=1".repeat(129)} />`)).toThrow(/属性数/);
+});
 
 describe("parseElements 基础", () => {
     it("纯文本 → 单个 text 元素", () => {

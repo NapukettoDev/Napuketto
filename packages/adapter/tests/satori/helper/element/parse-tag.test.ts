@@ -37,6 +37,7 @@ describe("readTag", () => {
         expect(readTag('at id="1"/>', 0)).toEqual({
             name: "at",
             attrs: { id: "1" },
+            attrCount: 1,
             selfClosing: true,
             end: 11,
         });
@@ -46,17 +47,30 @@ describe("readTag", () => {
         expect(readTag('at id="1">', 0)).toEqual({
             name: "at",
             attrs: { id: "1" },
+            attrCount: 1,
             selfClosing: false,
             end: 10,
         });
     });
 
     it("无属性标签", () => {
-        expect(readTag("br>", 0)).toEqual({ name: "br", attrs: {}, selfClosing: false, end: 3 });
+        expect(readTag("br>", 0)).toEqual({
+            name: "br",
+            attrs: {},
+            attrCount: 0,
+            selfClosing: false,
+            end: 3,
+        });
     });
 
     it("非法名：空名 + 原位置返回", () => {
-        expect(readTag("123>", 0)).toEqual({ name: "", attrs: {}, selfClosing: false, end: 0 });
+        expect(readTag("123>", 0)).toEqual({
+            name: "",
+            attrs: {},
+            attrCount: 0,
+            selfClosing: false,
+            end: 0,
+        });
     });
 
     it("多属性 + 无值属性 + 单双引号混用", () => {
@@ -81,6 +95,7 @@ describe("readTag 边界补充分支", () => {
         expect(readTag('at id="unclosed', 0)).toEqual({
             name: "at",
             attrs: { id: "unclosed" },
+            attrCount: 1,
             selfClosing: false,
             end: 15,
         });
@@ -90,6 +105,7 @@ describe("readTag 边界补充分支", () => {
         expect(readTag("at ?x=1>", 0)).toEqual({
             name: "at",
             attrs: { x: "1" },
+            attrCount: 1,
             selfClosing: false,
             end: 8,
         });

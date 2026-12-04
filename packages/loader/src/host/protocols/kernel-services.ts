@@ -1,7 +1,6 @@
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isShuttingDown, registerShutdownHook } from "../../lifecycle/shutdown.js";
-import { log } from "../../shared/boot-log.js";
+import { log, resolveFallbackLogDir } from "../../shared/boot-log.js";
 import { getErrorMessage } from "../../shared/type-guards.js";
 import { env, isEnvEnabled } from "../runtime/env.js";
 import { defaultLogConfig, resolveLogFilePath } from "../runtime/log-config.js";
@@ -61,7 +60,7 @@ function resolveServiceLogFile(logCfg: LogConfigLike | undefined): string {
         ? resolveLogFilePath(logCfg.file.path)
         : env.NAPUKETTO_CFG_DIR !== undefined
           ? join(env.NAPUKETTO_CFG_DIR, "logs", "loader.log")
-          : join(tmpdir(), "napuketto-loader.log");
+          : join(resolveFallbackLogDir(), "loader.log");
 }
 
 async function registerOnlineStatus(msgApi: KernelServices["msgApi"]): Promise<void> {

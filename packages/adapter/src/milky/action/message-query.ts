@@ -63,7 +63,7 @@ export function createMessageQueryActions(api: MilkyApi): MilkyAction[] {
                 message_scene: z.enum(["friend", "group", "temp"]),
                 peer_id: z.number().int().min(10001),
                 start_message_seq: z.number().int().min(0).nullable().optional(),
-                limit: z.number().int().min(0).nullable().optional(),
+                limit: z.number().int().min(0).max(100).nullable().optional(),
             }),
             handle: async (payload: {
                 message_scene: MessageScene;

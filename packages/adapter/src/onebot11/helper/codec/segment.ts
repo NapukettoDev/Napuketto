@@ -209,38 +209,50 @@ export function segmentToCanonical(seg: OB11MessageSegment): CanonicalElement | 
 type CqSegmentBuilder = (params: Record<string, string | undefined>) => OB11MessageSegment;
 
 /** 已知 CQ 类型 → segment 构造器。 */
-const CQ_SEGMENT_BUILDERS: Record<string, CqSegmentBuilder> = {
-    text: (params) => ({ type: "text", data: { text: params["text"] ?? "" } }),
-    at: (params) => ({ type: "at", data: atData(params["qq"] ?? "", params["name"]) }),
-    face: (params) => ({ type: "face", data: { id: params["id"] ?? "" } }),
-    image: (params) => ({
-        type: "image",
-        data: mediaData(params["file"] ?? "", params["url"]),
-    }),
-    record: (params) => ({
-        type: "record",
-        data: mediaData(params["file"] ?? "", params["url"]),
-    }),
-    video: (params) => ({
-        type: "video",
-        data: {
-            ...mediaData(params["file"] ?? "", params["url"]),
-            ...(params["thumb"] === undefined ? {} : { thumb: params["thumb"] }),
-        },
-    }),
-    file: (params) => ({
-        type: "file",
-        data: { file: params["file"] ?? "" },
-    }),
-    reply: (params) => ({ type: "reply", data: { id: params["id"] ?? "" } }),
-    forward: (params) => ({ type: "forward", data: { id: params["id"] ?? "" } }),
-    json: (params) => ({ type: "json", data: { data: params["data"] ?? "" } }),
-    xml: (params) => ({ type: "xml", data: { data: params["data"] ?? "" } }),
-};
+const CQ_SEGMENT_BUILDERS = new Map<string, CqSegmentBuilder>([
+    ["text", (params) => ({ type: "text", data: { text: params["text"] ?? "" } })],
+    ["at", (params) => ({ type: "at", data: atData(params["qq"] ?? "", params["name"]) })],
+    ["face", (params) => ({ type: "face", data: { id: params["id"] ?? "" } })],
+    [
+        "image",
+        (params) => ({
+            type: "image",
+            data: mediaData(params["file"] ?? "", params["url"]),
+        }),
+    ],
+    [
+        "record",
+        (params) => ({
+            type: "record",
+            data: mediaData(params["file"] ?? "", params["url"]),
+        }),
+    ],
+    [
+        "video",
+        (params) => ({
+            type: "video",
+            data: {
+                ...mediaData(params["file"] ?? "", params["url"]),
+                ...(params["thumb"] === undefined ? {} : { thumb: params["thumb"] }),
+            },
+        }),
+    ],
+    [
+        "file",
+        (params) => ({
+            type: "file",
+            data: { file: params["file"] ?? "" },
+        }),
+    ],
+    ["reply", (params) => ({ type: "reply", data: { id: params["id"] ?? "" } })],
+    ["forward", (params) => ({ type: "forward", data: { id: params["id"] ?? "" } })],
+    ["json", (params) => ({ type: "json", data: { data: params["data"] ?? "" } })],
+    ["xml", (params) => ({ type: "xml", data: { data: params["data"] ?? "" } })],
+]);
 
 /** CQ 码片段 → OB11 segment（未知类型保留原文为 text 段，往返不丢数据）。 */
 export function cqCodeToSegment(code: CqCode): OB11MessageSegment | null {
-    const builder = CQ_SEGMENT_BUILDERS[code.type];
+    const builder = CQ_SEGMENT_BUILDERS.get(code.type);
     if (builder === undefined) {
         // 未知 CQ 类型：保留原文为文本段（go-cqhttp 兼容行为）
         return { type: "text", data: { text: encodeCqCode(code.type, code.params) } };

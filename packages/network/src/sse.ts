@@ -9,8 +9,8 @@
 /** SSE 客户端（一条已建立的事件流连接）。 */
 export interface SseClient {
     /**
-     * 推送一条事件。data 必须是不含换行的单行文本（SSE 帧按行切分）；
-     * event 省略时不写 event: 行（客户端按默认 message 事件收）。
+     * 推送一条事件。data 按行写入，event 省略时使用默认事件名。
+     * 含换行的 event 会导致该帧被丢弃。
      */
     send(data: string, event?: string): void;
     /** 服务端主动关闭流（客户端收到流结束）。 */
@@ -19,7 +19,7 @@ export interface SseClient {
 
 /**
  * SSE 接入回调：客户端连接建立时调用一次。
- * 返回退订函数（可选）——客户端断开（stream cancel）或服务端 close 后调用。
+ * 返回可选的退订函数，在流结束时调用一次。
  */
 export type SseHandler = (client: SseClient) => (() => void) | undefined;
 
@@ -29,52 +29,72 @@ const SSE_HEADERS: Record<string, string> = {
     "cache-control": "no-cache",
     connection: "keep-alive",
 };
+const MAX_BUFFERED_BYTES = 1024 * 1024;
 
 /**
  * 构造 SSE 流式 Response。
  *
  * handler 在 Response 构造时同步执行（ReadableStream start 即时回调），
  * 客户端注册因此发生在响应返回前，无竞态窗口。send/close 在流关闭后
- * 调用为静默 no-op（客户端断开竞态）；断开清理统一走 cancel → 退订。
+ * 调用为静默 no-op（客户端断开竞态）。
  */
 export function createSseResponse(handler: SseHandler): Response {
     const encoder = new TextEncoder();
     let closed = false;
     let unsubscribe: (() => void) | undefined;
-    const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-            const client: SseClient = {
-                send(data, event) {
-                    if (closed) {
-                        return;
-                    }
-                    try {
-                        const prefix = event !== undefined ? `event: ${event}\n` : "";
-                        controller.enqueue(encoder.encode(`${prefix}data: ${data}\n\n`));
-                    } catch {
-                        // enqueue 失败 = 流已被底层断开关闭：置位并退订（与 cancel 等价）
-                        closed = true;
-                        unsubscribe?.();
-                    }
-                },
-                close() {
-                    if (closed) {
-                        return;
-                    }
-                    closed = true;
+    function cleanup(): void {
+        closed = true;
+        const dispose = unsubscribe;
+        unsubscribe = undefined;
+        dispose?.();
+    }
+
+    const stream = new ReadableStream<Uint8Array>(
+        {
+            start(controller) {
+                function close(): void {
+                    if (closed) return;
                     try {
                         controller.close();
-                    } catch {
-                        // 已关闭（竞态），忽略
+                    } finally {
+                        cleanup();
                     }
-                },
-            };
-            unsubscribe = handler(client);
+                }
+
+                unsubscribe = handler({
+                    send(data, event) {
+                        if (closed || (event !== undefined && /[\r\n]/.test(event))) return;
+                        const remaining = controller.desiredSize;
+                        if (remaining === null) {
+                            cleanup();
+                            return;
+                        }
+                        if (data.length + (event?.length ?? 0) > remaining) {
+                            close();
+                            return;
+                        }
+                        const prefix = event !== undefined ? `event: ${event}\n` : "";
+                        const lines = data.replace(/\r\n|\r|\n/g, "\ndata: ");
+                        const frame = `${prefix}data: ${lines}\n\n`;
+                        if (Buffer.byteLength(frame) > remaining) {
+                            close();
+                            return;
+                        }
+                        try {
+                            controller.enqueue(encoder.encode(frame));
+                        } catch (error) {
+                            controller.error(error);
+                            cleanup();
+                        }
+                    },
+                    close,
+                });
+                // 接入回调可以在返回退订函数前同步关闭流。
+                if (closed) cleanup();
+            },
+            cancel: cleanup,
         },
-        cancel() {
-            closed = true;
-            unsubscribe?.();
-        },
-    });
+        new ByteLengthQueuingStrategy({ highWaterMark: MAX_BUFFERED_BYTES }),
+    );
     return new Response(stream, { headers: { ...SSE_HEADERS } });
 }

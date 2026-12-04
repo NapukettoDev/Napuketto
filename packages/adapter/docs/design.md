@@ -238,6 +238,16 @@ PCM。`peakBytes` 为动作同时持有的临时媒体载荷峰值，包含 PCM 
 共用准备层返回元素和统计。嵌入调用方可通过 `OneBot11AdapterOptions.onMessageMediaPrepared`
 获取成功准备的累计统计，发送调用失败时该统计仍可用。动作的响应信封及 `data` 沿用原契约。
 
+### 动作输入与发送资源上限
+
+- OB11 的数组和 CQ 字符串发送最多接受 200 段。Milky 发送最多接受 200 段，合并转发最多
+  接受 200 个节点，每个节点最多 200 段。两套协议的历史分页及 OB11 群申请列表每次最多 100 条。
+- OB11 与 Milky 的票据域名须为 `qq.com` 的子域名，标签遵循 ASCII 主机名规则。票据仅按
+  当前账号查询，显式提供 `user_id` 时须匹配当前账号。
+- Milky 和 Satori 每次发送最多准备 16 项媒体，累计预算为 120 MiB。Milky 整次合并转发
+  共用一个预算。下载、快照、缓存引用及 Satori 转码产物按实际字节累计，重复引用逐次计入。
+  Satori 语音转码的中间 PCM 也计入预算。媒体预算超过时动作报参数错误。
+
 ### Satori 事件与媒体转换
 
 `message.get` 从当前账号消息读取本地媒体时，把 QQ 媒体根内的文件导出到账号专属缓存，
@@ -252,7 +262,8 @@ PCM。`peakBytes` 为动作同时持有的临时媒体载荷峰值，包含 PCM 
   表情索引。删除动作仅支持删除自己的表态。
 - 消息 content 是 XML 风格字符串：`parseElements` 容错解析（注释、实体、无值属性、
   未配对标签），`renderElements` 序列化；canonical 双向转换在 `element-convert.ts` /
-  `canonical.ts`。
+  `canonical.ts`。超过 64 层标签、2048 个节点、每标签 128 个属性或全文 4096 个属性时拒绝。
+  未知或越界实体按原文保留。默认媒体缓存位于当前用户的 `MEDIA_TEMP_ROOT` 下。
 - 媒体：img / audio / video / file → canonical；audio 走 `ensureSilk`（非 silk 转码）；
   img 经 `prepareImageElements` 补 `size` / `mime`（image-size / file-type，探测失败
   warn 后降级由 kernel 零依赖兜底）；video 非 mp4 走 `transcodeVideo`，ffmpeg 缺失或
@@ -287,6 +298,8 @@ PCM。`peakBytes` 为动作同时持有的临时媒体载荷峰值，包含 PCM 
   服务端帧 chat/join/leave/death 按模板渲染回群文本，status 只缓存，command_result 经
   pending UUID 找回发群；绑定集来自 hello_ack + bindings_updated（全量替换），非绑定群
   不发。发往 QQ 的文本 1500 字符截断。
+- 命令和查询分别最多保存 256 个待回执请求，请求在 60 秒后失效。满表时淘汰最早的请求，
+  过期或已淘汰的回执忽略。模板只展开原模板内的占位符。连接构造异常使用固定日志和终止原因。
 - 纯出向协议：不向 broadcaster 发事件。
 - 收向订阅同样走 `subscribeRawMessages`：启动前历史群消息不触发向服务端的回帧。
 

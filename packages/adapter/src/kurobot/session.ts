@@ -10,6 +10,39 @@ import type { KurobotConnectionOptions } from "./connection.js";
 import type { StatusBody } from "./schema.js";
 import type { ReceiveLogFilterHolder } from "./types.js";
 
+const PENDING_TTL_MS = 60_000;
+const MAX_PENDING = 256;
+
+interface PendingRequest<T> {
+    value: T;
+    expiresAt: number;
+}
+
+class PendingRequests<T> {
+    private readonly entries = new Map<string, PendingRequest<T>>();
+
+    add(id: string, value: T): void {
+        const now = performance.now();
+        for (const [oldest, entry] of this.entries) {
+            if (entry.expiresAt > now && this.entries.size < MAX_PENDING) break;
+            this.entries.delete(oldest);
+        }
+        this.entries.set(id, { value, expiresAt: now + PENDING_TTL_MS });
+    }
+
+    take(id: string): T | undefined {
+        const entry = this.entries.get(id);
+        this.entries.delete(id);
+        return entry !== undefined && entry.expiresAt > performance.now() ? entry.value : undefined;
+    }
+
+    clear(): void {
+        this.entries.clear();
+    }
+}
+
+type QueryKind = "status" | "bindings";
+
 /** 会话状态装配参数（adapter 注入）。 */
 export interface KurobotSessionDeps {
     /** 接收行绑定过滤 holder（绑定集变更后同步；停止/终止时清空）。 */
@@ -24,9 +57,9 @@ export class KurobotSession {
     /** 出站绑定集（空集 = 全部不发，对齐服务端空绑定丢弃语义）。 */
     private bindings = new Set<string>();
     /** command 请求 UUID → 回发群号（command_result 帧无 channel，靠 id 关联）。 */
-    readonly pendingCommands = new Map<string, string>();
+    private readonly pendingCommands = new PendingRequests<string>();
     /** query 请求 UUID → 查询类别。 */
-    readonly pendingQueries = new Map<string, "status" | "bindings">();
+    private readonly pendingQueries = new PendingRequests<QueryKind>();
     /** 最近一帧 status 快照（仅缓存不发群，M-04 决策同构）。 */
     lastStatus: StatusBody | null = null;
 
@@ -66,13 +99,17 @@ export class KurobotSession {
         return this.bindings.size > 0 && this.bindings.has(channel);
     }
 
+    trackCommand(id: string, channel: string): void {
+        this.pendingCommands.add(id, channel);
+    }
+
+    trackQuery(id: string, kind: QueryKind): void {
+        this.pendingQueries.add(id, kind);
+    }
+
     /** command_result 关联：取回发群号并出表（无对应请求 → undefined）。 */
     takeCommand(id: string): string | undefined {
-        const channel = this.pendingCommands.get(id);
-        if (channel !== undefined) {
-            this.pendingCommands.delete(id);
-        }
-        return channel;
+        return this.pendingCommands.take(id);
     }
 
     /** query_result 处理：bindings 刷新绑定集（防御性收窄）；status 缓存。 */
@@ -80,12 +117,11 @@ export class KurobotSession {
         id: string,
         body: { ok: true; data?: unknown } | { ok: false; error: string },
     ): void {
-        const kind = this.pendingQueries.get(id);
+        const kind = this.pendingQueries.take(id);
         if (kind === undefined) {
             this.log?.warn({ id }, "kurobot: query_result 无对应请求，丢弃");
             return;
         }
-        this.pendingQueries.delete(id);
         if (!body.ok) {
             this.log?.warn({ kind, error: body.error }, "kurobot: 查询失败");
             return;

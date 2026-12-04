@@ -1,5 +1,32 @@
 # @napuketto/adapter
 
+## 0.27.5
+
+### Patch Changes
+
+- Updated dependencies [7b6858a]
+  - @napuketto/kernel@0.20.1
+
+## 0.27.4
+
+### Patch Changes
+
+- 87e063e: 加固四套协议的消息解析、QQ 票据参数和发送资源上限，限制 KuroBot 待回执状态并保护连接凭证。
+
+## 0.27.3
+
+### Patch Changes
+
+- Updated dependencies [c1395f0]
+  - @napuketto/media@0.7.1
+
+## 0.27.2
+
+### Patch Changes
+
+- Updated dependencies [a86b273]
+  - @napuketto/network@0.7.1
+
 ## 0.27.1
 
 ### Patch Changes

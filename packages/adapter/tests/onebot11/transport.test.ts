@@ -1,6 +1,6 @@
 /**
  * OB11 传输装配集成测试（真端口）：HTTP 反向鉴权（Bearer/裸头/查询参数）、
- * 反向 WS 请求-响应与 4401 拒连、HTTP 正向上报头（x-self-id/authorization）、
+ * 反向 WS 请求-响应与升级前 401 拒连、HTTP 正向上报头（x-self-id/authorization）、
  * 正向 WS 客户端握手头（X-Self-ID/x-client-role）与双向请求、close 注销广播。
  * 另覆盖装配分支（自 transport-branches 并入）：enabled=false 不装配、
  * wsServers token 兜底链、恶意请求行鉴权 fail-closed。
@@ -157,7 +157,7 @@ describe("HTTP 反向 server（token 鉴权 + 请求-响应）", () => {
     });
 });
 
-describe("反向 WS server（4401 拒连 + echo 透传）", () => {
+describe("反向 WS server（升级前鉴权 + echo 透传）", () => {
     const { set } = assemble({
         wsServers: [{ enabled: true, port: WS_PORT, token: TOKEN }],
     });
@@ -166,15 +166,14 @@ describe("反向 WS server（4401 拒连 + echo 透传）", () => {
         await set.close();
     });
 
-    it("无 token 连入 → 关闭码 4401", async () => {
+    it("无 token 连入 → 握手返回 HTTP 401", async () => {
         await set.servers[0]?.open();
-        const closeCode = await new Promise<number>((resolve) => {
-            const ws = new WsTestClient(`ws://127.0.0.1:${WS_PORT}`);
-            ws.on("close", (code) => {
-                resolve(code);
-            });
-        });
-        expect(closeCode).toBe(4401);
+        const ws = new WsTestClient(`ws://127.0.0.1:${WS_PORT}`, { handshakeTimeout: 3_000 });
+        try {
+            await expect(once(ws, "open")).rejects.toThrow("Unexpected server response: 401");
+        } finally {
+            ws.close();
+        }
     });
 
     it("Bearer 鉴权连入 → 请求-响应 echo 透传", async () => {
@@ -436,35 +435,26 @@ describe("access_token 查询参数解析失败兜底（恶意请求行）", () 
         await closeAll(set);
     });
 
-    it("WS 升级行构造成非法 URL → 鉴权按 false 处理（升级后收 4401 关闭帧，不抛错）", async () => {
+    it("WS 请求目标无法解析 → 握手返回 HTTP 401 并关闭 TCP", async () => {
         await set.servers[0]?.open();
-        // ws 库的 connection 事件在 101 升级完成后触发——鉴权失败走应用层
-        // close(4401, "unauthorized")：关闭帧 = 0x88 + 长度 0x0E（2+12 字节）+ 关闭码 0x1131
-        const sawRejectFrame = await new Promise<boolean>((resolve, reject) => {
-            const raw = connect({ host: "127.0.0.1", port: RAW_PROBE_PORT }, () => {
-                // 请求目标 "//[::1?..." → new URL 抛 TypeError，
-                // 查询参数解析 catch 兜底 false → 4401 关闭帧
-                raw.write(
-                    `GET //[::1?access_token=${BRANCH_TOKEN} HTTP/1.1\r\n` +
-                        "Host: 127.0.0.1\r\n" +
-                        "Upgrade: websocket\r\n" +
-                        "Connection: Upgrade\r\n" +
-                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
-                        "Sec-WebSocket-Version: 13\r\n\r\n",
-                );
-            });
-            raw.on("data", (chunk: Buffer) => {
-                if (chunk.includes(Buffer.from([0x88, 0x0e, 0x11, 0x31]))) {
-                    raw.destroy();
-                    resolve(true);
-                }
-            });
-            raw.on("error", (err: Error) => reject(err));
-            setTimeout(() => {
-                raw.destroy();
-                resolve(false);
-            }, 3000);
-        });
-        expect(sawRejectFrame).toBe(true);
+        const raw = connect({ host: "127.0.0.1", port: RAW_PROBE_PORT });
+        raw.setTimeout(3_000, () => raw.destroy(new Error("等待握手拒绝超时")));
+        const chunks: Buffer[] = [];
+        raw.on("data", (chunk: Buffer) => chunks.push(chunk));
+        try {
+            const closed = once(raw, "close");
+            raw.write(
+                `GET //[::1?access_token=${BRANCH_TOKEN} HTTP/1.1\r\n` +
+                    "Host: 127.0.0.1\r\n" +
+                    "Upgrade: websocket\r\n" +
+                    "Connection: Upgrade\r\n" +
+                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+                    "Sec-WebSocket-Version: 13\r\n\r\n",
+            );
+            await closed;
+            expect(Buffer.concat(chunks).toString()).toMatch(/^HTTP\/1\.1 401 Unauthorized\r\n/);
+        } finally {
+            raw.destroy();
+        }
     });
 });

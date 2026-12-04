@@ -5,15 +5,15 @@
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import process from "node:process";
 import { errorMessage } from "../../infra/index.js";
+import { redactLogLine } from "../../infra/logging/log-redaction.js";
 import { hasCallableProp } from "../../infra/type-guards.js";
 import type { WrapperContext } from "../wrapper/lifecycle.js";
 import { getMainSession } from "../wrapper/session-resolver.js";
 import { serialize } from "./probe-serialize.js";
 import { probeEngineCalls, probeExportCtors, probeLoginService } from "./probe-services.js";
-import { isServiceGetter, listMethods, tryCall } from "./probe-utils.js";
+import { isServiceGetter, listMethods, resolveProbeOutputPath, tryCall } from "./probe-utils.js";
 
 /** 单个 sessionId 的探测记录。 */
 interface SessionProbeRecord {
@@ -333,10 +333,16 @@ export function probeRuntime(
 /** 探测结果落盘（增量与最终共用；最终写入后记 probeFile 路径）。 */
 function writeProbeFile(result: ProbeRuntimeResult, file: string): void {
     try {
-        const dir = process.env["NAPUKETTO_CFG_DIR"] ?? process.cwd();
-        mkdirSync(dir, { recursive: true });
-        const full = join(dir, file);
-        writeFileSync(full, JSON.stringify(result, null, 2), "utf8");
+        const { dir, full } = resolveProbeOutputPath(file, "探测输出文件");
+        mkdirSync(
+            dir,
+            process.platform === "win32" ? { recursive: true } : { recursive: true, mode: 0o700 },
+        );
+        const redacted: unknown = JSON.parse(redactLogLine(JSON.stringify(result)));
+        writeFileSync(full, JSON.stringify(redacted, null, 2), {
+            encoding: "utf8",
+            mode: 0o600,
+        });
         result["probeFile"] = full;
     } catch (e) {
         result["probeFileError"] = errorMessage(e);

@@ -32,9 +32,9 @@ export type MediaOutboundPolicy = "public-only" | "compat";
 
 /** 下载选项。 */
 export interface DownloadUrlOptions {
-    /** 超时毫秒（缺省 15s，覆盖整个下载过程）。 */
+    /** 超时毫秒（正安全整数，最多 2,147,483,647，缺省 15s）。 */
     timeoutMs?: number | undefined;
-    /** 大小上限字节（缺省 30MB）。 */
+    /** 大小上限字节（正安全整数，缺省 30MB）。 */
     maxBytes?: number | undefined;
     /** 初始源的附加请求头。传输/路由头忽略，跨源重定向清空所有调用者头。 */
     headers?: Record<string, string> | undefined;
@@ -45,6 +45,7 @@ export const DEFAULT_DOWNLOAD_MAX_BYTES: number = 30 * 1024 * 1024;
 
 /** 默认超时（15s）。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 /** 最大跳转次数（每跳都重新校验目标 URL）。 */
 const MAX_REDIRECTS = 5;
@@ -104,8 +105,12 @@ const MANAGED_REQUEST_HEADERS = new Set([
     "upgrade",
 ]);
 
-/** WHATWG URL 归一化后的 IPv4-mapped IPv6（::ffff:h:h，低 32 位为 IPv4）。 */
-const IPV4_MAPPED_RE = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/;
+const IPV4_SUFFIX_PREFIXES = new Set([
+    "0:0:0:0:0:0", // IPv4-compatible
+    "0:0:0:0:0:ffff", // IPv4-mapped
+    "0:0:0:0:ffff:0", // IPv4-translated
+    "64:ff9b:0:0:0:0", // NAT64
+]);
 
 /**
  * 拒绝的 IPv4 段（[网络地址, 前缀长度]）。
@@ -139,30 +144,27 @@ function isBlockedIpv4(value: number): boolean {
     });
 }
 
-/** URL 已归一化的字面 IPv6 是否落在拒绝段（环回 ::1 放行）。 */
+/** WHATWG URL 已校验 IPv6 格式，并统一了大小写与点分尾部。 */
+function expandIpv6(ip: string): string[] {
+    const [head = "", tail] = ip.split("::");
+    if (tail === undefined) return head.split(":");
+    const before = head === "" ? [] : head.split(":");
+    const after = tail === "" ? [] : tail.split(":");
+    return [...before, ...Array<string>(8 - before.length - after.length).fill("0"), ...after];
+}
+
+function ipv4FromGroups(high = "0", low = "0"): number {
+    return ((Number.parseInt(high, 16) << 16) | Number.parseInt(low, 16)) >>> 0;
+}
+
 function isBlockedIpv6(ip: string): boolean {
-    const lower = ip.toLowerCase();
-    if (lower === "::") {
-        return true; // 未指定
+    if (ip === "::1") return false;
+    const groups = expandIpv6(ip);
+    if (groups[0] === "2002") return isBlockedIpv4(ipv4FromGroups(groups[1], groups[2]));
+    if (IPV4_SUFFIX_PREFIXES.has(groups.slice(0, 6).join(":"))) {
+        return isBlockedIpv4(ipv4FromGroups(groups[6], groups[7]));
     }
-    if (lower === "::1") {
-        return false; // 环回放行
-    }
-    // 点分尾部、展开形式与大小写均已由 URL 归一化，提取低 32 位复用 IPv4 策略。
-    const mapped = IPV4_MAPPED_RE.exec(lower);
-    if (mapped?.[1] !== undefined && mapped[2] !== undefined) {
-        const value =
-            ((Number.parseInt(mapped[1], 16) << 16) | Number.parseInt(mapped[2], 16)) >>> 0;
-        return isBlockedIpv4(value);
-    }
-    const firstGroup = lower.split(":")[0] ?? "";
-    if (firstGroup === "") {
-        return false; // 以 :: 开头但不是 ::/::1：压缩形式，首组为 0，非链路本地/多播
-    }
-    const value = Number.parseInt(firstGroup, 16);
-    if (Number.isNaN(value)) {
-        return true; // 解析失败 fail-closed
-    }
+    const value = Number.parseInt(groups[0] ?? "", 16);
     // fe80::/10 链路本地；ff00::/8 多播
     return (value >= 0xfe80 && value <= 0xfebf) || value >= 0xff00;
 }
@@ -290,7 +292,7 @@ async function writeCapped(
         },
     });
     const source = body instanceof Readable ? body : Readable.fromWeb(body);
-    await pipeline(source, counter, createWriteStream(temp, { flags: "wx" }), {
+    await pipeline(source, counter, createWriteStream(temp, { flags: "wx", mode: 0o600 }), {
         signal,
     });
     return total;
@@ -344,8 +346,13 @@ async function download(
     options: DownloadUrlOptions,
     request: DownloadRequest,
 ): Promise<number> {
-    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const maxBytes = options.maxBytes ?? DEFAULT_DOWNLOAD_MAX_BYTES;
+    const { timeoutMs = DEFAULT_TIMEOUT_MS, maxBytes = DEFAULT_DOWNLOAD_MAX_BYTES } = options;
+    if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+        throw new MediaError("maxBytes 必须是正安全整数");
+    }
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
+        throw new MediaError(`timeoutMs 必须是正安全整数且不超过 ${MAX_TIMEOUT_MS}`);
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     // 下载未完成不影响进程自然退出

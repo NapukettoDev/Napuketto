@@ -1,9 +1,10 @@
 import { Worker } from "node:worker_threads";
-import { checkMediaSignal } from "../process.js";
+import { MediaSemaphore } from "../media-semaphore.js";
 import { MediaError } from "../types.js";
 import type { SilkSampleRate } from "./silk-format.js";
 
 const MAX_SILK_WORK_MS = 30_000;
+const silkWorkers = new MediaSemaphore(2, 4);
 
 export type SilkWorkerJob =
     | {
@@ -16,6 +17,7 @@ export type SilkWorkerJob =
           mode: "decode";
           data: Uint8Array;
           sampleRate: SilkSampleRate;
+          maxPcmBytes: number;
       };
 
 export interface SilkResult {
@@ -25,7 +27,10 @@ export interface SilkResult {
 
 /** 在独立 Worker 中执行同步 silkr 编解码，以支持超时与取消强杀并等待 Worker 退出。 */
 export async function runSilk(job: SilkWorkerJob, signal?: AbortSignal): Promise<SilkResult> {
-    checkMediaSignal(signal);
+    return await silkWorkers.run(signal, () => runSilkWorker(job, signal));
+}
+
+async function runSilkWorker(job: SilkWorkerJob, signal?: AbortSignal): Promise<SilkResult> {
     const source = import.meta.url.endsWith(".ts");
     const transferable =
         job.data.buffer instanceof ArrayBuffer &&
@@ -40,6 +45,7 @@ export async function runSilk(job: SilkWorkerJob, signal?: AbortSignal): Promise
                 execArgv: source ? ["--experimental-strip-types"] : [],
                 workerData: job,
                 transferList: transferable,
+                resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16 },
             },
         );
         return await new Promise<SilkResult>((done, reject) => {
@@ -55,6 +61,7 @@ export async function runSilk(job: SilkWorkerJob, signal?: AbortSignal): Promise
                 () => stop(new MediaError("SILK 编解码超时")),
                 MAX_SILK_WORK_MS,
             );
+            timer.unref?.();
             signal?.addEventListener("abort", abort, { once: true });
             worker.once("message", (message: SilkResult) => {
                 result = message;

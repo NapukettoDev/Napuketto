@@ -54,9 +54,20 @@ export function resolveGnutls(arch: string = process.arch): string | null {
     return null;
 }
 
+/** LD_PRELOAD 禁止出现的分隔符（冒号与任意空白字符，以及 NUL）。 */
+const INVALID_PRELOAD_PATH_RE = /[:\s]/;
+
+/** 校验单个 LD_PRELOAD 条目不含冒号、空白或 NUL（防止动态链接器路径注入）。 */
+function assertSafePreloadPath(entry: string, label: string): string {
+    if (entry === "" || INVALID_PRELOAD_PATH_RE.test(entry) || entry.includes("\0")) {
+        throw new Error(`非法的 LD_PRELOAD ${label} 路径（不得为空或包含冒号/空白字符）: ${entry}`);
+    }
+    return entry;
+}
+
 /** LD_PRELOAD 值：stub 必须在前，gnutls 紧随（顺序无关但保持稳定）。 */
 export function linuxPreload(stubPath: string, gnutlsPath: string): string {
-    return `${stubPath}:${gnutlsPath}`;
+    return `${assertSafePreloadPath(stubPath, "stub")}:${assertSafePreloadPath(gnutlsPath, "gnutls")}`;
 }
 
 /** 解析 Linux 原生 node：当前进程就是 node 直接用，否则 `which node`。 */

@@ -143,7 +143,7 @@ export async function launchSelfHost(options: LaunchOptions): Promise<LaunchResu
     const hostNode = await resolveHostNodePath(options);
 
     // 账号数据目录（实例锁 / boot 日志 / 配置兜底）在 spawn 前存在
-    mkdirSync(resolve(options.cfgDir), { recursive: true });
+    mkdirSync(resolve(options.cfgDir), { recursive: true, mode: 0o700 });
     const env = buildLaunchEnv(options, "win32");
     Object.assign(env, windowsSandboxProfile(process.env, "win32"));
     applyPathEnv(env, { stub, wrapperPath: options.qq.wrapperPath }, "win32");
@@ -155,7 +155,7 @@ export async function launchSelfHost(options: LaunchOptions): Promise<LaunchResu
     // cwd 显式指向数据根（cli 传入）：QQ 原生层 fallback 落盘（guild1.db 等）
     // 不再污染项目根目录（GPro 模块初始化早于账号上下文）。
     if (options.cwd !== undefined) {
-        mkdirSync(options.cwd, { recursive: true });
+        mkdirSync(options.cwd, { recursive: true, mode: 0o700 });
     }
     const command = hostNode ?? process.execPath;
     const args = [selfHostPath];
@@ -218,7 +218,7 @@ function launchLinuxNative(options: LaunchOptions, selfHostPath: string): Return
     if (options.diagnostics === true) {
         options.onStage?.("诊断动作已启用（仅本地调试；diag.* 按方法 allowlist 执行）");
     }
-    mkdirSync(resolve(options.cfgDir), { recursive: true });
+    mkdirSync(resolve(options.cfgDir), { recursive: true, mode: 0o700 });
     // HOME/XDG 收敛：Bugly 的崩溃处理器只认 $HOME，改它才能把
     // `.config/QQ/crash_files/` 收进数据根（strace 实测）。
     const home = resolveLinuxHome({
@@ -226,10 +226,10 @@ function launchLinuxNative(options: LaunchOptions, selfHostPath: string): Return
         cfgDir: options.cfgDir,
         explicit: process.env["NAPUKETTO_LINUX_HOME"],
     });
-    mkdirSync(home, { recursive: true });
+    mkdirSync(home, { recursive: true, mode: 0o700 });
     Object.assign(env, linuxHomeEnv(home));
     if (options.cwd !== undefined) {
-        mkdirSync(options.cwd, { recursive: true });
+        mkdirSync(options.cwd, { recursive: true, mode: 0o700 });
     }
     options.onStage?.(
         `Linux 原生宿主：${node} self-host.cjs（stub=${stub}，gnutls=${gnutls}，HOME=${home}）`,

@@ -19,6 +19,14 @@ const SENSITIVE_FIELDS: ReadonlySet<string> = new Set([
     "qrcodeurl",
     "qr_code_url",
     "qrcode_url",
+    "a2",
+    "d2",
+    "d2key",
+    "pskey",
+    "pt4_token",
+    "superkey",
+    "pngbase64qrcodedata",
+    "pngbase64",
 ]);
 
 /** 只遍历刚解析的 JSON 树；不会触碰业务对象、getter、toJSON 或循环引用。 */

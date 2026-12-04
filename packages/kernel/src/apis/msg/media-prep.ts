@@ -3,9 +3,13 @@
  * （getRichMediaFilePathForGuild）、copyFile 落盘与完整元素字段装配。
  * 固定契约值在 `media-contract.ts`，文件 IO 原语在 `media-io.ts`。
  */
-import { basename, extname } from "node:path";
-import { hasCallableProp } from "../../infra/index.js";
+import { homedir } from "node:os";
+import { basename, dirname, extname, join, posix, resolve } from "node:path";
+import process from "node:process";
+import { hasCallableProp, kernelError, resolveDataRoot } from "../../infra/index.js";
+import { isPathWithin, resolveExistingPath } from "../../infra/path-boundary.js";
 import { toSendElements } from "../../native/message-codec.js";
+import { extractDataRoot } from "../../native/wrapper/qq-data-path.js";
 import type {
     CanonicalElement,
     NodeIKernelMsgService,
@@ -53,6 +57,94 @@ function normalizeMime(value: unknown): string | undefined {
     return typeof value === "string" && value.trim() !== "" ? value : undefined;
 }
 
+/** 剔除 NUL 与 ASCII 控制字符（0x00-0x1F、0x7F）。 */
+function stripControlChars(value: string): string {
+    let out = "";
+    for (let i = 0; i < value.length; i += 1) {
+        const code = value.charCodeAt(i);
+        if (code > 0x1f && code !== 0x7f) {
+            out += value[i];
+        }
+    }
+    return out;
+}
+
+/**
+ * 强清洗媒体文件名：将 `\` 转为 `/` 后取 `basename`，剔除 NUL 与控制字符，
+ * 拒绝空名、`.`、`..`，非法时回退安全默认名。
+ */
+export function sanitizeMediaFileName(raw: string, fallback = "file"): string {
+    const cleaned = stripControlChars(raw).replace(/\\/g, "/");
+    const base = posix.basename(cleaned).trim();
+    if (base === "" || base === "." || base === ".." || base.includes("/") || base.includes("\\")) {
+        return fallback;
+    }
+    return base;
+}
+
+/** 收集默认的 QQ 媒体/数据允许根目录（仅在未显式指定 allowedRoots 时使用）。 */
+function resolveDefaultMediaRoots(util: unknown): string[] {
+    const roots: string[] = [];
+    const addRoot = (candidate: string | undefined): void => {
+        if (candidate !== undefined && candidate !== "") {
+            roots.push(resolve(candidate));
+        }
+    };
+    addRoot(resolveDataRoot());
+    const cfgDir = process.env["NAPUKETTO_CFG_DIR"];
+    if (cfgDir !== undefined && cfgDir !== "") {
+        addRoot(cfgDir);
+        addRoot(dirname(resolve(cfgDir)));
+    }
+    if (!process.env["NAPUKETTO_SANDBOX_ROOT"]) {
+        const instance = hasCallableProp(util, "get") ? util.get() : util;
+        if (hasCallableProp(instance, "getNTUserDataInfoConfig")) {
+            try {
+                const rawConfig: unknown = instance.getNTUserDataInfoConfig();
+                if (typeof rawConfig === "string" && rawConfig !== "") {
+                    const qqRoot = extractDataRoot(rawConfig);
+                    if (qqRoot !== null && qqRoot !== "") {
+                        addRoot(qqRoot);
+                    }
+                }
+            } catch {
+                // 原生探测失败不阻断，继续使用其余已知边界根
+            }
+        }
+        if (process.platform === "win32") {
+            addRoot(join(homedir(), "Documents", "Tencent Files"));
+        }
+    }
+    return [...new Set(roots)];
+}
+
+/** 校验富媒体目标路径落在预期 QQ 媒体/数据目录边界内，防止路径穿越或符号链接逃逸。 */
+function assertRichMediaTargetPath(targetPath: string, allowedRoots: readonly string[]): void {
+    if (targetPath === "" || targetPath.includes("\0")) {
+        throw kernelError("富媒体目标路径无效", "INVALID_PARAM");
+    }
+    const resolvedTarget = resolve(targetPath);
+    let realTarget: string;
+    try {
+        realTarget = resolveExistingPath(resolvedTarget);
+    } catch (err) {
+        throw kernelError(`无法解析富媒体目标路径: ${targetPath}`, "INVALID_PARAM", { cause: err });
+    }
+    for (const root of allowedRoots) {
+        const resolvedRoot = resolve(root);
+        let realRoot: string;
+        try {
+            realRoot = resolveExistingPath(resolvedRoot);
+        } catch {
+            continue;
+        }
+        if (isPathWithin(resolvedRoot, resolvedTarget) && isPathWithin(realRoot, realTarget)) {
+            return;
+        }
+    }
+    throw kernelError(`富媒体目标路径越出允许目录边界: ${resolvedTarget}`, "INVALID_PARAM");
+}
+
 /**
  * 媒体元素准备器：持有 msg service 与 NodeQQNTWrapperUtil（copyFile 用）。
  *
@@ -61,11 +153,13 @@ function normalizeMime(value: unknown): string | undefined {
 export class MediaPreparer {
     private readonly service: NodeIKernelMsgService;
     private readonly util: unknown;
+    private readonly allowedRoots: readonly string[] | undefined;
 
-    constructor(service: NodeIKernelMsgService, util: unknown) {
+    constructor(service: NodeIKernelMsgService, util: unknown, allowedRoots?: readonly string[]) {
         this.service = service;
         // util 传入形态：构造器（NodeQQNTWrapperUtil，含 get()）或实例，宽松兼容
         this.util = util ?? null;
+        this.allowedRoots = allowedRoots;
     }
 
     /**
@@ -265,7 +359,8 @@ export class MediaPreparer {
     ): Promise<SendMessageElement> {
         const file = await statFile(el.path, "文件");
         const md5 = await hashFile(el.path, "文件");
-        const fileName = el.name !== undefined && el.name !== "" ? el.name : basename(el.path);
+        const rawName = el.name !== undefined && el.name !== "" ? el.name : basename(el.path);
+        const fileName = sanitizeMediaFileName(rawName, "file");
         const relPath = await this.placeMediaFile(el.path, ElementType.FILE, md5, fileName);
         return {
             elementType: ElementType.FILE,
@@ -281,7 +376,7 @@ export class MediaPreparer {
 
     /**
      * 富媒体文件放置（PIC/PTT/VIDEO 共用）：md5 + 文件名 → QQ 内部目标路径
-     * （getRichMediaFilePathForGuild）→ util.copyFile 放置 → 返回目标路径。
+     * （getRichMediaFilePathForGuild）→ 边界校验 → util.copyFile 放置 → 返回目标路径。
      *
      * `downloadType`：1 = 原文件（Ori），2 = 缩略图（Thumb，视频缩略图必须）。
      */
@@ -294,12 +389,13 @@ export class MediaPreparer {
     ): Promise<string> {
         const service = this.service;
         const util = this.util;
+        const safeFileName = sanitizeMediaFileName(fileName, "file");
         // getRichMediaFilePathForGuild：QQ 内部目标路径（纯文件名，相对数据根）。
         // 固定入参 elementSubType / thumbSize / downloadType 为 NapCat 同款发送契约值
         // （未逐字段校准），发送方向固定，改值会破坏富媒体路径计算。
         const relPath = service.getRichMediaFilePathForGuild({
             md5HexStr: md5,
-            fileName,
+            fileName: safeFileName,
             elementType,
             elementSubType: 0, // 元素子类型（发送固定 0）
             thumbSize: 0, // 缩略图尺寸（发送固定 0，不预生成缩略图）
@@ -307,6 +403,8 @@ export class MediaPreparer {
             downloadType, // 下载类型：1 = 原文件，2 = 缩略图（视频缩略图必须）
             file_uuid: "",
         });
+        const roots = this.allowedRoots ?? resolveDefaultMediaRoots(util);
+        assertRichMediaTargetPath(relPath, roots);
         if (util !== null && util !== undefined) {
             const instance = hasCallableProp(util, "get") ? util.get() : util;
             if (hasCallableProp(instance, "copyFile")) {

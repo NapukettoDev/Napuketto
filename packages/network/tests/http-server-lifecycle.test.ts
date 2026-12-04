@@ -1,9 +1,10 @@
+import { once } from "node:events";
 import { connect } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { HttpServer } from "../src/http-server.js";
 import { createSseResponse } from "../src/sse.js";
-import type { Respond } from "../src/types.js";
+import type { HttpServerOptions, Respond } from "../src/types.js";
 import { getFreePort, realDelay, waitClose, waitOpen } from "./test-support.js";
 
 describe("HttpServer 有界回收（真实端口）", () => {
@@ -12,15 +13,67 @@ describe("HttpServer 有界回收（真实端口）", () => {
         for (const close of cleanup.splice(0).reverse()) await close();
     });
 
-    async function start(timeoutMs?: number) {
+    async function start(options: Partial<HttpServerOptions> = {}) {
         const port = await getFreePort();
-        const server = new HttpServer({ host: "127.0.0.1", port, timeoutMs });
+        const server = new HttpServer({ host: "127.0.0.1", port, ...options });
         cleanup.push(() => server.close());
         return { server, port, base: `http://127.0.0.1:${port}` };
     }
 
+    it.each([
+        {
+            request: "GET / HTTP/1.1\r\nHost: localhost\r\n",
+            options: { headersTimeout: 50, requestTimeout: 60_000 },
+        },
+        {
+            request: "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{",
+            options: { requestTimeout: 50 },
+        },
+    ])("未完成的请求按配置超时并关闭 TCP（$options）", async ({ request, options }) => {
+        const { server, port } = await start(options);
+        await server.open();
+        const socket = connect(port, "127.0.0.1");
+        cleanup.push(() => {
+            socket.destroy();
+        });
+        const chunks: Buffer[] = [];
+        socket.on("data", (chunk: Buffer) => chunks.push(chunk));
+        const closed = once(socket, "close");
+        socket.write(request);
+        await closed;
+        expect(Buffer.concat(chunks).toString()).toMatch(/^HTTP\/1\.1 408 /);
+    });
+
+    it("连接数达到上限时拒收下一条，并按配置回收空闲 keep-alive", async () => {
+        const { server, port, base } = await start({ maxConnections: 1, keepAliveTimeout: 75 });
+        server.onRawRequest = () => new Response("ok");
+        await server.open();
+        const active = connect(port, "127.0.0.1");
+        cleanup.push(() => {
+            active.destroy();
+        });
+        const idleClosed = once(active, "close");
+        const response = once(active, "data");
+        active.resume();
+        active.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        const [chunk] = await response;
+        expect(String(chunk)).toContain("HTTP/1.1 200");
+
+        const extra = connect(port, "127.0.0.1");
+        cleanup.push(() => {
+            extra.destroy();
+        });
+        extra.resume();
+        await once(extra, "close");
+        expect(active.destroyed).toBe(false);
+
+        await idleClosed;
+        const next = await fetch(base);
+        expect(await next.text()).toBe("ok");
+    });
+
     it("活跃 SSE 不受普通超时影响，关闭取消流、释放 WS 与等待 respond 的请求", async () => {
-        const { server, port, base } = await start(100);
+        const { server, port, base } = await start({ timeoutMs: 100 });
         const unsubscribe = vi.fn();
         let reply: Respond | undefined;
         const entered = Promise.withResolvers<void>();
@@ -46,7 +99,11 @@ describe("HttpServer 有界回收（真实端口）", () => {
         cleanup.push(() => ws.terminate());
         await waitOpen(ws);
         const closed = waitClose(ws);
-        const request = fetch(`${base}/api`, { method: "POST", body: "{}" });
+        const request = fetch(`${base}/api`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+        });
         await entered.promise;
         await Promise.all([server.close(), server.close()]);
         expect((await closed).code).toBe(1001);
@@ -113,6 +170,7 @@ describe("HttpServer 有界回收（真实端口）", () => {
         const controller = new AbortController();
         const request = fetch(`${base}/api`, {
             method: "POST",
+            headers: { "content-type": "application/json" },
             body: "{}",
             signal: controller.signal,
         }).catch(() => undefined);

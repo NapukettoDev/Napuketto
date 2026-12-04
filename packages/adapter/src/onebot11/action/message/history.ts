@@ -35,7 +35,7 @@ const DEFAULT_HISTORY_COUNT = 20;
 const msgHistoryParamsSchema = {
     /** 起始消息序号（message_seq，缺省从最新拉）。 */
     message_seq: z.union([z.number(), z.string()]).optional(),
-    count: z.number().default(DEFAULT_HISTORY_COUNT),
+    count: z.number().int().min(0).max(100).default(DEFAULT_HISTORY_COUNT),
     /** 是否反向排序（NapCat 扩展）。 */
     reverse_order: z.boolean().optional(),
     reverseOrder: z.boolean().optional(),

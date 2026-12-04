@@ -7,22 +7,20 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, STATUS_CODES } from "node:http";
 import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
+import { types } from "node:util";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
+import { rejectUpgrade } from "./http/ws-upgrade.js";
 import { closeServerConnections } from "./server-lifecycle.js";
 import {
     incomingMessageToRequestContext,
-    isWsOpen,
     type RequestContext,
     type Respond,
     type TransportAdapter,
     type WsServerOptions,
     type WsSocket,
 } from "./types.js";
-import { sendWsText, startWsHeartbeat, wsPayloadLimit } from "./ws-flow.js";
-
-const WS_CLOSE_CODE = {
-    unauthorized: 4401,
-} as const;
+import { dispatchWsRequest, sendWsText, startWsHeartbeat, wsPayloadLimit } from "./ws-flow.js";
 
 interface WsListener {
     http: Server;
@@ -76,7 +74,7 @@ export class WsServer implements TransportAdapter {
             res.end(body);
         });
         const wss = new WebSocketServer({
-            server: http,
+            noServer: true,
             maxPayload: wsPayloadLimit(this.opts.maxPayloadBytes),
             skipUTF8Validation: false,
             ...(path === undefined ? {} : { path }),
@@ -88,10 +86,10 @@ export class WsServer implements TransportAdapter {
             socket.once("close", () => sockets.delete(socket));
             if (this.closing) socket.destroy();
         });
-        wss.on("connection", (socket, req) => this.handleConnection(socket, req));
+        http.on("upgrade", (req, socket, head) => this.handleUpgrade(wss, req, socket, head));
         try {
             http.listen(port, host);
-            await once(wss, "listening");
+            await once(http, "listening");
         } catch (err) {
             await this.dispose(listener);
             throw err;
@@ -119,7 +117,7 @@ export class WsServer implements TransportAdapter {
     private async dispose({ http, wss, sockets }: WsListener): Promise<void> {
         for (const stop of this.heartbeats.values()) stop();
         this.heartbeats.clear();
-        wss.removeAllListeners("connection");
+        http.removeAllListeners("upgrade");
         try {
             await closeServerConnections(http, sockets, wss);
         } finally {
@@ -127,13 +125,46 @@ export class WsServer implements TransportAdapter {
         }
     }
 
-    private handleConnection(socket: WebSocket, req: IncomingMessage): void {
-        socket.on("error", () => socket.terminate());
-        const ctx = incomingMessageToRequestContext(req);
-        if (this.opts.authorize && !this.opts.authorize(ctx)) {
-            socket.close(WS_CLOSE_CODE.unauthorized, "unauthorized");
+    private handleUpgrade(
+        wss: WebSocketServer,
+        req: IncomingMessage,
+        socket: Duplex,
+        head: Buffer,
+    ): void {
+        if (this.closing) {
+            rejectUpgrade(socket, 503);
             return;
         }
+        if (!wss.shouldHandle(req)) {
+            rejectUpgrade(socket, 400);
+            return;
+        }
+        const ctx = incomingMessageToRequestContext(req);
+        if (!this.isAuthorized(ctx)) {
+            rejectUpgrade(socket, 401);
+            return;
+        }
+        try {
+            wss.handleUpgrade(req, socket, head, (client) => this.handleConnection(client, ctx));
+        } catch {
+            socket.destroy();
+        }
+    }
+
+    private isAuthorized(ctx: RequestContext): boolean {
+        const { authorize } = this.opts;
+        if (authorize === undefined) return true;
+        try {
+            const result: unknown = authorize(ctx);
+            if (types.isPromise(result)) result.catch(() => undefined);
+            return result === true;
+        } catch {
+            return false;
+        }
+    }
+
+    private handleConnection(socket: WebSocket, ctx: RequestContext): void {
+        socket.on("error", () => socket.terminate());
         if (this.opts.heartbeat) {
             this.heartbeats.set(socket, startWsHeartbeat(socket, this.opts.heartbeat));
             socket.once("close", () => this.heartbeats.delete(socket));
@@ -143,22 +174,8 @@ export class WsServer implements TransportAdapter {
 
         const onMessage = (raw: RawData): void => {
             if (this.closing) return;
-            let reqBody: unknown;
-            try {
-                const parsed: unknown = JSON.parse(raw.toString());
-                reqBody = parsed;
-            } catch {
-                // 非 JSON 消息：忽略（协议层只处理 JSON 请求）
-                return;
-            }
-            this.onRequest?.(
-                reqBody,
-                (res) => {
-                    if (isWsOpen(socket)) {
-                        sendWsText([socket], JSON.stringify(res), this.opts.maxBufferedBytes);
-                    }
-                },
-                socket,
+            dispatchWsRequest(socket, raw, this.opts.maxBufferedBytes, (req, respond) =>
+                this.onRequest?.(req, respond, socket),
             );
         };
         socket.on("message", onMessage);

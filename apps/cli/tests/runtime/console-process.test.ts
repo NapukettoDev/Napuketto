@@ -130,44 +130,47 @@ cliTest(
     async ({ cli }) => {
         await writeFile(cli.configPath, config(account(FIRST) + account(SECOND)));
         const { child, stdout, closed } = openConsole(cli, { TEST_CONSOLE_COLUMNS: "80" });
-        const accountPid = (uin: string) => readAccountRuntime(cli.dataDir, uin)?.pid;
-        const ready = (uin: string, previousPid?: number): boolean => {
-            const pid = accountPid(uin);
+        const accountRuntime = (uin: string) => readAccountRuntime(cli.dataDir, uin);
+        const ready = (uin: string, outputFrom = 0): boolean => {
+            const runtime = accountRuntime(uin);
             return (
-                pid !== undefined &&
-                pid !== previousPid &&
-                stdout().includes(`(fixture/${pid}): ready-${uin}`)
+                runtime?.status === "running" &&
+                stdout().includes(`(fixture/${runtime.pid}): ready-${uin}`, outputFrom)
             );
         };
         try {
             await waitFor(() => ready(FIRST) && ready(SECOND)).toBe(true);
             expect(stdout()).toContain("log config");
-            const firstPid = accountPid(FIRST);
-            const secondPid = accountPid(SECOND);
-            expect(firstPid).toBeDefined();
+            const firstStart = accountRuntime(FIRST)?.startedAt;
+            const second = accountRuntime(SECOND);
+            expect(firstStart).toBeDefined();
+            expect(second).toBeDefined();
             await writeFile(join(cli.dataDir, `crash-${FIRST}`), "");
             await waitFor(stdout).toContain("指数退避后重启");
             child.stdin.write(`stop ${FIRST}\r`);
             await waitFor(stdout).toContain("并取消守护重启");
             await unlink(join(cli.dataDir, `crash-${FIRST}`));
             await new Promise((resolve) => setTimeout(resolve, 1650));
-            expect(accountPid(FIRST)).toBe(firstPid);
+            expect(accountRuntime(FIRST)?.startedAt).toBe(firstStart);
+            const beforeStart = stdout().length;
             child.stdin.write(`start ${FIRST}\r`);
-            await waitFor(() => ready(FIRST, firstPid)).toBe(true);
-            const restartedPid = accountPid(FIRST);
+            await waitFor(() => ready(FIRST, beforeStart)).toBe(true);
+            const manualStart = accountRuntime(FIRST)?.startedAt;
+            expect(manualStart).not.toBe(firstStart);
             child.stdin.write(`stop ${FIRST}\r`);
-            await waitFor(() => readAccountRuntime(cli.dataDir, FIRST)?.status).toBe("exited");
+            await waitFor(() => accountRuntime(FIRST)?.status).toBe("exited");
             await new Promise((resolve) => setTimeout(resolve, 1650));
-            expect(accountPid(FIRST)).toBe(restartedPid);
+            expect(accountRuntime(FIRST)?.startedAt).toBe(manualStart);
+            const beforeRestart = stdout().length;
             child.stdin.write(`restart ${FIRST}\r`);
-            await waitFor(() => ready(FIRST, restartedPid)).toBe(true);
-            expect(readAccountRuntime(cli.dataDir, FIRST)?.restartCount).toBe(0);
+            await waitFor(() => ready(FIRST, beforeRestart)).toBe(true);
+            expect(accountRuntime(FIRST)?.startedAt).not.toBe(manualStart);
+            expect(accountRuntime(FIRST)?.restartCount).toBe(0);
 
             await writeFile(cli.configPath, "[[accounts]\n");
             child.stdin.write("reload\r");
             await waitFor(stdout).toContain("配置重载失败，请检查配置");
-            expect(accountPid(SECOND)).toBe(secondPid);
-            expect(readAccountRuntime(cli.dataDir, SECOND)?.status).toBe("running");
+            expect(accountRuntime(SECOND)).toEqual(second);
 
             await writeFile(
                 cli.configPath,
@@ -176,8 +179,8 @@ cliTest(
             child.stdin.write("reload\r");
             await waitFor(stdout).toContain("新增 1 个账号，停止 1 个账号");
             await waitFor(() => ready(THIRD)).toBe(true);
-            await waitFor(() => readAccountRuntime(cli.dataDir, FIRST)?.status).toBe("exited");
-            expect(accountPid(SECOND)).toBe(secondPid);
+            await waitFor(() => accountRuntime(FIRST)?.status).toBe("exited");
+            expect(accountRuntime(SECOND)).toEqual(second);
             expect(readSupervisorRuntime(cli.dataDir)?.accounts).toEqual([SECOND, THIRD]);
             child.stdin.write("stop all\r");
             await expect(closed).resolves.toBe(0);

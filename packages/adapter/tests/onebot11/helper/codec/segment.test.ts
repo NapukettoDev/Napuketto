@@ -13,6 +13,13 @@ import {
 } from "../../../../src/onebot11/helper/codec/segment.js";
 import type { OB11MessageSegment } from "../../../../src/onebot11/types/index.js";
 
+it.each(["constructor", "toString", "__proto__"])("CQ 未知类型 %s 保留为原文", (type) => {
+    expect(cqCodeToSegment({ type, params: { x: "1" } })).toEqual({
+        type: "text",
+        data: { text: `[CQ:${type},x=1]` },
+    });
+});
+
 describe("canonicalToSegment", () => {
     it("text → text 段", () => {
         expect(canonicalToSegment({ type: "text", text: "你好" })).toEqual({

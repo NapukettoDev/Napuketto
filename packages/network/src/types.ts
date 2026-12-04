@@ -123,15 +123,23 @@ export const DEFAULT_MAX_PAYLOAD_BYTES: number = 32 * 1024 * 1024;
 export interface HttpServerOptions extends ServerOptions {
     /** 等待普通 JSON 请求 respond 的超时（毫秒），超时回 504；非正数/缺省不启用，不适用于原始流式响应。 */
     timeoutMs?: number | undefined;
-    /** 请求体上限（字节）；缺省 DEFAULT_MAX_BODY_BYTES。 */
+    /** 请求体上限（字节，最大 64 MiB）；缺省 DEFAULT_MAX_BODY_BYTES。 */
     bodyLimitBytes?: number | undefined;
+    /** 同时连接数上限；缺省 128。 */
+    maxConnections?: number | undefined;
+    /** 收齐请求头时限（毫秒）；缺省 10 秒，最多等于 requestTimeout。 */
+    headersTimeout?: number | undefined;
+    /** 收齐整个请求时限（毫秒）；缺省 60 秒。 */
+    requestTimeout?: number | undefined;
+    /** 响应后等待下一次请求的空闲时限（毫秒）；缺省 5 秒。 */
+    keepAliveTimeout?: number | undefined;
     /** 同端口 WS 升级的单消息上限（字节）；缺省 DEFAULT_MAX_PAYLOAD_BYTES。 */
     wsMaxPayloadBytes?: number | undefined;
 }
 
 /** 正向 HTTP 客户端（事件上报）选项。 */
 export interface HttpClientOptions {
-    /** 上报地址（完整 URL）。 */
+    /** 上报地址（完整 HTTP 或 HTTPS URL）。 */
     url: string;
     headers?: Record<string, string> | undefined;
     /** 从提交到投递完成的期限（毫秒）；缺省 5 秒。 */

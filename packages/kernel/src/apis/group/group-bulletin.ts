@@ -4,6 +4,7 @@
  */
 import { errorMessage, isKernelError, isRecord, kernelError } from "../../infra/index.js";
 import type { GroupBulletin, NodeIKernelGroupService } from "../../types/index.js";
+import { assertRegularFile } from "../regular-file.js";
 import { checkLooseResult, unwrap } from "../result.js";
 import { extractBulletins, toOptionalString, toResultNumber } from "./group-parsers.js";
 
@@ -86,6 +87,7 @@ async function uploadBulletinPic(
     groupCode: string,
     imagePath: string,
 ): Promise<string> {
+    await assertRegularFile(imagePath, "群公告图片");
     const res = await service.uploadGroupBulletinPic(groupCode, imagePath);
     checkLooseResult("uploadGroupBulletinPic", res);
     return isRecord(res) && typeof res["picId"] === "string" ? res["picId"] : "";

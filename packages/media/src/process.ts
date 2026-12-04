@@ -1,17 +1,32 @@
 import { randomUUID } from "node:crypto";
 import { constants, createWriteStream } from "node:fs";
-import { mkdir, open, realpath, rename, rm, stat } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { open, realpath, rename, rm, stat } from "node:fs/promises";
+import { resolve } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { execa, type Options } from "execa";
+import { checkMediaSignal, MediaSemaphore } from "./media-semaphore.js";
 import { MediaError, MediaSizeLimitError } from "./types.js";
+
+export { checkMediaSignal } from "./media-semaphore.js";
 
 const WINDOWS_DRIVE = /^[a-z]:[\\/]/i;
 const NETWORK_OR_DEVICE_PATH = /^[\\/]{2}/;
 const PROTOCOL_PREFIX = /^[a-z][a-z\d+.-]*:/i;
 export const MAX_VIDEO_PIXELS = 3840 * 2160;
 const MAX_FFMPEG_ALLOCATION = String(128 * 1024 * 1024);
+export const mediaProcesses: MediaSemaphore = new MediaSemaphore(2, 16);
+const MEDIA_ENV = new Set([
+    "PATH",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "HOME",
+    "USERPROFILE",
+    "LANG",
+    "LC_ALL",
+    process.platform === "win32" ? "SYSTEMROOT" : "SystemRoot",
+]);
 
 /** Input options must precede -i (also applied by ffprobe to nested inputs). */
 export const LOCAL_MEDIA_INPUT_OPTIONS: string[] = [
@@ -46,11 +61,13 @@ export function mediaProcessOptions(timeout: number, cancelSignal?: AbortSignal)
         stdin: "ignore",
         windowsHide: true,
         maxBuffer: 1024 * 1024,
+        extendEnv: false,
+        env: Object.fromEntries(
+            Object.entries(process.env).filter(([key]) =>
+                MEDIA_ENV.has(process.platform === "win32" ? key.toUpperCase() : key),
+            ),
+        ),
     } as const satisfies Options;
-}
-
-export function checkMediaSignal(signal?: AbortSignal): void {
-    if (signal?.aborted) throw new MediaError("媒体操作已取消", { cause: signal.reason });
 }
 
 export function mediaOutputLimit(hardLimit: number, callerLimit = hardLimit): number {
@@ -161,7 +178,6 @@ async function readMediaBytes(
     }
 }
 
-/** Enforce the byte limit before writing each chunk, and join the child before allowing cleanup. */
 export async function writeFfmpegOutput(
     args: string[],
     path: string,
@@ -169,7 +185,19 @@ export async function writeFfmpegOutput(
     timeout: number,
     signal?: AbortSignal,
 ): Promise<void> {
-    checkMediaSignal(signal);
+    await mediaProcesses.run(signal, () =>
+        streamFfmpegOutput(args, path, maxBytes, timeout, signal),
+    );
+}
+
+/** Enforce the byte limit before writing each chunk, and join the child before allowing cleanup. */
+async function streamFfmpegOutput(
+    args: string[],
+    path: string,
+    maxBytes: number,
+    timeout: number,
+    signal?: AbortSignal,
+): Promise<void> {
     const stop = new AbortController();
     const cancel = signal === undefined ? stop.signal : AbortSignal.any([signal, stop.signal]);
     const child = execa("ffmpeg", [...args, "pipe:1"], {
@@ -220,7 +248,6 @@ export async function publishMediaFile(
     signal?: AbortSignal,
 ): Promise<void> {
     checkMediaSignal(signal);
-    await mkdir(dirname(path), { recursive: true });
     const partial = `${path}.part-${process.pid}-${randomUUID()}`;
     const handle = await open(partial, "wx", 0o600);
     try {

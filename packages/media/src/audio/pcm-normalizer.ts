@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdir, realpath, rm } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import {
     checkMediaSignal,
     FFMPEG_WORK_OPTIONS,
@@ -9,7 +9,7 @@ import {
     readBoundedMediaFile,
     writeFfmpegOutput,
 } from "../process.js";
-import { MediaError, MediaSizeLimitError } from "../types.js";
+import { MediaError } from "../types.js";
 import {
     assertAudioDuration,
     assertSampleRate,
@@ -75,7 +75,7 @@ export async function normalizeToPcm(
         return await readBoundedMediaFile(partial, maxBytes, signal);
     } catch (error) {
         checkMediaSignal(signal);
-        if (error instanceof MediaSizeLimitError) throw error;
+        if (error instanceof MediaError) throw error;
         throw new MediaError(`ffmpeg 音频归一化失败: ${source}`, { cause: error });
     } finally {
         await rm(partial, { force: true });
@@ -88,18 +88,23 @@ export async function publishAudio(
     chunks: readonly Uint8Array[],
     signal?: AbortSignal,
 ): Promise<void> {
-    const source = resolve(input);
-    const target = resolve(output);
-    if (
-        source === target ||
-        (process.platform === "win32" && source.toLowerCase() === target.toLowerCase())
-    ) {
-        throw new MediaError("音频输出不能覆盖输入文件");
-    }
+    checkMediaSignal(signal);
     try {
-        await publishMediaFile(output, chunks, signal);
+        const source = await realpath(resolve(input));
+        const requestedTarget = resolve(output);
+        const directory = dirname(requestedTarget);
+        await mkdir(directory, { recursive: true });
+        const target = join(await realpath(directory), basename(requestedTarget));
+        if (
+            source === target ||
+            (process.platform === "win32" && source.toLowerCase() === target.toLowerCase())
+        ) {
+            throw new MediaError("音频输出不能覆盖输入文件");
+        }
+        await publishMediaFile(target, chunks, signal);
     } catch (error) {
         checkMediaSignal(signal);
+        if (error instanceof MediaError) throw error;
         throw new MediaError("无法写出音频产物", { cause: error });
     }
 }

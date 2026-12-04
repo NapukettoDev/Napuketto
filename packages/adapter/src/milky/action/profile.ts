@@ -8,6 +8,7 @@
  */
 import { kernelError, TicketApi } from "@napuketto/kernel";
 import { z } from "zod";
+import { assertTicketAccount, qqTicketDomain } from "../../internal/domain/ticket-domain.js";
 import type { MilkyApi } from "../api.js";
 import { toFriendEntity } from "../helper/message/entities.js";
 import { resolveUriToPath } from "../helper/message/media-uri.js";
@@ -95,8 +96,9 @@ export function createProfileActions(api: MilkyApi): MilkyAction[] {
         }),
         defineMilkyAction({
             name: "get_cookies",
-            schema: z.object({ domain: z.string().min(1) }),
-            handle: async (payload: { domain: string }): Promise<GetCookiesOutput> => {
+            schema: z.object({ domain: qqTicketDomain, user_id: z.number().int().optional() }),
+            handle: async (payload): Promise<GetCookiesOutput> => {
+                assertTicketAccount(api.self.uin, payload.user_id);
                 const cookies = await api.ticketApi.getCookies(payload.domain, api.self.uin);
                 return {
                     cookies: Object.entries(cookies)

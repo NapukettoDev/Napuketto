@@ -10,9 +10,12 @@
  * 本文件只做发方向元素映射。
  */
 import type { CanonicalElement } from "@napuketto/kernel";
+import { kernelError } from "@napuketto/kernel";
+import { MediaSizeLimitError } from "@napuketto/media";
+import { MessageMediaBudget } from "../../../internal/domain/message-media-budget.js";
 import type { SatoriElement } from "./element.js";
 import { parseElements } from "./element.js";
-import type { SatoriToCanonicalDeps } from "./media-convert.js";
+import type { SatoriConversionContext, SatoriToCanonicalDeps } from "./media-convert.js";
 import { MEDIA_CONVERTERS } from "./media-convert.js";
 
 export type { SatoriToCanonicalDeps } from "./media-convert.js";
@@ -45,8 +48,16 @@ export async function satoriToCanonicalElements(
         }
     }
     const out: CanonicalElement[] = [];
-    for (const el of elements) {
-        out.push(...(await elementToCanonical(el, deps, uinToUidMap)));
+    const context: SatoriConversionContext = { ...deps, budget: new MessageMediaBudget() };
+    try {
+        for (const el of elements) {
+            out.push(...(await elementToCanonical(el, context, uinToUidMap)));
+        }
+    } catch (err) {
+        if (err instanceof MediaSizeLimitError) {
+            throw kernelError(err.message, "INVALID_PARAM", { cause: err });
+        }
+        throw err;
     }
     return out;
 }
@@ -72,7 +83,7 @@ function atToCanonical(el: SatoriElement, uinToUidMap: Map<string, string>): Can
 /** Satori message：forward 属性 → canonical forward；否则展开子元素。 */
 async function messageToCanonical(
     el: SatoriElement,
-    deps: SatoriToCanonicalDeps,
+    deps: SatoriConversionContext,
     uinToUidMap: Map<string, string>,
 ): Promise<CanonicalElement[]> {
     if (el.attrs?.["forward"] !== undefined) {
@@ -86,43 +97,52 @@ async function messageToCanonical(
 /** 元素转换器（type → 转换逻辑；修饰/排版元素无表项，fallback 展开子元素）。 */
 type ElementConverter = (
     el: SatoriElement,
-    deps: SatoriToCanonicalDeps,
+    deps: SatoriConversionContext,
     uinToUidMap: Map<string, string>,
 ) => Promise<CanonicalElement[]>;
 
 /** 元素 type → 转换器（未知/修饰/排版类型走 fallback，不在此表）。 */
-const ELEMENT_CONVERTERS: Record<string, ElementConverter> = {
-    text: async (el) => {
-        const text = el.text ?? "";
-        return text === "" ? [] : [{ type: "text", text }];
-    },
-    at: async (el, _deps, uinToUidMap) => atToCanonical(el, uinToUidMap),
-    emoji: async (el) => {
-        const id = el.attrs?.["id"] ?? "";
-        return id === "" ? [] : [{ type: "face", id }];
-    },
-    quote: async (el) => {
-        const id = el.attrs?.["id"] ?? "";
-        return id === "" ? [] : [{ type: "reply", messageId: id }];
-    },
-    message: async (el, deps, uinToUidMap) => messageToCanonical(el, deps, uinToUidMap),
-    br: async () => [{ type: "text", text: "\n" }],
+const ELEMENT_CONVERTERS = new Map<string, ElementConverter>([
+    [
+        "text",
+        async (el) => {
+            const text = el.text ?? "";
+            return text === "" ? [] : [{ type: "text", text }];
+        },
+    ],
+    ["at", async (el, _deps, uinToUidMap) => atToCanonical(el, uinToUidMap)],
+    [
+        "emoji",
+        async (el) => {
+            const id = el.attrs?.["id"] ?? "";
+            return id === "" ? [] : [{ type: "face", id }];
+        },
+    ],
+    [
+        "quote",
+        async (el) => {
+            const id = el.attrs?.["id"] ?? "";
+            return id === "" ? [] : [{ type: "reply", messageId: id }];
+        },
+    ],
+    ["message", async (el, deps, uinToUidMap) => messageToCanonical(el, deps, uinToUidMap)],
+    ["br", async () => [{ type: "text", text: "\n" }]],
     // QQ 不支持：忽略（button 交互第一版不做）
-    author: async () => [],
-    sharp: async () => [],
-    a: async () => [],
-    button: async () => [],
+    ["author", async () => []],
+    ["sharp", async () => []],
+    ["a", async () => []],
+    ["button", async () => []],
     // 媒体元素（img/audio/video/file）：独立文件 media-convert.ts
-    ...MEDIA_CONVERTERS,
-};
+    ...Object.entries(MEDIA_CONVERTERS),
+]);
 
 /** 单个元素 → canonical（修饰/排版元素展开子元素）。 */
 async function elementToCanonical(
     el: SatoriElement,
-    deps: SatoriToCanonicalDeps,
+    deps: SatoriConversionContext,
     uinToUidMap: Map<string, string>,
 ): Promise<CanonicalElement[]> {
-    const converter = ELEMENT_CONVERTERS[el.type];
+    const converter = ELEMENT_CONVERTERS.get(el.type);
     if (converter !== undefined) {
         return converter(el, deps, uinToUidMap);
     }
@@ -133,7 +153,7 @@ async function elementToCanonical(
 /** 展开子元素为 canonical（递归）。 */
 async function flattenChildren(
     children: SatoriElement[] | undefined,
-    deps: SatoriToCanonicalDeps,
+    deps: SatoriConversionContext,
     uinToUidMap: Map<string, string>,
 ): Promise<CanonicalElement[]> {
     const out: CanonicalElement[] = [];

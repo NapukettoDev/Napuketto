@@ -3,12 +3,12 @@
  *
  * 真实 127.0.0.1 临时端口端到端（ws 官方客户端直连）。
  * 锁定：连接建立、消息分发（onRequest → respond 回同一客户端、status 参数
- * 被忽略）、广播 send、非 JSON 消息忽略、鉴权 4401（含钩子入参）、path 过滤、
+ * 被忽略）、广播 send、非 JSON 消息忽略、升级前鉴权 401（含钩子入参）、path 过滤、
  * maxPayload 上限（1009）、心跳 ping、close 清理与重新 open。
  */
 
 import { once } from "node:events";
-import { connect as netConnect } from "node:net";
+import { connect as netConnect, type Socket } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket as ClientSocket } from "ws";
 import type { RequestContext, WsServerOptions, WsSocket } from "../src/types.js";
@@ -24,20 +24,13 @@ import {
 } from "./test-support.js";
 
 /** 裸 TCP 手写 WebSocket upgrade 请求（携带 ws 客户端无法发送的重复头）。 */
-function rawUpgrade(url: string, path: string, extraHeaders: string): Promise<void> {
-    const host = url.replace("ws://", "");
-    return new Promise((resolve, reject) => {
-        const sock = netConnect(Number(host.split(":")[1] ?? 0), "127.0.0.1", () => {
-            sock.write(
-                `GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n${extraHeaders}\r\n`,
-            );
-        });
-        sock.once("data", () => {
-            resolve();
-            sock.destroy();
-        });
-        sock.once("error", reject);
-    });
+function rawUpgrade(url: string, path: string, extraHeaders = ""): Socket {
+    const { host, hostname, port } = new URL(url);
+    const sock = netConnect(Number(port), hostname);
+    sock.write(
+        `GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n${extraHeaders}\r\n`,
+    );
+    return sock;
 }
 
 describe("WsServer", () => {
@@ -154,13 +147,30 @@ describe("WsServer", () => {
         expect(onRequest.mock.calls[0]?.[0]).toEqual({ seq: 2 });
     });
 
-    it("authorize 返回 false → 以 4401 unauthorized 关闭", async () => {
-        const { url } = await start({ authorize: () => false });
+    it.each([false, true])("鉴权失败在升级前返回 401 并关闭（抛错=%s）", async (throws) => {
+        const { server, url } = await start({
+            authorize: (ctx) => {
+                if (ctx.url === "/accepted") return true;
+                if (throws) throw new Error("鉴权异常");
+                return false;
+            },
+        });
+        const seen: RequestContext[] = [];
+        server.onConnection = (_socket, ctx) => {
+            seen.push(ctx);
+        };
+        const denied = rawUpgrade(url, "/denied");
+        cleanups.push(async () => {
+            denied.destroy();
+        });
+        const chunks: Buffer[] = [];
+        denied.on("data", (chunk: Buffer) => chunks.push(chunk));
+        await once(denied, "close");
+        expect(Buffer.concat(chunks).toString()).toMatch(/^HTTP\/1\.1 401 Unauthorized\r\n/);
 
-        const ws = new ClientSocket(url);
-        const closed = await waitClose(ws);
-        expect(closed.code).toBe(4401);
-        expect(closed.reason).toBe("unauthorized");
+        const accepted = await connectOk(`${url}/accepted`);
+        cleanups.push(async () => accepted.terminate());
+        expect(seen.map((ctx) => ctx.url)).toEqual(["/accepted"]);
     });
 
     it("authorize 收到 url 与展平 headers（upgrade 头存在）", async () => {
@@ -172,7 +182,8 @@ describe("WsServer", () => {
             },
         });
 
-        await connectOk(`${url}/ws?access_token=t`);
+        const ws = await connectOk(`${url}/ws?access_token=t`);
+        cleanups.push(async () => ws.terminate());
         expect(seen?.url).toBe("/ws?access_token=t");
         expect(seen?.headers["upgrade"]).toBe("websocket");
     });
@@ -189,19 +200,6 @@ describe("WsServer", () => {
         await realDelay(30);
 
         expect(seen?.url).toBe("/v1/events?x=1");
-    });
-
-    it("authorize 拒绝时不触发 onConnection", async () => {
-        const seen: RequestContext[] = [];
-        const { server, url } = await start({ authorize: () => false });
-        server.onConnection = (_socket, ctx) => {
-            seen.push(ctx);
-        };
-
-        const ws = new ClientSocket(url);
-        const closed = await waitClose(ws);
-        expect(closed.code).toBe(4401);
-        expect(seen).toHaveLength(0);
     });
 
     it("onRequest 第三参收到发起请求的连接（带内鉴权登记用）", async () => {
@@ -226,14 +224,35 @@ describe("WsServer", () => {
     });
 
     it("path 选项：匹配路径可连入，其他路径握手被拒", async () => {
-        const { url } = await start({ path: "/ws" });
-
-        const ok = await connectOk(`${url}/ws`);
+        const { url } = await start({
+            path: "/ws",
+            authorize: ({ url }) => url === "/ws?x=1",
+        });
+        const ok = await connectOk(`${url}/ws?x=1`);
         cleanups.push(async () => ok.terminate());
         expect(ok.readyState).toBe(1); // WebSocket.OPEN
 
-        const bad = new ClientSocket(`${url}/other`);
-        await expect(waitOpen(bad)).rejects.toThrow(/401|404|unexpected/i);
+        const bad = new ClientSocket(`${url}/ws/`);
+        await expect(waitOpen(bad)).rejects.toThrow("Unexpected server response: 400");
+    });
+
+    it("分发或响应序列化异常后，同一连接仍可处理后续请求", async () => {
+        const { server, url } = await start();
+        server.onRequest = (req, respond) => {
+            if (req === "throw") throw new Error("分发失败");
+            if (req === "bigint") {
+                respond(1n);
+                return;
+            }
+            respond(req);
+        };
+        const ws = await connectOk(url);
+        cleanups.push(async () => ws.terminate());
+        const response = waitJsonMessage(ws);
+        ws.send('"throw"');
+        ws.send('"bigint"');
+        ws.send('"ok"');
+        await expect(response).resolves.toBe("ok");
     });
 
     it("open 幂等：重复 open 不重建 server（直接返回）", async () => {
@@ -254,7 +273,12 @@ describe("WsServer", () => {
         });
 
         // ws 客户端发不了重复头：用裸 TCP 手写 upgrade 请求携带两个 Set-Cookie
-        await rawUpgrade(url, "/ws", "Set-Cookie: a=1\r\nSet-Cookie: b=2\r\n");
+        const socket = rawUpgrade(url, "/ws", "Set-Cookie: a=1\r\nSet-Cookie: b=2\r\n");
+        try {
+            await once(socket, "data");
+        } finally {
+            socket.destroy();
+        }
         // Node 解析 req.headers 时 set-cookie 保持数组形态，toRequestContext 应 join
         expect(seenCookie).toBe("a=1, b=2");
     });
@@ -412,6 +436,23 @@ describe("WsServer", () => {
             await vi.advanceTimersByTimeAsync(80);
             await realDelay(20);
             await server.close();
+        });
+
+        it("心跳间隔超上限时钳制到最大定时值", async () => {
+            const { url } = await start({ heartbeat: { intervalMs: Number.POSITIVE_INFINITY } });
+            const ws = await connectOk(url);
+            cleanups.push(async () => ws.terminate());
+            const pings: Buffer[] = [];
+            ws.on("ping", (payload) => pings.push(payload));
+
+            await vi.advanceTimersByTimeAsync(2_147_483_646);
+            await realDelay(10);
+            expect(pings).toHaveLength(0);
+
+            const ping = once(ws, "ping");
+            await vi.advanceTimersByTimeAsync(1);
+            await ping;
+            expect(pings).toHaveLength(1);
         });
 
         it("未配置 heartbeat 时不建立定时器（close 无定时器泄漏）", async () => {

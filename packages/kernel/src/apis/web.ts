@@ -282,7 +282,11 @@ function checkQunCancellation(signal: AbortSignal | undefined): void {
 async function fetchQunText(url: string, { cookie, signal }: QunRequest): Promise<string | null> {
     try {
         checkQunCancellation(signal);
-        const res = await fetch(url, { headers: { Cookie: cookieToString(cookie) }, signal });
+        const res = await fetch(url, {
+            headers: { Cookie: cookieToString(cookie) },
+            signal,
+            redirect: "error",
+        });
         if (!res.ok) {
             // 正文可能已被中止或失效，HTTP 状态仍足以决定降级行为。
             await res.body?.cancel().catch(() => checkQunCancellation(signal));

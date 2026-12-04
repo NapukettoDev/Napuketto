@@ -9,6 +9,7 @@ import type {
     NodeIKernelProfileService,
     NodeIQQNTWrapperSession,
 } from "../../types/index.js";
+import { assertRegularFile } from "../regular-file.js";
 import { checkLooseResult } from "../result.js";
 import type { StrangerInfo } from "./stranger-info.js";
 import { flattenStrangerInfo } from "./stranger-info.js";
@@ -38,6 +39,7 @@ export class ProfileApi {
 
     /** 设置头像（set_qq_avatar；filePath 为本地路径）。 */
     async setHeader(filePath: string): Promise<void> {
+        await assertRegularFile(filePath, "头像");
         const raw = await this.service.setHeader(filePath);
         if (raw.result !== 0) {
             throw kernelError(`setHeader 失败: ${raw.errMsg}`, "UNKNOWN");

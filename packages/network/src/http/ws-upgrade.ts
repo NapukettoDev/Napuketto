@@ -43,7 +43,7 @@ function decideUpgrade(hook: WsUpgradeHook | undefined, req: RequestContext): Up
     }
 }
 
-function rejectUpgrade(socket: Duplex, status: number, reason?: string): void {
+export function rejectUpgrade(socket: Duplex, status: number, reason?: string): void {
     if (socket.destroyed || !socket.writable) {
         socket.destroy();
         return;
