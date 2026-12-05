@@ -64,5 +64,4 @@ fix(kernel): ……（简体中文说明）
 ## npm 发布与 Koishi 依赖同步
 
 - **本地预演**：`pnpm release:dryrun` 依次执行 `changeset version`、锁文件更新、全量构建与 `pnpm -r publish --dry-run --no-git-checks`；正式发布通过 `.github/workflows/release.yml`（或本地 `pnpm release`）。
-- **OIDC 诊断**：`pnpm release:check-trust`（[release-trust.ts](../../tooling/release/release-trust.ts)）已从主发布链剥离，仅在新增包或排查 OIDC 信任配置失败时按需运行。
 - **Koishi 适配器同步**：npm 发布任务成功后，`release.yml` 的 `notify-koishi` job 通知 Adapter-Koishi 重新检查五个 `@napuketto/*` 包的 npm latest。发布 App 须同时安装到 Adapter-Koishi，通知只申请该仓库的 `Contents: Write` 权限。通知失败可单独重跑该 job，或在 Adapter-Koishi 手动运行依赖同步。
