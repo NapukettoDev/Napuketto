@@ -86,12 +86,12 @@ heartbeatInterval = 30000     # WS 探测心跳间隔（毫秒）
 | 群通知 | `set_group_add_request`、`get_group_system_msg`、`get_group_shut_list` |
 | 票据/资料 | `get_clientkey`、`get_cookies`、`set_self_longnick`、`set_qq_profile`、`set_qq_avatar`、`translate_en2zh`、`send_like` |
 | 群文件 | 根目录/文件夹查询、系统信息、创建/删除/重命名/移动/转存 |
-| 文件投递 | `upload_group_file`、`upload_private_file`（闪传，见下） |
+| 文件投递 | `upload_group_file`、`upload_private_file` |
 | 空间/Web/陌生人 | `get_stranger_info`、`get_csrf_token`、`get_credentials`、群申请查询、`get_essence_msg_list`、`get_group_honor_info` |
 
-`upload_group_file` / `upload_private_file` 走**闪传**：上传文件集后发 `qfile.qq.com` 分享
-卡片。对端收到的是卡片而非文件消息，也不进群文件列表；返回的 `file_id` 是闪传文件集 id，
-不能喂给群文件动作；`file` 只支持本地路径与 `file://`。
+`upload_group_file` 回查目标群目录后才返回群文件 ID。若传输完成但目录中未找到文件，动作返回失败。
+`upload_private_file` 发送 `qfile.qq.com` 闪传分享卡片，返回闪传文件集 ID。
+两个动作的 `file` 均接受本地路径与 `file://`。
 
 ## 事件
 

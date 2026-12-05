@@ -15,6 +15,7 @@ const ALL_MEMBERS = Symbol("all members");
 interface GroupState {
     detail?: GroupDetailInfo;
     members: Map<string, GroupMember>;
+    membersLoaded?: boolean;
     detailRequest?: Promise<GroupDetailInfo>;
     memberRequests: Map<string | typeof ALL_MEMBERS, Promise<GroupMember[]>>;
 }
@@ -231,7 +232,7 @@ export class GroupCache {
         state: GroupState,
         forceFetch = false,
     ): Promise<GroupMember[]> {
-        if (!forceFetch && state.members.size > 0) {
+        if (!forceFetch && state.membersLoaded) {
             return [...state.members.values()];
         }
         return await this.dedupe(state.memberRequests, ALL_MEMBERS, async () => {
@@ -247,6 +248,7 @@ export class GroupCache {
                 }
             }
             state.members = refreshed;
+            state.membersLoaded = true;
             return [...refreshed.values()];
         });
     }
@@ -263,6 +265,10 @@ export class GroupCache {
                 ? undefined
                 : (members.find((member) => member.uid === uid) ??
                       (await this.groupApi.getGroupMemberInfo(groupCode, [uid]))[0]);
+        }
+        const known = state.members.get(uid);
+        if (known !== undefined) {
+            return known;
         }
         await this.loadMembers(groupCode, state);
         if (this.groups.get(groupCode) !== state) {

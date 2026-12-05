@@ -281,7 +281,6 @@ export type {
     RawMessage,
     RDeliveryConfig,
     RecentContact,
-    RecentContactFetchParam,
     RecentContactListChanged,
     RecentContactListener,
     ReplyElement,

@@ -3,10 +3,13 @@
  * 依据运行时反射 + wrapper 外部契约（接口签名是 QQ 的外部事实，自研描述其形状，零复制）；
  * 只收录 apis/richmedia 需要的方法，其余按需探测后补齐。
  */
+
+import type { Peer } from "../entities.js";
 import type { GeneralCallResult } from "./msg-service.js";
 
 /** 群文件列表参数（getGroupFileList，说明书参考）。 */
 export interface GetFileListParam {
+    folderId: string;
     sortType: number;
     fileCount: number;
     startIndex: number;
@@ -21,6 +24,7 @@ export interface GroupFileItemInfo {
     fileSize: string;
     fileUuid?: string;
     parent?: string;
+    parentFolderId?: string;
     /** 下载链接（get_group_file_download_url 数据源，字段待实机确认）。 */
     url?: string;
     uploadTime?: number;
@@ -39,14 +43,44 @@ export interface GroupFolderInfo {
     [key: string]: unknown;
 }
 
-/** 群文件空间信息（getGroupFileList 的 groupSpaceResult，说明书参考）。 */
+/** getGroupSpace 的群文件空间信息。 */
 export interface GroupSpaceInfo {
     retCode: number;
     retMsg: string;
     clientWording: string;
-    totalSpace: number;
-    usedSpace: number;
+    totalSpace: string;
+    usedSpace: string;
     allUpload: boolean;
+}
+
+export interface GroupFileUpdate {
+    reqId: number;
+    retCode: number;
+    retMsg: string;
+    clientWording: string;
+    item: Array<{
+        fileInfo: GroupFileItemInfo | null;
+        folderInfo: GroupFolderInfo | null;
+    }>;
+    allFileCount: number;
+    isEnd: boolean;
+    nextIndex: number;
+}
+
+export interface RichMediaUploadFile {
+    fileName: string;
+    filePath: string;
+    fileModelId: string;
+}
+
+export interface RichMediaUploadUpdate {
+    fileModelId: string;
+    fileId: string;
+    peerUid: string;
+    chatType: number;
+    trasferStatus: number;
+    fileErrCode: string;
+    fileErrMsg: string;
 }
 
 /** 富媒体服务。
@@ -59,15 +93,11 @@ export interface NodeIKernelRichMediaService {
     /** 英文单词翻译（translate_en2zh）。 */
     translateEnWordToZn(words: string[]): Promise<GeneralCallResult & { words?: string[] }>;
     /** 群文件列表（get_group_root_files / get_group_files_by_folder）。 */
-    getGroupFileList(
+    getGroupFileList(groupCode: string, params: GetFileListParam): number;
+    getGroupSpace(
         groupCode: string,
-        params: GetFileListParam,
-    ): Promise<
-        GeneralCallResult & {
-            groupSpaceResult?: GroupSpaceInfo;
-            result?: unknown;
-        }
-    >;
+    ): Promise<GeneralCallResult & { groupSpaceResult?: GroupSpaceInfo }>;
+    onlyUploadFile(peer: Peer, files: RichMediaUploadFile[]): void;
     /** 创建群文件夹（create_group_file_folder）。 */
     createGroupFolder(groupCode: string, folderName: string): Promise<GeneralCallResult>;
     /** 删除群文件（delete_group_file；params 业务类型，Files 为文件 ID 列表）。 */

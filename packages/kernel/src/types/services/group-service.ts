@@ -147,13 +147,29 @@ export interface GroupMember {
     remark?: string;
     role?: NTGroupMemberRole;
     shutUpTime?: number; // 禁言秒数
-    joinTime?: string;
-    lastSpeakTime?: string;
+    joinTime?: string | number;
+    lastSpeakTime?: string | number;
     memberSpecialTitle?: string;
     sex?: number;
     age?: number;
     isRobot?: boolean;
     [key: string]: unknown;
+}
+
+export interface GroupMemberCursor {
+    uid: string;
+    index: number;
+}
+
+export interface GroupMemberPageResult {
+    errCode: number;
+    errMsg: string;
+    result: {
+        ids: GroupMemberCursor[];
+        infos: Map<string, GroupMember>;
+        finish: boolean;
+        hasRobot: boolean;
+    };
 }
 
 /** 群公告（getGroupBulletin 返回项，说明书参考，待探测校准）。 */
@@ -177,18 +193,14 @@ export interface NodeIKernelGroupService {
     removeKernelGroupListener(listenerId: number): void;
     getGroupList(force: boolean): Promise<GeneralCallResult>;
     getGroupDetailInfo(groupCode: string, groupInfoSource: number): Promise<GeneralCallResult>;
-    getAllMemberList(
-        groupCode: string,
-        forceFetch: boolean,
-    ): Promise<{
-        errCode: number;
-        errMsg: string;
-        result: {
-            ids: Array<{ uid: string; index: number }>;
-            infos: Map<string, GroupMember>;
-            finish: boolean;
-        };
-    }>;
+    getAllMemberList(groupCode: string, forceFetch: boolean): Promise<GroupMemberPageResult>;
+    createMemberListScene(groupCode: string, source: number): string;
+    getNextMemberList(
+        sceneId: string,
+        cursor: GroupMemberCursor,
+        count: number,
+    ): Promise<GroupMemberPageResult>;
+    destroyMemberListScene(sceneId: string): void;
     getMemberInfo(
         groupCode: string,
         uids: string[],

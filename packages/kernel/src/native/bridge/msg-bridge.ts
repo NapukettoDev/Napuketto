@@ -12,10 +12,12 @@ import type {
     NodeIQQNTWrapperSession,
     RawMessage,
 } from "../../types/index.js";
+import type { RichMediaMsgListener } from "../../types/listeners/msg.js";
 import { awaitPicLocalPaths, hasPendingPicPaths } from "./pic-path-grace.js";
 
 /** 消息事件通道的固定类型（事件名前缀 "Msg"）。 */
 export type MsgEventChannel = NTEventChannel<MsgListener, "Msg">;
+export type RichMediaEventChannel = NTEventChannel<RichMediaMsgListener, "Msg">;
 
 /**
  * 消息事件桥：注册原生监听 → 回调 emit 到 channel。
@@ -24,13 +26,19 @@ export type MsgEventChannel = NTEventChannel<MsgListener, "Msg">;
 export class MsgBridge {
     private readonly service: NodeIKernelMsgService;
     private readonly channel: MsgEventChannel;
+    private readonly richMediaChannel: RichMediaEventChannel | undefined;
     private listenerId: number | null = null;
 
-    constructor(session: NodeIQQNTWrapperSession, channel: MsgEventChannel) {
+    constructor(
+        session: NodeIQQNTWrapperSession,
+        channel: MsgEventChannel,
+        richMediaChannel?: RichMediaEventChannel,
+    ) {
         this.service = requireKernelService(session.getMsgService(), "getMsgService", [
             "addKernelMsgListener",
         ]);
         this.channel = channel;
+        this.richMediaChannel = richMediaChannel;
     }
 
     /**
@@ -69,7 +77,7 @@ export class MsgBridge {
         // 下载后，事件先于落盘到达——不等待则下游拿到尚未存在的路径，被
         // canonical 层置空后变成"有图无文件"。快速路径（无 pic / 路径已在）
         // 保持同步发射；缺失时异步等待，原生侧 fire-and-forget 不消费返回值。
-        const listener: MsgListener = {
+        const listener: MsgListener & RichMediaMsgListener = {
             onRecvMsg: (msgs) => this.emitPicAware("Msg/onRecvMsg", msgs),
             onRecvMsgReadReport: (reports) => this.channel.emit("Msg/onRecvMsgReadReport", reports),
             onRecvMsgReceipt: (receipts) => this.channel.emit("Msg/onRecvMsgReceipt", receipts),
@@ -82,6 +90,10 @@ export class MsgBridge {
             onFileMsgCome: (msgs) => this.channel.emit("Msg/onFileMsgCome", msgs),
             onRecvOnlineFileMsg: (arg) => this.channel.emit("Msg/onRecvOnlineFileMsg", arg),
             onRecvSysMsg: (arg) => this.channel.emit("Msg/onRecvSysMsg", arg),
+            onGroupFileInfoUpdate: (update) =>
+                this.richMediaChannel?.emit("Msg/onGroupFileInfoUpdate", update),
+            onRichMediaUploadComplete: (update) =>
+                this.richMediaChannel?.emit("Msg/onRichMediaUploadComplete", update),
         };
         this.listenerId = this.service.addKernelMsgListener(listener);
     }

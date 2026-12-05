@@ -71,7 +71,6 @@ export type {
     NodeIKernelTicketService,
     NudgeParam,
     RecentContact,
-    RecentContactFetchParam,
     SendMessageElement,
     ShutUpGroupMember,
     UserDetailInfoByUin,

@@ -52,7 +52,6 @@ export type { NodeIKernelProfileService, UserDetailInfoByUin } from "./profile-s
 export type {
     NodeIKernelRecentContactService,
     RecentContact,
-    RecentContactFetchParam,
 } from "./recent-contact-service.js";
 export type {
     GetFileListParam,

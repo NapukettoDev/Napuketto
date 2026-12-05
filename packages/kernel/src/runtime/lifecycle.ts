@@ -30,6 +30,7 @@ import type {
     RecentContactListener,
     WrapperNodeApi,
 } from "../types/index.js";
+import type { RichMediaMsgListener } from "../types/listeners/msg.js";
 import { BuddyCache } from "./cache/buddy-cache.js";
 import { GroupCache } from "./cache/group-cache.js";
 import type { LoginResult } from "./login/index.js";
@@ -103,6 +104,7 @@ const ONLINE_STATUS = 10;
 export function createKernelRuntime(opts: KernelRuntimeOptions): KernelRuntime {
     const { session } = opts;
     const msgChannel = new NTEventChannel<MsgListener, "Msg">("Msg");
+    const richMediaChannel = new NTEventChannel<RichMediaMsgListener, "Msg">("Msg");
     const groupChannel = new NTEventChannel<GroupListener, "Group">("Group");
     const friendChannel = new NTEventChannel<BuddyListener, "Buddy">("Buddy");
     const recentContactChannel = new NTEventChannel<RecentContactListener, "RecentContact">(
@@ -110,7 +112,7 @@ export function createKernelRuntime(opts: KernelRuntimeOptions): KernelRuntime {
     );
     const loginChannel = new NTEventChannel<LoginListener, "Login">("Login");
 
-    const msgBridge = new MsgBridge(session, msgChannel);
+    const msgBridge = new MsgBridge(session, msgChannel, richMediaChannel);
     const groupBridge = new GroupBridge(session, groupChannel);
     const friendBridge = new FriendBridge(session, friendChannel);
     const recentContactBridge = createRecentContactBridge(session, recentContactChannel);
@@ -122,6 +124,7 @@ export function createKernelRuntime(opts: KernelRuntimeOptions): KernelRuntime {
     });
     const profileApi = new ProfileApi(session);
     const groupApi = new GroupApi(session, {
+        channel: groupChannel,
         uinToUid: {
             fromCache: (uin) => buddyCache.getUidByUin(uin),
             fromProfile: (uin) => profileApi.getUidByUin(uin),
@@ -140,7 +143,7 @@ export function createKernelRuntime(opts: KernelRuntimeOptions): KernelRuntime {
     });
     const groupNotifyApi = new GroupNotifyApi(session);
     const ticketApi = new TicketApi(session);
-    const richMediaApi = new RichMediaApi(session);
+    const richMediaApi = new RichMediaApi(session, richMediaChannel);
     const flashTransferApi = new FlashTransferApi(session);
     const recentContactApi = new RecentContactApi(session);
     const profileLikeApi = new ProfileLikeApi(session);
@@ -165,6 +168,7 @@ export function createKernelRuntime(opts: KernelRuntimeOptions): KernelRuntime {
             () => msgBridge.unregister(),
             () => groupCache.unregister(),
             () => msgChannel.dispose(),
+            () => richMediaChannel.dispose(),
             () => groupChannel.dispose(),
             () => friendChannel.dispose(),
             () => recentContactChannel.dispose(),

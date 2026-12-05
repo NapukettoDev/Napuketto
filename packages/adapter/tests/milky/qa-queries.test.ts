@@ -50,23 +50,29 @@ function rawMessage(seq: number): RawMessage {
 
 function fixture(options: { cached: boolean; missingDetail?: boolean; includeAnchor?: boolean }) {
     let detail = DETAIL;
+    let members = MEMBERS;
+    const channel = new NTEventChannel<GroupListener, "Group">("Group");
     const history = Array.from({ length: 9 }, (_, index) => rawMessage(25 - 2 * index));
     const session = stub<NodeIQQNTWrapperSession>({
         getGroupService: () =>
             stub<NodeIKernelGroupService>({
                 getGroupList: async () => ({ result: 0, errMsg: "" }),
-                getGroupDetailInfo: async () =>
-                    options.missingDetail
-                        ? { result: 0, errMsg: "success" }
-                        : { result: 0, errMsg: "", groupInfo: detail },
+                getGroupDetailInfo: async () => {
+                    if (options.missingDetail) {
+                        return { result: 1, errMsg: "missing detail" };
+                    }
+                    channel.emit("Group/onGroupDetailInfoChange", detail);
+                    return { result: 0, errMsg: "", groupInfo: detail };
+                },
                 getAllMemberList: async (_, forceFetch) => {
-                    const returned = forceFetch ? MEMBERS : MEMBERS.slice(0, 2);
+                    const returned = forceFetch ? members : members.slice(0, 2);
                     return {
                         errCode: 0,
                         errMsg: "",
                         result: {
                             ids: returned.map(({ uid }, index) => ({ uid, index })),
                             finish: forceFetch,
+                            hasRobot: false,
                             infos: new Map(returned.map((member) => [member.uid, member])),
                         },
                     };
@@ -96,8 +102,7 @@ function fixture(options: { cached: boolean; missingDetail?: boolean; includeAnc
                 }),
             }),
     });
-    const groupApi = new GroupApi(session);
-    const channel = new NTEventChannel<GroupListener, "Group">("Group");
+    const groupApi = new GroupApi(session, { channel });
     const groupCache = options.cached ? new GroupCache({ channel, groupApi }) : undefined;
     groupCache?.register();
     const api = new MilkyApi(
@@ -116,6 +121,9 @@ function fixture(options: { cached: boolean; missingDetail?: boolean; includeAnc
         setDetail: (groupName: string) => {
             detail = { ...DETAIL, groupName };
         },
+        setMembers: (next: GroupMember[]) => {
+            members = next;
+        },
         run: async (name: string, payload: unknown) => {
             const action = registry.get(name);
             if (action === undefined) throw new Error(`缺少动作 ${name}`);
@@ -125,10 +133,11 @@ function fixture(options: { cached: boolean; missingDetail?: boolean; includeAnc
 }
 
 it("no_cache 拉取全量成员并替换部分缓存，群详情刷新后也可由缓存读取", async () => {
-    const { run, channel, groupCache, setDetail } = fixture({ cached: true });
+    const { run, channel, groupCache, setDetail, setMembers } = fixture({ cached: true });
     try {
         channel.emit("Group/onGroupDetailInfoChange", { ...DETAIL, groupName: "旧群名" });
         const partial = [...MEMBERS.slice(0, 2), { uid: "u_old", uin: "20010" }];
+        setMembers(partial);
         channel.emit("Group/onMemberListChange", {
             sceneId: GROUP,
             infos: new Map(partial.map((member) => [member.uid, member])),
@@ -141,6 +150,7 @@ it("no_cache 拉取全量成员并替换部分缓存，群详情刷新后也可�
         expect(await run("get_group_member_list", group)).toMatchObject({
             data: { members: partial.map(({ uin }) => ({ user_id: Number(uin) })) },
         });
+        setMembers(MEMBERS);
         const refreshed = await run("get_group_member_list", { ...group, no_cache: true });
         expect(refreshed).toMatchObject({
             status: "ok",

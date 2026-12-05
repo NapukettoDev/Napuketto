@@ -42,7 +42,11 @@ const group = {
     kickMemberV2: noop,
 };
 const buddy = { ...listeners("Buddy"), getBuddyListFromCache: noop, getBuddyNick: noop };
-const recent = { ...listeners("RecentContact"), getRecentContactList: noop };
+const recent = {
+    ...listeners("RecentContact"),
+    getRecentContactList: noop,
+    getRecentContactInfos: noop,
+};
 
 const session = {
     init(_config, _depends, _dispatcher, listener) {

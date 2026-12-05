@@ -22,18 +22,10 @@ export interface RecentContact {
     [key: string]: unknown;
 }
 
-/** 会话列表拉取参数（getRecentContactList，字段值待探测校准）。 */
-export interface RecentContactFetchParam {
-    /** 拉取条数（缺省覆盖置顶集合足够大）。 */
-    count: number;
-}
-
 /** 会话列表服务：apis/recent-contact 与 RecentContactBridge 用到的核心方法面。 */
 export interface NodeIKernelRecentContactService {
-    /** 会话列表（get_peer_pins 数据源；返回形状待探测校准）。 */
-    getRecentContactList(
-        param: RecentContactFetchParam,
-    ): Promise<GeneralCallResult & { result?: unknown }>;
+    getRecentContactList(): Promise<GeneralCallResult>;
+    getRecentContactInfos(): Promise<GeneralCallResult & { relation?: RecentContact[] }>;
     /** 注册会话列表监听（RecentContactBridge；录制实证方法名，listener 为普通 JS 对象）。 */
     addKernelRecentContactListener(listener: unknown): number;
     /** 注销会话列表监听。 */

@@ -60,29 +60,29 @@ function fixture(sendResult: "success" | "failed" | "hang" | "reject" = "success
                         buddyList: [{ uid: "u_friend", uin: FRIEND }],
                     },
                 ],
-                getBuddyNick: () => "好友",
-                getBuddyRemark: () => "",
+                getBuddyNick: () => new Map(),
+                getBuddyRemark: () => new Map(),
             }),
         getGroupService: () =>
             stub<NodeIKernelGroupService>({
                 getGroupList: async () => ({ result: 0, errMsg: "" }),
-                getGroupDetailInfo: async (groupCode) =>
-                    groupCode === GROUP && detailReady
-                        ? {
-                              result: 0,
-                              errMsg: "",
-                              groupInfo: {
-                                  groupCode,
-                                  groupName: "测试群",
-                                  memberNum: 4,
-                                  maxMemberNum: 200,
-                              },
-                          }
-                        : { result: 0, errMsg: "success" },
+                getGroupDetailInfo: async (groupCode) => {
+                    if (groupCode === GROUP && detailReady) {
+                        const info = {
+                            groupCode,
+                            groupName: "测试群",
+                            memberNum: 4,
+                            maxMemberNum: 200,
+                        };
+                        groupChannel.emit("Group/onGroupDetailInfoChange", info);
+                        return { result: 0, errMsg: "", groupInfo: info };
+                    }
+                    return { result: 1, errMsg: "not found" };
+                },
                 getAllMemberList: async () => ({
                     errCode: 0,
                     errMsg: "",
-                    result: { ids: [], infos: new Map(), finish: true },
+                    result: { ids: [], infos: new Map(), finish: true, hasRobot: false },
                 }),
             }),
         getMsgService: () =>
@@ -120,7 +120,7 @@ function fixture(sendResult: "success" | "failed" | "hang" | "reject" = "success
                 },
             }),
     });
-    const groupApi = new GroupApi(session);
+    const groupApi = new GroupApi(session, { channel: groupChannel });
     const groupCache = new GroupCache({ channel: groupChannel, groupApi });
     groupCache.register();
     const api = new SatoriApi(

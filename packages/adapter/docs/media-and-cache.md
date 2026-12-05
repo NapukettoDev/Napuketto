@@ -26,4 +26,4 @@
 
 ## 文件投递：闪传语义降级
 
-QQ NT 无「传进群文件列表」的 NAPI，`sendMsg` 带 `fileElement` 被服务端拒绝，唯一可用通道为 `FlashTransferApi.sendFile`（上传文件集 + 发 `qfile.qq.com` 分享卡片）。返回 `file_id = fileSetId`，不进群文件列表且不能喂给群文件查询/删除动作；OB11 只接受本地路径与 `file://`，Milky 经 `resolveUriToPath` 落盘远程 URI。
+群文件上传由 `RichMediaApi` 执行，确认指定群目录中存在文件后才返回群文件 ID。私聊文件通过 `FlashTransferApi.sendFile` 发出 `qfile.qq.com` 分享卡片，返回闪传文件集 ID。OB11 接受本地路径与 `file://`，Milky 经 `resolveUriToPath` 落盘远程 URI。
