@@ -25,7 +25,7 @@ import { stub } from "../internal/stub.js";
 const GROUP = "10010";
 const FRIEND = "10020";
 const SELF = { uin: "10001", nickname: "机器人" };
-const PORT = 36245;
+const PORT = 36259;
 const HISTORY: RawMessage = {
     msgId: "history-id",
     msgTime: "1760000000",
