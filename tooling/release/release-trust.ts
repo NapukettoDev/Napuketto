@@ -1,5 +1,9 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
 /**
- * release-trust.ts：npm 可信发布（OIDC）信任配置探测层。
+ * release-trust.ts：npm 可信发布（OIDC）信任配置探测层（按需诊断脚本）。
  *
  * 背景：npm 的信任配置是**逐包**的，registry 只认「repository + workflow
  * 文件 + environment」三项 claim 与该包记录精确相符的那一条。更隐蔽的是 npm
@@ -171,4 +175,46 @@ export async function probeTrustConfigs(
         const result = results.get(name);
         return result === undefined ? [] : [result];
     });
+}
+
+function discoverWorkspacePkgNames(root: string): string[] {
+    const names: string[] = [];
+    for (const base of ["packages", "apps"]) {
+        const baseDir = join(root, base);
+        try {
+            for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
+                if (!entry.isDirectory()) {
+                    continue;
+                }
+                const raw = readFileSync(join(baseDir, entry.name, "package.json"), "utf8");
+                const pkg = JSON.parse(raw) as { name?: unknown; private?: unknown };
+                if (typeof pkg.name === "string" && pkg.name !== "" && pkg.private !== true) {
+                    names.push(pkg.name);
+                }
+            }
+        } catch {
+            // 目录不存在时跳过
+        }
+    }
+    return names;
+}
+
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    const registry = process.env["NAPUKETTO_REGISTRY"] ?? "https://registry.npmjs.org";
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+    const targets = process.argv.slice(2);
+    const names = targets.length > 0 ? targets : discoverWorkspacePkgNames(root);
+    const idToken = await fetchGithubIdToken(registry);
+    const results = await probeTrustConfigs(idToken, registry, names);
+    let hasMissing = false;
+    for (const r of results) {
+        const icon = r.status === "ok" ? "✅" : r.status === "missing" ? "❌" : "⚠️";
+        console.log(`${icon} ${r.name}: ${r.detail}`);
+        if (r.status === "missing") {
+            hasMissing = true;
+        }
+    }
+    if (hasMissing) {
+        process.exitCode = 1;
+    }
 }

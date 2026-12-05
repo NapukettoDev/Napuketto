@@ -49,12 +49,13 @@
         "test:coverage": "vitest run --coverage",
         "test:health": "vitest run --coverage && pnpm exec fallow health --coverage coverage/coverage-final.json",
         "changeset": "changeset",
-        "release": "pnpm release:version && pnpm release:build && node tooling/release/release-npm.ts",
-        "release:dryrun": "pnpm release:version && pnpm release:build && node tooling/release/release-npm.ts --dry-run",
+        "release": "pnpm release:version && pnpm release:build && pnpm release:publish",
+        "release:dryrun": "pnpm release:version && pnpm release:build && pnpm -r publish --dry-run --no-git-checks",
         "release:version": "pnpm changeset version && pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile",
         "release:build": "pnpm -r build",
         "release:test": "pnpm test",
-        "release:publish": "node tooling/release/release-npm.ts"
+        "release:publish": "pnpm -r publish --access public --no-git-checks",
+        "release:check-trust": "node tooling/release/release-trust.ts"
     },
     "devDependencies": {
         "@napuketto/adapter": "workspace:*",
