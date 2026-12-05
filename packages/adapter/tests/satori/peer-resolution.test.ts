@@ -25,7 +25,7 @@ import { stub } from "../internal/stub.js";
 const GROUP = "10010";
 const FRIEND = "10020";
 const SELF = { uin: "10001", nickname: "机器人" };
-const PORT = 36259;
+let nextPort = 36260;
 const HISTORY: RawMessage = {
     msgId: "history-id",
     msgTime: "1760000000",
@@ -42,6 +42,7 @@ const HISTORY: RawMessage = {
 };
 
 function fixture(sendResult: "success" | "failed" | "hang" | "reject" = "success") {
+    const port = nextPort++;
     let detailReady = false;
     const entered = Promise.withResolvers<void>();
     const msgChannel = new NTEventChannel<MsgListener, "Msg">("Msg");
@@ -134,7 +135,7 @@ function fixture(sendResult: "success" | "failed" | "hang" | "reject" = "success
     const registry = createSatoriActionRegistry({ api });
     const set = assembleSatoriTransports({
         config: satoriConfigSchema.parse({
-            httpServers: [{ enabled: true, host: "127.0.0.1", port: PORT }],
+            httpServers: [{ enabled: true, host: "127.0.0.1", port }],
         }),
         broadcaster: new EventBroadcaster(),
         registry,
@@ -143,6 +144,7 @@ function fixture(sendResult: "success" | "failed" | "hang" | "reject" = "success
     return {
         set,
         api,
+        post: (action: string, payload: unknown) => post(port, action, payload),
         sendEntered: entered.promise,
         enableDetail: () => {
             detailReady = true;
@@ -159,10 +161,10 @@ function fixture(sendResult: "success" | "failed" | "hang" | "reject" = "success
     };
 }
 
-async function post(action: string, payload: unknown) {
-    const response = await fetch(`http://127.0.0.1:${PORT}/v1/${action}`, {
+async function post(port: number, action: string, payload: unknown) {
+    const response = await fetch(`http://127.0.0.1:${port}/v1/${action}`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", connection: "close" },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(3000),
     });
@@ -176,20 +178,20 @@ it("未知群详情异常返回错误，后续成功查询能恢复群频道、�
     const f = fixture();
     try {
         await Promise.all(f.set.adapters.map((adapter) => adapter.open()));
-        expect(await post("channel.get", CHANNEL)).toMatchObject({ status: 500 });
-        expect(await post("message.create", { ...CHANNEL, content: "hello" })).toMatchObject({
+        expect(await f.post("channel.get", CHANNEL)).toMatchObject({ status: 500 });
+        expect(await f.post("message.create", { ...CHANNEL, content: "hello" })).toMatchObject({
             status: 500,
         });
         f.enableDetail();
-        expect(await post("channel.get", CHANNEL)).toMatchObject({
+        expect(await f.post("channel.get", CHANNEL)).toMatchObject({
             status: 200,
             data: { id: GROUP, type: 0, name: "测试群" },
         });
-        expect(await post("message.list", CHANNEL)).toMatchObject({
+        expect(await f.post("message.list", CHANNEL)).toMatchObject({
             status: 200,
             data: { data: [{ id: "history-id" }] },
         });
-        expect(await post("message.create", { ...CHANNEL, content: "hello" })).toMatchObject({
+        expect(await f.post("message.create", { ...CHANNEL, content: "hello" })).toMatchObject({
             status: 200,
             data: [{ id: "confirmed", content: "hello", channel: { id: GROUP, type: 0 } }],
         });
@@ -203,11 +205,11 @@ it("群列表可以确认群聊，好友列表可以确认私聊并保留 UID", 
     try {
         f.publishGroup();
         await Promise.all(f.set.adapters.map((adapter) => adapter.open()));
-        expect(await post("channel.get", CHANNEL)).toMatchObject({
+        expect(await f.post("channel.get", CHANNEL)).toMatchObject({
             status: 200,
             data: { id: GROUP, type: 0, name: "群列表名称" },
         });
-        expect(await post("channel.get", { channel_id: FRIEND })).toMatchObject({
+        expect(await f.post("channel.get", { channel_id: FRIEND })).toMatchObject({
             status: 200,
             data: { id: FRIEND, type: 1 },
         });
@@ -228,7 +230,7 @@ it.each([
     try {
         f.publishGroup();
         await Promise.all(f.set.adapters.map((adapter) => adapter.open()));
-        expect(await post("message.create", { ...CHANNEL, content: "hello" })).toMatchObject({
+        expect(await f.post("message.create", { ...CHANNEL, content: "hello" })).toMatchObject({
             status: 500,
             data: { error: expect.stringContaining(error) },
         });
@@ -243,7 +245,7 @@ it("原生发送与确认都未返回时，HTTP 返回确认超时", async () =>
         f.publishGroup();
         await Promise.all(f.set.adapters.map((adapter) => adapter.open()));
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-        const response = post("message.create", { ...CHANNEL, content: "hello" });
+        const response = f.post("message.create", { ...CHANNEL, content: "hello" });
         await f.sendEntered;
         await vi.advanceTimersByTimeAsync(15_000);
         expect(await response).toMatchObject({
