@@ -45,7 +45,7 @@ export interface KernelServices {
     groupNotifyApi: GroupNotifyApiLike;
     ticketApi: unknown;
     richMediaApi: unknown;
-    /** 闪传（upload_group_file / upload_private_file 的投递通道，见 kernel design §15）。 */
+    /** 私聊文件的闪传投递通道。 */
     flashTransferApi: unknown;
     recentContactApi: unknown;
     profileApi: unknown;

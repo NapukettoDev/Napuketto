@@ -62,16 +62,12 @@ export interface SendMessageElement {
     fileElement?: FileElement;
 }
 
-/** 戳一戳参数（sendNudge，说明书参考，字段值待探测校准）。 */
+/** 语义 API 的戳一戳选项，会话由 Peer 单独指定。 */
 export interface NudgeParam {
     /** 被戳者 uid。 */
     receiverUid: string;
     /** 发起者 uid（机器人自己）。 */
     callerUid: string;
-    /** 会话 id（群场景 = 群号；好友场景缺省）。 */
-    confId?: string;
-    /** 场景操作码（接收侧 aioOp 同名；发送取值待校准）。 */
-    aioOp?: number;
 }
 
 /** 消息服务：apis/msg 用到的核心方法面。 */
@@ -166,7 +162,7 @@ export interface NodeIKernelMsgService {
         };
     }): Promise<GeneralCallResult>;
     /** 戳一戳发送（send_friend/group_nudge；参数形状待探测校准）。 */
-    sendNudge(param: NudgeParam): Promise<unknown>;
+    sendNudge(peer: Peer, receiverUid: string, callerUid: string): Promise<GeneralCallResult>;
     /** 会话置顶（set_peer_pin；参数待探测校准）。 */
     setContactLocalTop(peer: Peer, isTop: boolean): Promise<unknown>;
     /** 收藏表情查询（get_custom_face_url_list；desc 空串 = 全量，形状待校准）。 */

@@ -10,13 +10,16 @@ import {
     isKernelError,
     isRecord,
     kernelError,
+    raceWithTimeout,
     requireKernelService,
 } from "../../infra/index.js";
 import { isValidUin } from "../../infra/type-guards.js";
+import { GroupBridge, type GroupEventChannel } from "../../native/bridge/index.js";
 import type {
     Group,
     GroupBulletin,
     GroupDetailInfo,
+    GroupListener,
     GroupMember,
     KickMemberV2Req,
     NodeIKernelGroupService,
@@ -33,7 +36,8 @@ import {
 import { setGroupEssence } from "./group-essence.js";
 import {
     extractGroupDetail,
-    extractMemberInfos,
+    extractMemberPage,
+    isGroupDetailInfo,
     memberListOf,
     toOptionalString,
     toResultNumber,
@@ -41,7 +45,10 @@ import {
 import type { IdentityLookupFallback, IdentityLookupLogger } from "./identity-lookup.js";
 import { resolveGroupIdentities } from "./identity-lookup.js";
 
+const MEMBER_PAGE_SIZE = 200;
+
 export interface GroupApiOptions {
+    channel?: GroupEventChannel;
     uinToUid?: IdentityLookupFallback;
     uidToUin?: IdentityLookupFallback;
     logger?: IdentityLookupLogger | undefined;
@@ -57,8 +64,10 @@ export class GroupApi {
     /** 精华消息需要 msg service（按 msgId 拉消息取 msgSeq/msgRandom）。 */
     private readonly msgService: NodeIKernelMsgService;
     private readonly opts: GroupApiOptions;
+    private readonly session: NodeIQQNTWrapperSession;
 
     constructor(session: NodeIQQNTWrapperSession, opts: GroupApiOptions = {}) {
+        this.session = session;
         this.opts = opts;
         this.service = requireKernelService(session.getGroupService(), "getGroupService", [
             "getGroupList",
@@ -88,31 +97,67 @@ export class GroupApi {
         return [];
     }
 
-    /** 群详情（groupCode 为群号字符串）。
-     * getGroupDetailInfo 返回形状：失败 result=错误码；成功详情可能直接在 result
-     * 对象里，也可能在 groupInfo/detailInfo 字段——三种形状都兼容（探测校准）。
-     * result=0 时提取详情字段而非把 {result:0,errMsg} 当详情返回；形状异常抛 UNKNOWN。 */
+    /** 群详情（groupCode 为群号字符串）。 */
     async getGroupInfo(groupCode: string): Promise<GroupDetailInfo> {
-        const raw: unknown = await this.service.getGroupDetailInfo(groupCode, 0);
-        if (!isRecord(raw)) {
-            throw kernelError("getGroupDetailInfo 返回非对象结果", "INVALID_PARAM");
+        const channel = this.opts.channel ?? new NTEventChannel<GroupListener, "Group">("Group");
+        using bridge =
+            this.opts.channel === undefined ? new GroupBridge(this.session, channel) : undefined;
+        const detail = Promise.withResolvers<GroupDetailInfo>();
+        const off = channel.on("Group/onGroupDetailInfoChange", (info) => {
+            if (isGroupDetailInfo(info) && info.groupCode === groupCode) {
+                detail.resolve(info);
+            }
+        });
+        try {
+            bridge?.register();
+            const response = this.service.getGroupDetailInfo(groupCode, 0).then((raw) => {
+                checkLooseResult("getGroupDetailInfo", raw);
+                const inline = extractGroupDetail(raw.result, raw);
+                return inline?.groupCode === groupCode ? inline : detail.promise;
+            });
+            return await raceWithTimeout(response, 10_000, () => {
+                throw kernelError("等待 getGroupDetailInfo 群详情超时", "TIMEOUT");
+            });
+        } finally {
+            off();
         }
-        const result = raw["result"];
-        const errMsg = typeof raw["errMsg"] === "string" ? raw["errMsg"] : "未知错误";
-        if (typeof result === "number" && result !== 0) {
-            unwrap("getGroupDetailInfo", result, errMsg);
-        }
-        const detail = extractGroupDetail(result, raw);
-        if (detail === null) {
-            throw kernelError(`getGroupDetailInfo 未返回群详情: ${errMsg}`, "INVALID_PARAM");
-        }
-        return detail;
     }
 
     /** 群成员列表（forceFetch=true 强制拉取，默认缓存优先）。 */
     async getGroupMemberList(groupCode: string, forceFetch = false): Promise<GroupMember[]> {
-        const raw: unknown = await this.service.getAllMemberList(groupCode, forceFetch);
-        return memberListOf(extractMemberInfos(raw));
+        const first = extractMemberPage(
+            "getAllMemberList",
+            await this.service.getAllMemberList(groupCode, forceFetch),
+        );
+        if (first.finished) {
+            return first.members;
+        }
+        const members = new Map(first.members.map((member) => [member.uid, member]));
+        const scene = this.service.createMemberListScene(groupCode, 1);
+        if (scene === "") {
+            throw kernelError("createMemberListScene 未返回场景 ID", "INVALID_STATE");
+        }
+        try {
+            let cursor = first.cursor ?? { uid: "", index: 0 };
+            for (;;) {
+                const page = extractMemberPage(
+                    "getNextMemberList",
+                    await this.service.getNextMemberList(scene, cursor, MEMBER_PAGE_SIZE),
+                );
+                for (const member of page.members) {
+                    members.set(member.uid, member);
+                }
+                if (page.finished) {
+                    return [...members.values()];
+                }
+                if (page.cursor === undefined || page.cursor.index <= cursor.index) {
+                    throw kernelError("群成员列表分页游标未前进", "INVALID_STATE");
+                }
+                cursor = page.cursor;
+            }
+        } finally {
+            this.service.destroyMemberListScene(scene);
+        }
     }
 
     /** 群成员详情（uids 为空返回空数组）。 */

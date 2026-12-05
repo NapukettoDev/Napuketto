@@ -19,7 +19,6 @@ import type {
     PttElement,
     RawMessage,
 } from "../../types/index.js";
-import { ChatType } from "../../types/index.js";
 import { checkLooseResult, unwrapResult } from "../result.js";
 import { fetchForwardMessage, forwardSingleMessage, sendForwardMessage } from "./forward.js";
 import { MediaPreparer } from "./media-prep.js";
@@ -210,15 +209,12 @@ export class MsgApi {
         await this.service.sendShowInputStatusReq(target.chatType, eventType, target.peerUid);
     }
 
-    /** 戳一戳发送（send_friend/group_nudge；参数形状待探测校准，失败抛 UNKNOWN）。 */
-    async sendNudge(target: Peer, opts: { receiverUid: string; callerUid: string }): Promise<void> {
-        const param: NudgeParam = {
-            receiverUid: opts.receiverUid,
-            callerUid: opts.callerUid,
-            ...(target.chatType === ChatType.GROUP ? { confId: target.peerUid } : {}),
-        };
+    /** 戳一戳发送（send_friend/group_nudge）。 */
+    async sendNudge(target: Peer, opts: NudgeParam): Promise<void> {
         try {
-            checkLooseResult("sendNudge", await this.service.sendNudge(param));
+            const peer = { ...target, guildId: target.guildId ?? "" };
+            const raw = await this.service.sendNudge(peer, opts.receiverUid, opts.callerUid);
+            unwrapResult("sendNudge", raw);
         } catch (e) {
             if (isKernelError(e)) {
                 throw e;

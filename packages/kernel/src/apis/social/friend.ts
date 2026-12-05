@@ -96,11 +96,21 @@ export class FriendApi {
                 );
             }
         }
+        const nickUids = entries.flatMap(({ entry }) =>
+            entry.coreInfo?.nick == null ? [entry.uid] : [],
+        );
+        const remarkUids = entries.flatMap(({ entry }) =>
+            entry.coreInfo?.remark == null ? [entry.uid] : [],
+        );
+        const [nicks, remarks] = await Promise.all([
+            nickUids.length > 0 ? this.service.getBuddyNick(nickUids) : undefined,
+            remarkUids.length > 0 ? this.service.getBuddyRemark(remarkUids) : undefined,
+        ]);
         return entries.map(({ entry: { uid, coreInfo }, uin }) => ({
             uid,
             uin: uin ?? validUin(uinMap?.get(uid)),
-            nickname: coreInfo?.nick ?? this.service.getBuddyNick(uid),
-            remark: coreInfo?.remark ?? this.service.getBuddyRemark(uid),
+            nickname: coreInfo?.nick ?? nicks?.get(uid) ?? "",
+            remark: coreInfo?.remark ?? remarks?.get(uid) ?? "",
         }));
     }
 

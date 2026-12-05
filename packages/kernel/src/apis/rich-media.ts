@@ -2,15 +2,26 @@
  * RichMediaApi：富媒体语义化 API（ADR-009 统一错误语义）。
  * 覆盖 translate_en2zh 与群文件读写（列表 / 空间 / 建夹 / 删除 / 重命名 / 移动 / 转存）。
  */
-import { kernelError } from "../infra/index.js";
+import { randomInt } from "node:crypto";
+import { NTEventChannel } from "../infra/event-channel.js";
+import { errorMessage, isKernelError, kernelError, raceWithTimeout } from "../infra/index.js";
 import { hasStringProp, isRecord, requireKernelService } from "../infra/type-guards.js";
+import { MsgBridge, type RichMediaEventChannel } from "../native/bridge/msg-bridge.js";
 import type {
     GetFileListParam,
     GroupFileItemInfo,
     GroupFolderInfo,
+    MsgListener,
     NodeIKernelRichMediaService,
     NodeIQQNTWrapperSession,
 } from "../types/index.js";
+import { ChatType } from "../types/index.js";
+import type {
+    GroupFileUpdate,
+    RichMediaUploadUpdate,
+} from "../types/services/richmedia-service.js";
+import { sanitizeMediaFileName } from "./msg/media-prep.js";
+import { assertRegularFile } from "./regular-file.js";
 import { checkLooseResult, unwrap } from "./result.js";
 
 /** 群文件业务类型（deleteGroupFile/moveGroupFile/renameGroupFile 用，说明书参考）。 */
@@ -27,6 +38,9 @@ const HIDE_ONLINEDOC_FOLDER = 0;
 const DEFAULT_FILE_COUNT = 50;
 /** 空间查询文件数量（单条即可）。 */
 const SPACE_QUERY_FILE_COUNT = 1;
+const ROOT_FOLDER = "/";
+const GROUP_FILE_QUERY_TIMEOUT = 10_000;
+const GROUP_FILE_UPLOAD_TIMEOUT = 300_000;
 
 /** 群文件列表条目（fileInfo/folderInfo 取其一）。 */
 export interface GroupFileListItem {
@@ -45,11 +59,45 @@ export interface GroupFileSystemInfo {
 /** 富媒体 API：从 session 拿 rich media service，包装成语义化方法。 */
 export class RichMediaApi {
     private readonly service: NodeIKernelRichMediaService;
+    private readonly events: RichMediaEventChannel;
+    private readonly session: NodeIQQNTWrapperSession;
+    private readonly runtimeEvents: RichMediaEventChannel | undefined;
+    private localBridge: MsgBridge | undefined;
+    private activeRequests = 0;
 
-    constructor(session: NodeIQQNTWrapperSession) {
+    constructor(session: NodeIQQNTWrapperSession, runtimeEvents?: RichMediaEventChannel) {
+        this.session = session;
+        this.runtimeEvents = runtimeEvents;
         this.service = requireKernelService(session.getRichMediaService(), "getRichMediaService", [
             "getGroupFileList",
         ]);
+        this.events = runtimeEvents ?? new NTEventChannel("Msg");
+    }
+
+    private async withFileEvents<T>(action: () => Promise<T>): Promise<T> {
+        if (this.runtimeEvents !== undefined) {
+            return action();
+        }
+        if (this.localBridge === undefined) {
+            const bridge = new MsgBridge(
+                this.session,
+                new NTEventChannel<MsgListener, "Msg">("Msg"),
+                this.events,
+            );
+            bridge.register();
+            this.localBridge = bridge;
+        }
+        this.activeRequests++;
+        try {
+            return await action();
+        } finally {
+            this.activeRequests--;
+            if (this.activeRequests === 0) {
+                const bridge = this.localBridge;
+                this.localBridge = undefined;
+                bridge.unregister();
+            }
+        }
     }
 
     /** 英文单词翻译（translate_en2zh）。 */
@@ -65,52 +113,152 @@ export class RichMediaApi {
         parentFolderId = "",
         fileCount = DEFAULT_FILE_COUNT,
     ): Promise<GroupFileListItem[]> {
+        const page = await this.readGroupFilePage(
+            groupCode,
+            parentFolderId || ROOT_FOLDER,
+            fileCount,
+        );
+        return page.item.flatMap(groupFileItemOf);
+    }
+
+    /** 群文件系统信息（get_group_file_system_info）。 */
+    async getGroupFileSystemInfo(groupCode: string): Promise<GroupFileSystemInfo> {
+        const [page, raw] = await Promise.all([
+            this.readGroupFilePage(groupCode, ROOT_FOLDER, SPACE_QUERY_FILE_COUNT),
+            this.service.getGroupSpace(groupCode),
+        ]);
+        unwrap("getGroupSpace", raw.result, raw.errMsg);
+        const space = raw.groupSpaceResult;
+        if (space === undefined) {
+            throw kernelError("getGroupSpace 缺少群文件空间", "INVALID_STATE");
+        }
+        unwrap("getGroupSpace", space.retCode, space.retMsg || space.clientWording);
+        return {
+            fileCount: page.allFileCount,
+            limitCount: 0,
+            usedSpace: Number(space.usedSpace),
+            totalSpace: Number(space.totalSpace),
+        };
+    }
+
+    private readGroupFilePage(
+        groupCode: string,
+        folderId: string,
+        fileCount: number,
+    ): Promise<GroupFileUpdate> {
         const params: GetFileListParam = {
+            folderId,
             sortType: SORT_TYPE_TIME,
             fileCount,
             startIndex: START_INDEX_ROOT,
             sortOrder: SORT_ORDER_DESC,
             showOnlinedocFolder: HIDE_ONLINEDOC_FOLDER,
         };
-        const raw = await this.service.getGroupFileList(groupCode, params);
-        // 宽松解包：真实返回形状（result 即列表 / 顶层列表 / 嵌套 items）下，
-        // 严格校验 result 非 0 抛错 + extractFileList(0) 会要么误抛要么恒空。
-        checkLooseResult("getGroupFileList", raw);
-        const list = extractFileList(raw.result);
-        const items = list.length > 0 ? list : extractFileList(raw);
-        if (parentFolderId === "") {
-            return items;
-        }
-        return items.filter(
-            (item) =>
-                (item.fileInfo !== undefined && item.fileInfo.parent === parentFolderId) ||
-                (item.folderInfo !== undefined && item.folderInfo.folderUid === parentFolderId),
-        );
+        return this.withFileEvents(async () => {
+            const response = Promise.withResolvers<GroupFileUpdate>();
+            let reqId: number | undefined;
+            const early = new Map<number, GroupFileUpdate>();
+            const off = this.events.on("Msg/onGroupFileInfoUpdate", (update) => {
+                if (reqId === undefined) {
+                    early.set(update.reqId, update);
+                } else if (update.reqId === reqId) {
+                    response.resolve(update);
+                }
+            });
+            try {
+                reqId = this.service.getGroupFileList(groupCode, params);
+                if (!Number.isInteger(reqId) || reqId <= 0) {
+                    throw kernelError("getGroupFileList 未返回有效请求 ID", "INVALID_STATE");
+                }
+                const immediate = early.get(reqId);
+                early.clear();
+                const page =
+                    immediate ??
+                    (await raceWithTimeout(response.promise, GROUP_FILE_QUERY_TIMEOUT, () => {
+                        throw kernelError("等待群文件列表超时", "TIMEOUT");
+                    }));
+                unwrap("getGroupFileList", page.retCode, page.retMsg || page.clientWording);
+                if (!Array.isArray(page.item)) {
+                    throw kernelError("群文件列表回调缺少条目数组", "INVALID_STATE");
+                }
+                return page;
+            } finally {
+                off();
+            }
+        });
     }
 
-    /** 群文件系统信息（get_group_file_system_info；getGroupFileList 的 groupSpaceResult）。 */
-    async getGroupFileSystemInfo(groupCode: string): Promise<GroupFileSystemInfo> {
-        const params: GetFileListParam = {
-            sortType: SORT_TYPE_TIME,
-            fileCount: SPACE_QUERY_FILE_COUNT,
-            startIndex: START_INDEX_ROOT,
-            sortOrder: SORT_ORDER_DESC,
-            showOnlinedocFolder: HIDE_ONLINEDOC_FOLDER,
-        };
-        const raw = await this.service.getGroupFileList(groupCode, params);
-        if (raw.result !== 0) {
-            unwrap("getGroupFileList", raw.result, raw.errMsg);
+    /** 上传文件并确认它出现在指定群目录。 */
+    async uploadGroupFile(
+        groupCode: string,
+        filePath: string,
+        fileName: string,
+        folderId = ROOT_FOLDER,
+    ): Promise<string> {
+        await assertRegularFile(filePath, "群文件");
+        const fileId = await this.transferGroupFile(
+            groupCode,
+            filePath,
+            sanitizeMediaFileName(fileName),
+        );
+        await this.confirmGroupFile(groupCode, ROOT_FOLDER, fileId);
+        if (folderId !== "" && folderId !== ROOT_FOLDER) {
+            await this.moveGroupFile(groupCode, [fileId], folderId);
+            await this.confirmGroupFile(groupCode, folderId, fileId);
         }
-        const space = raw.groupSpaceResult;
-        if (space === undefined) {
-            throw kernelError("getGroupFileList 无 groupSpaceResult", "UNKNOWN");
+        return fileId;
+    }
+
+    private transferGroupFile(
+        groupCode: string,
+        filePath: string,
+        fileName: string,
+    ): Promise<string> {
+        return this.withFileEvents(async () => {
+            const fileModelId = String(randomInt(1, 2 ** 48 - 1));
+            const response = Promise.withResolvers<RichMediaUploadUpdate>();
+            const off = this.events.on("Msg/onRichMediaUploadComplete", (update) => {
+                if (
+                    update.fileModelId === fileModelId &&
+                    update.chatType === ChatType.GROUP &&
+                    update.peerUid === groupCode
+                ) {
+                    response.resolve(update);
+                }
+            });
+            try {
+                this.service.onlyUploadFile(
+                    { chatType: ChatType.GROUP, peerUid: groupCode, guildId: "" },
+                    [{ fileName, filePath, fileModelId }],
+                );
+                const update = await raceWithTimeout(
+                    response.promise,
+                    GROUP_FILE_UPLOAD_TIMEOUT,
+                    () => {
+                        throw kernelError("等待群文件上传回执超时", "TIMEOUT");
+                    },
+                );
+                return uploadedFileId(update);
+            } catch (err) {
+                if (isKernelError(err)) {
+                    throw err;
+                }
+                throw kernelError(`群文件上传失败: ${errorMessage(err)}`, "SEND_FAILED");
+            } finally {
+                off();
+            }
+        });
+    }
+
+    private async confirmGroupFile(
+        groupCode: string,
+        folderId: string,
+        fileId: string,
+    ): Promise<void> {
+        const items = await this.getGroupFileList(groupCode, folderId);
+        if (!items.some((item) => item.fileInfo?.fileId === fileId)) {
+            throw kernelError("群文件已传输，但目标群目录未返回该文件", "SEND_FAILED");
         }
-        return {
-            fileCount: countGroupFiles(raw.result),
-            limitCount: 0,
-            usedSpace: space.usedSpace,
-            totalSpace: space.totalSpace,
-        };
     }
 
     /** 创建群文件夹（create_group_file_folder）。 */
@@ -200,44 +348,33 @@ export class RichMediaApi {
     }
 }
 
-/** 群文件列表项形状判定（fileInfo / folderInfo 出现时必须带齐标识字段）。 */
-function isGroupFileListItem(val: unknown): val is GroupFileListItem {
-    if (!isRecord(val)) {
-        return false;
+function groupFileItemOf({
+    fileInfo,
+    folderInfo,
+}: GroupFileUpdate["item"][number]): GroupFileListItem[] {
+    if (fileInfo && hasStringProp(fileInfo, "fileId") && hasStringProp(fileInfo, "fileName")) {
+        return [{ fileInfo }];
     }
-    const fileInfo = val["fileInfo"];
-    const hasValidFile =
-        fileInfo === undefined ||
-        (isRecord(fileInfo) &&
-            hasStringProp(fileInfo, "fileId") &&
-            hasStringProp(fileInfo, "fileName"));
-    const folderInfo = val["folderInfo"];
-    const hasValidFolder =
-        folderInfo === undefined ||
-        (isRecord(folderInfo) &&
-            hasStringProp(folderInfo, "folderId") &&
-            hasStringProp(folderInfo, "folderName"));
-    return hasValidFile && hasValidFolder;
-}
-
-/** 从 getGroupFileList 返回提取文件列表（兼容数组 / { items } / { item } / { fileList } / { list }）。导出供单测。 */
-export function extractFileList(result: unknown): GroupFileListItem[] {
-    if (Array.isArray(result)) {
-        return result.filter(isGroupFileListItem);
-    }
-    if (!isRecord(result)) {
-        return [];
-    }
-    const candidates = [result["item"], result["items"], result["fileList"], result["list"]];
-    for (const candidate of candidates) {
-        if (Array.isArray(candidate)) {
-            return candidate.filter(isGroupFileListItem);
-        }
+    if (
+        folderInfo &&
+        hasStringProp(folderInfo, "folderId") &&
+        hasStringProp(folderInfo, "folderName")
+    ) {
+        return [{ folderInfo }];
     }
     return [];
 }
 
-/** 统计文件数量（fileInfo 条目数，数组 / { items } 兼容）。 */
-function countGroupFiles(result: unknown): number {
-    return extractFileList(result).filter((item) => item.fileInfo !== undefined).length;
+function uploadedFileId(update: RichMediaUploadUpdate): string {
+    const { fileId, fileErrCode, fileErrMsg, trasferStatus } = update;
+    if (
+        trasferStatus === 4 &&
+        fileErrCode === "0" &&
+        typeof fileId === "string" &&
+        fileId !== "" &&
+        fileId !== "0"
+    ) {
+        return fileId;
+    }
+    throw kernelError(`群文件上传失败: ${fileErrMsg || fileErrCode}`, "SEND_FAILED");
 }

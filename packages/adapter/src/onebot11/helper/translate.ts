@@ -60,11 +60,11 @@ function applyMemberOptionalFields(info: GroupMemberInfo, member: GroupMember): 
     if (shutUpTime > 0) {
         info.shut_up_timestamp = shutUpTime * SEC_TO_MS;
     }
-    const joinTime = member.joinTime ?? "";
+    const joinTime = String(member.joinTime ?? "");
     if (joinTime !== "" && joinTime !== "0") {
         info.join_time = Number(joinTime);
     }
-    const lastSpeakTime = member.lastSpeakTime ?? "";
+    const lastSpeakTime = String(member.lastSpeakTime ?? "");
     if (lastSpeakTime !== "" && lastSpeakTime !== "0") {
         info.last_sent_time = Number(lastSpeakTime);
     }

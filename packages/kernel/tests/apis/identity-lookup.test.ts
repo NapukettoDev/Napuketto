@@ -63,8 +63,9 @@ function nativeFixture(categories: BuddyCategory[] = []) {
         addKernelBuddyListener: vi.fn<NodeIKernelBuddyService["addKernelBuddyListener"]>(() => 1),
         removeKernelBuddyListener: vi.fn(),
         getBuddyListFromCache: vi.fn(async () => categories),
-        getBuddyNick: (uid: string) => `nick:${uid}`,
-        getBuddyRemark: (uid: string) => `remark:${uid}`,
+        getBuddyNick: async (uids: string[]) => new Map(uids.map((uid) => [uid, `nick:${uid}`])),
+        getBuddyRemark: async (uids: string[]) =>
+            new Map(uids.map((uid) => [uid, `remark:${uid}`])),
     };
     const session = stubNativeService<NodeIQQNTWrapperSession>({
         getGroupService: () => stubNativeService<NodeIKernelGroupService>(group),
@@ -96,6 +97,7 @@ function nativeFixture(categories: BuddyCategory[] = []) {
         getRecentContactService: () =>
             stubNativeService<NodeIKernelRecentContactService>({
                 getRecentContactList: unexpectedNativeCall,
+                getRecentContactInfos: unexpectedNativeCall,
             }),
         getProfileLikeService: () =>
             stubNativeService<NodeIKernelProfileLikeService>({
@@ -127,6 +129,16 @@ it("ProfileApi 按 QQ 号读取资料 UID，缺少 UID 或为空时返回 null",
     await expect(api.getUidByUin("10001")).resolves.toBe("u_profile");
     await expect(api.getUidByUin("10002")).resolves.toBeNull();
     await expect(api.getUidByUin("10003")).resolves.toBeNull();
+});
+
+it("陌生人资料保留由原生资料返回的掩码 UID", async () => {
+    const { session, profile } = nativeFixture();
+    profile.getUserDetailInfoByUin.mockResolvedValue({
+        detail: { uid: "u_***********_10001", uin: "10001" },
+    });
+    await expect(new ProfileApi(session).getStrangerInfo("10001")).resolves.toMatchObject({
+        uid: "u_***********_10001",
+    });
 });
 
 it("UIN 转 UID 优先查好友快照，保留群服务的部分命中并用资料补齐", async () => {

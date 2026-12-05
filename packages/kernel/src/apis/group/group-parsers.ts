@@ -11,6 +11,8 @@ import {
     kernelError,
 } from "../../infra/index.js";
 import type { GroupBulletin, GroupDetailInfo, GroupMember } from "../../types/index.js";
+import type { GroupMemberCursor } from "../../types/services/group-service.js";
+import { unwrap } from "../result.js";
 
 /** result 字段宽松取数（数字直接用，缺省 0 = 成功语义）。 */
 export function toResultNumber(result: unknown): number {
@@ -45,8 +47,9 @@ export function isGroupMember(val: unknown): val is GroupMember {
         hasNullableStringProp(val, "nick") &&
         hasNullableStringProp(val, "cardName") &&
         hasNullableStringProp(val, "remark") &&
-        hasNullableStringProp(val, "joinTime") &&
-        hasNullableStringProp(val, "lastSpeakTime") &&
+        (hasNullableStringProp(val, "joinTime") || hasNullableNumberProp(val, "joinTime")) &&
+        (hasNullableStringProp(val, "lastSpeakTime") ||
+            hasNullableNumberProp(val, "lastSpeakTime")) &&
         hasNullableNumberProp(val, "role") &&
         hasNullableNumberProp(val, "shutUpTime") &&
         hasNullableNumberProp(val, "sex") &&
@@ -66,7 +69,7 @@ export function memberListOf(infos: Map<unknown, unknown>): GroupMember[] {
 }
 
 /** 群详情形状判定（标识 / 名称 / 成员数四要素齐备；群号标识字段可选校验）。 */
-function isGroupDetailInfo(val: unknown): val is GroupDetailInfo {
+export function isGroupDetailInfo(val: unknown): val is GroupDetailInfo {
     return (
         isRecord(val) &&
         hasStringProp(val, "groupCode") &&
@@ -78,32 +81,29 @@ function isGroupDetailInfo(val: unknown): val is GroupDetailInfo {
     );
 }
 
-/**
- * 从 getAllMemberList 返回结构取出 infos Map。
- * 兼容 `{ infos }` 与 `{ result: { infos } }` 两种形状（探测期二者都出现过）；
- * 错误码非 0 抛 UNKNOWN，缺 infos 抛 INVALID_PARAM。
- */
-export function extractMemberInfos(raw: unknown): Map<unknown, unknown> {
+interface MemberPage {
+    members: GroupMember[];
+    finished: boolean;
+    cursor: GroupMemberCursor | undefined;
+}
+
+export function extractMemberPage(method: string, raw: unknown): MemberPage {
     if (!isRecord(raw)) {
-        throw kernelError("getAllMemberList 返回格式无效（非对象）", "INVALID_PARAM");
+        throw kernelError(`${method} 返回格式无效（非对象）`, "INVALID_PARAM");
     }
-    const code = toResultNumber(raw["errCode"]);
-    if (code !== 0) {
-        const msg = toOptionalString(raw["errMsg"]) ?? "未知错误";
-        throw kernelError(`getAllMemberList 失败 (code=${code}): ${msg}`, "UNKNOWN");
+    unwrap(method, toResultNumber(raw["errCode"]), toOptionalString(raw["errMsg"]));
+    const result = isRecord(raw["result"]) ? raw["result"] : raw;
+    const infos = result["infos"];
+    if (!(infos instanceof Map)) {
+        throw kernelError(`${method} 返回结果缺失 infos Map`, "INVALID_PARAM");
     }
-    const infos = raw["infos"];
-    if (infos instanceof Map) {
-        return infos;
-    }
-    const nested = raw["result"];
-    if (isRecord(nested)) {
-        const nestedInfos = nested["infos"];
-        if (nestedInfos instanceof Map) {
-            return nestedInfos;
-        }
-    }
-    throw kernelError("getAllMemberList 返回结果缺失 infos Map", "INVALID_PARAM");
+    const ids = result["ids"];
+    const last: unknown = Array.isArray(ids) ? ids.at(-1) : undefined;
+    const cursor =
+        isRecord(last) && typeof last["uid"] === "string" && typeof last["index"] === "number"
+            ? { uid: last["uid"], index: last["index"] }
+            : undefined;
+    return { members: memberListOf(infos), finished: result["finish"] !== false, cursor };
 }
 
 /** 公告列表宽松提取（result 数组 / { bulletins } / { result: 数组 } 兼容，形状待校准）。 */

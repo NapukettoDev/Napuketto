@@ -38,3 +38,6 @@ NAPUKETTO_DIAG=1
 ## 运行时探测产物
 
 `probeRuntime(ctx)`（`src/native/probe/probe.ts`，`NAPUKETTO_PROBE=1` 时 loader 调用）输出 `NAPUKETTO_CFG_DIR/napuketto-probe.json`：包含 session 枚举、各 `get*Service` 方法面、engine 调用、`loginService` 形状；`types/services/` 以该产物为权威来源。
+### 原生戳一戳参数
+
+QQNT `9.9.37-54395` 的 `sendNudge` 校验三个位置参数。反射调用观察到第一项读取 `chatType`、`peerUid`、`guildId`，第二、三项按字符串转换。无效目标返回 `result: -1`，尚未观察到成功投递来确认两个 UID 的顺序。`setContactLocalTop` 与 `sendShowInputStatusReq` 的实测参数数分别为 2 和 3。

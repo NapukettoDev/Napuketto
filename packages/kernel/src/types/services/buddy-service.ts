@@ -72,8 +72,8 @@ export interface NodeIKernelBuddyService {
         reqType: number,
     ): Promise<GeneralCallResult & { data: BuddyCategory[] }>;
     getBuddyListFromCache(reqType: number): Promise<BuddyCategory[]>;
-    getBuddyNick(uid: string): string;
-    getBuddyRemark(uid: string): string;
+    getBuddyNick(uids: string[]): Map<string, string> | Promise<Map<string, string>>;
+    getBuddyRemark(uids: string[]): Map<string, string> | Promise<Map<string, string>>;
     isBuddy(uid: string): boolean;
     /** 好友申请列表（set_friend_add_request 应答前查找匹配项）。 */
     getBuddyReq(): Promise<GeneralCallResult & { buddyReqs?: BuddyReq[] }>;

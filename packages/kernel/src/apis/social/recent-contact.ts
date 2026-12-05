@@ -1,20 +1,15 @@
 /**
  * RecentContactApi：会话列表语义化 API（get_peer_pins 的数据源）。
- * getRecentContactService 有 getRecentContactList / setContactListTop 等方法（实机探测），
- * 返回形状待探测校准（宽松提取）；置顶项按 isTop / topFlag 过滤，ChatType 区分场景。
  */
 import { errorMessage, isKernelError, kernelError } from "../../infra/index.js";
-import { getOwnProp, isRecord, requireKernelService } from "../../infra/type-guards.js";
+import { requireKernelService } from "../../infra/type-guards.js";
 import type {
     NodeIKernelRecentContactService,
     NodeIQQNTWrapperSession,
     RecentContact,
 } from "../../types/index.js";
 import { ChatType } from "../../types/index.js";
-import { checkLooseResult } from "../result.js";
-
-/** 会话列表拉取条数（覆盖置顶集合足够大；参数值待探测校准）。 */
-const RECENT_CONTACT_FETCH_COUNT = 200;
+import { unwrap } from "../result.js";
 
 /** 置顶会话（get_peer_pins 数据项）：peerUid 按 chatType 归 friend/group。 */
 export interface PinnedContact {
@@ -34,64 +29,33 @@ export class RecentContactApi {
         this.service = requireKernelService(
             session.getRecentContactService(),
             "getRecentContactService",
-            ["getRecentContactList"],
+            ["getRecentContactList", "getRecentContactInfos"],
         );
     }
 
-    /** 置顶会话列表（get_peer_pins；getRecentContactList 返回形状待探测校准）。 */
+    /** 置顶会话列表（get_peer_pins）。 */
     async getPinnedContacts(): Promise<PinnedContact[]> {
-        let raw: unknown;
         try {
-            raw = await this.service.getRecentContactList({
-                count: RECENT_CONTACT_FETCH_COUNT,
-            });
+            const refresh = await this.service.getRecentContactList();
+            unwrap("getRecentContactList", refresh.result, refresh.errMsg);
+            const info = await this.service.getRecentContactInfos();
+            unwrap("getRecentContactInfos", info.result, info.errMsg);
+            if (!Array.isArray(info.relation)) {
+                throw kernelError("getRecentContactInfos 缺少会话列表", "INVALID_STATE");
+            }
+            return info.relation.flatMap(pinnedContactOf);
         } catch (e) {
             if (isKernelError(e)) {
                 throw e;
             }
-            throw kernelError(`getRecentContactList 调用失败: ${errorMessage(e)}`, "UNKNOWN");
-        }
-        checkLooseResult("getRecentContactList", raw);
-        return extractPinnedContacts(raw);
-    }
-}
-
-/** 从返回形状提取置顶会话（result 数组 / 顶层 contacts / 嵌套容器兼容，待校准）。 */
-function extractPinnedContacts(raw: unknown): PinnedContact[] {
-    const resultField = getOwnProp(raw, "result");
-    const candidates: unknown[] = [resultField, raw];
-    for (const container of [resultField, raw]) {
-        if (!isRecord(container)) {
-            continue;
-        }
-        for (const key of ["contacts", "data", "result", "list"] as const) {
-            candidates.push(container[key]);
+            throw kernelError(`查询置顶会话失败: ${errorMessage(e)}`, "UNKNOWN");
         }
     }
-    for (const candidate of candidates) {
-        if (!Array.isArray(candidate)) {
-            continue;
-        }
-        return candidate.flatMap((item) => pinnedOf(item));
-    }
-    return [];
-}
-
-/** 会话项形状判定（peerUid + chatType 是 RecentContact 的必备标识）。 */
-function isRecentContact(val: unknown): val is RecentContact {
-    return (
-        isRecord(val) && typeof val["peerUid"] === "string" && typeof val["chatType"] === "number"
-    );
-}
-
-/** 单条会话 → 置顶项（置顶标记为真且场景可判定才产出）。 */
-function pinnedOf(item: unknown): PinnedContact[] {
-    return isRecentContact(item) ? pinnedContactOf(item) : [];
 }
 
 /** 置顶判据（topFlag 实测字段名 + isTop 兼容形态）且 peerUid 可用才产出。 */
 function pinnedContactOf(contact: RecentContact): PinnedContact[] {
-    if (!isPinned(contact) || typeof contact.peerUid !== "string") {
+    if (!isPinned(contact) || typeof contact.peerUid !== "string" || contact.peerUid === "") {
         return [];
     }
     if (contact.chatType === ChatType.GROUP) {

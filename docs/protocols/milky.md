@@ -99,8 +99,7 @@ HTTP 语义与错误码：
 | move_group_file | rename_group_file | delete_group_file | persist_group_file |
 | create_group_folder | delete_group_folder | rename_group_folder |  |
 
-备注：`upload_group_file` / `upload_private_file` 走闪传；`get_private_file_download_url`
-未实现（见下节）。
+备注：`upload_private_file` 走闪传。`get_private_file_download_url` 未实现（见下节）。
 
 ## 事件
 
@@ -142,10 +141,8 @@ HTTP 语义与错误码：
   best-effort 撤回临时消息（失败只记 warn，转发已发出）。节点发送者恒为机器人：
   `user_id` / `sender_name` / `time` 不参与组装；`title` / `preview` / `summary` / `prompt`
   忽略。forward 段必须单独发送，嵌套或空 `messages` 报 `-400`。
-- **文件投递走闪传**：`upload_group_file` / `upload_private_file` 上传文件集后发分享卡片，
-  对端收到的不是文件消息，也不进群文件列表；返回 `file_id` 是闪传 fileSetId，不能喂给
-  `delete_group_file` / `get_group_file_download_url` 等群文件动作；`parent_folder_id` 仅
-  schema 兼容（闪传无目录）。
+- **文件投递**：`upload_group_file` 回查 `parent_folder_id` 指定的群目录后才返回群文件 ID。
+  若传输完成但目录中未找到文件，动作返回失败。`upload_private_file` 发送闪传分享卡片并返回闪传文件集 ID。
 - **`get_private_file_download_url` 未实现**：NT 私聊下载链接依赖 rkey 与 TriSHA1（规范
   `file_hash` 即 TriSHA1），参数形状未校准，动作未注册。
 - **`get_group_file_download_url`**：从群文件根列表按 fileId 取 `url` 字段，仅根目录可达；

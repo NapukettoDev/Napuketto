@@ -33,9 +33,11 @@
 
 ## 文件发送：闪传通道
 
-服务端拒绝文件消息路线：`sendMsg` 带 `fileElement` 时原生返回 `{"result":-1,"errMsg":"rich media transfer failed"}`；BatchUpload / BatchTransfer 同一条传输命令回 `170019002`；也没有任何 NAPI 能把文件送进群文件列表。`prepareFileElement` 只是预留实现，不是投递通道。
+群文件列表请求返回同步请求 ID，结果由消息服务的 `onGroupFileInfoUpdate` 按请求 ID 返回。查询根目录使用 `/`，查询子目录直接传文件夹 ID。空间查询组合根目录回调的总文件数和 `getGroupSpace` 的字节数。
 
-唯一可用通道是**闪传**（`FlashTransferApi`，`apis/flash-transfer.ts`）：
+群文件上传使用目标群的 `Peer`，并按群号与文件模型 ID 匹配传输回调。传输完成只能确认文件数据已传输，必须在目标群目录查到回执的文件 ID 才返回成功。指定子目录时，仅在根目录条目确认后执行移动，并回查子目录。
+
+私聊文件投递使用**闪传**（`FlashTransferApi`，`apis/flash-transfer.ts`）：
 
 - `uploadFileSet(paths, opts)` → `{fileSetId, shareLink, fileCount}`；完成判定靠事件计数（每个文件 `onFileDidFinishUpload` 按 `cliFileId` 去重 + 取到 `fileSetId`），默认 10 分钟超时抛 `TIMEOUT`，监听器在 `finally` 注销且卸载失败只吞掉。
 - `sendCard(peer, fileSetId)` 把卡片发到群 / 私聊；`sendFile(peer, paths, opts)` 一步完成。

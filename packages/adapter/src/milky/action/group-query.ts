@@ -38,7 +38,7 @@ export function createGroupQueryActions(api: MilkyApi): MilkyAction[] {
             }): Promise<GetGroupInfoOutput> => {
                 const groupCode = String(payload.group_id);
                 const detail =
-                    api.groupCache !== undefined
+                    payload.no_cache !== true && api.groupCache !== undefined
                         ? await api.groupCache.getGroupDetail(groupCode)
                         : await api.groupApi.getGroupInfo(groupCode);
                 return { group: toGroupEntity(detail, groupCode) };
@@ -52,7 +52,11 @@ export function createGroupQueryActions(api: MilkyApi): MilkyAction[] {
                 group_id: number;
                 no_cache?: boolean | null | undefined;
             }): Promise<GetGroupMemberListOutput> => {
-                const members = await membersOf(api, String(payload.group_id));
+                const members = await membersOf(
+                    api,
+                    String(payload.group_id),
+                    payload.no_cache === true,
+                );
                 return {
                     members: members.map((m) =>
                         toGroupMemberEntity(m, String(payload.group_id), m.uin),
@@ -104,8 +108,8 @@ export function createGroupQueryActions(api: MilkyApi): MilkyAction[] {
 /** ---------- 内部辅助 ---------- */
 
 /** 成员列表（GroupCache 优先，未装配直查）。 */
-async function membersOf(api: MilkyApi, groupCode: string): Promise<GroupMember[]> {
-    if (api.groupCache !== undefined) {
+async function membersOf(api: MilkyApi, groupCode: string, force: boolean): Promise<GroupMember[]> {
+    if (!force && api.groupCache !== undefined) {
         return await api.groupCache.getMembers(groupCode);
     }
     return await api.groupApi.getGroupMemberList(groupCode, true);
