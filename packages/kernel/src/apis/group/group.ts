@@ -12,6 +12,7 @@ import {
     kernelError,
     requireKernelService,
 } from "../../infra/index.js";
+import { isValidUin } from "../../infra/type-guards.js";
 import type {
     Group,
     GroupBulletin,
@@ -36,8 +37,15 @@ import {
     memberListOf,
     toOptionalString,
     toResultNumber,
-    toStringMap,
 } from "./group-parsers.js";
+import type { IdentityLookupFallback, IdentityLookupLogger } from "./identity-lookup.js";
+import { resolveGroupIdentities } from "./identity-lookup.js";
+
+export interface GroupApiOptions {
+    uinToUid?: IdentityLookupFallback;
+    uidToUin?: IdentityLookupFallback;
+    logger?: IdentityLookupLogger | undefined;
+}
 
 /** 群 API：从 session 拿 group service，包装成语义化方法。 */
 export class GroupApi {
@@ -48,8 +56,10 @@ export class GroupApi {
     private readonly service: NodeIKernelGroupService;
     /** 精华消息需要 msg service（按 msgId 拉消息取 msgSeq/msgRandom）。 */
     private readonly msgService: NodeIKernelMsgService;
+    private readonly opts: GroupApiOptions;
 
-    constructor(session: NodeIQQNTWrapperSession) {
+    constructor(session: NodeIQQNTWrapperSession, opts: GroupApiOptions = {}) {
+        this.opts = opts;
         this.service = requireKernelService(session.getGroupService(), "getGroupService", [
             "getGroupList",
             "getGroupDetailInfo",
@@ -121,41 +131,33 @@ export class GroupApi {
     }
 
     /** uin → uid（私聊发送等需要）。 */
-    async uinToUid(uins: string[]): Promise<Map<string, string>> {
-        if (uins.length === 0) {
-            return new Map();
-        }
-        const raw: unknown = await this.service.getUidByUins(uins);
-        if (!isRecord(raw)) {
-            throw kernelError("getUidByUins 返回非对象结果", "INVALID_PARAM");
-        }
-        const errCode = toResultNumber(raw["errCode"]);
-        if (errCode !== 0) {
-            throw kernelError(
-                `getUidByUins 失败: ${toOptionalString(raw["errMsg"]) ?? ""}`,
-                "UNKNOWN",
-            );
-        }
-        return toStringMap(raw["uids"]);
+    uinToUid(uins: string[]): Promise<Map<string, string>> {
+        return resolveGroupIdentities(
+            uins,
+            {
+                method: "getUidByUins",
+                mapKey: "uids",
+                query: (ids) => this.service.getUidByUins(ids),
+                isValid: (uid) => uid !== "",
+            },
+            this.opts.uinToUid,
+            this.opts.logger,
+        );
     }
 
     /** uid → uin。 */
-    async uidToUin(uids: string[]): Promise<Map<string, string>> {
-        if (uids.length === 0) {
-            return new Map();
-        }
-        const raw: unknown = await this.service.getUinByUids(uids);
-        if (!isRecord(raw)) {
-            throw kernelError("getUinByUids 返回非对象结果", "INVALID_PARAM");
-        }
-        const errCode = toResultNumber(raw["errCode"]);
-        if (errCode !== 0) {
-            throw kernelError(
-                `getUinByUids 失败: ${toOptionalString(raw["errMsg"]) ?? ""}`,
-                "UNKNOWN",
-            );
-        }
-        return toStringMap(raw["uins"]);
+    uidToUin(uids: string[]): Promise<Map<string, string>> {
+        return resolveGroupIdentities(
+            uids,
+            {
+                method: "getUinByUids",
+                mapKey: "uins",
+                query: (ids) => this.service.getUinByUids(ids),
+                isValid: isValidUin,
+            },
+            this.opts.uidToUin,
+            this.opts.logger,
+        );
     }
 
     /** 群成员角色 → OB11 role 字符串。 */

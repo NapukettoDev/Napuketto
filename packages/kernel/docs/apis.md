@@ -11,7 +11,7 @@
 - **统一错误语义（ADR-009 / ADR-017）**：成功返回业务值；失败抛 `KernelError`，`code` 取 8 个枚举之一：`SEND_FAILED`、`PERMISSION_DENIED`、`NOT_FOUND`、`TIMEOUT`、`NOT_LOGIN`、`INVALID_PARAM`、`INVALID_STATE`、`UNKNOWN`。协议层只维护 `code → 协议错误码` 映射表。
 - **`apis/result.ts` 唯一解包处**：`unwrap`（result 非 0 即失败）、`checkLooseResult`（原生返回形状宽松时用）、`unwrapResult`（按 `errMsg` 关键词映射语义码，未命中且为 `sendMsg` 时兜底 `SEND_FAILED`）。
 - **`ConfigError extends KernelError`**：`code` 恒为 `INVALID_PARAM`，标记「配置未就绪」一族；CLI 与 self-host 以 `EXIT_CONFIG_INVALID = 78` 退出，与运行时崩溃区分，宿主免重启。
-- **`ProfileApi.getUinByUid(uid)` 弱身份兜底**：好友申请的申请人未必在群里，`GroupApi.uidToUin`（群成员口径）查不到时，改由 `getUserDetailInfo(uid).detail.uin` 反查；查不到返回 `null` 而不抛错（调用方 fail-soft，adapter 退化为 0 并打校准日志）。
+- **UIN 与 UID 解析**：运行时的 `GroupApi` 先查 `BuddyCache`，对剩余标识去重并批量查询群服务，再由 `ProfileApi` 单查补齐。`getUidByUin` 读取 `getUserDetailInfoByUin(uin).detail.uid`，`getUinByUid` 读取 `getUserDetailInfo(uid).detail.uin`。即使群服务返回 `Data Not Existed!`，也保留有效映射并继续补齐。每批最多对 64 个缺失标识发起资料查询，同时最多 4 个。单项失败或超出预算的标识从映射中省略。未注入回退依赖的 `GroupApi` 保持群服务错误传播。
 
 ## 消息发送与表态
 
@@ -24,7 +24,7 @@
 - **群踢人**：`src/apis/group/group.ts` 组装 `kickFlag=0`，同时传 `kickList` 和 `kickListUids`，`refuseForever=false/true` 分别映射为 `optFlag=1/0`。
 - **Canonical 提及与引用**：提及保留已知目标标识，缺目标时按文本保留显示内容；引用消息独立保留已知的 `senderUid` 和 `senderUin`。禁言采用非负整数秒，`0` 解除。
 - **`TextElement` 的 at 字段分工**：`atNtUid` 是 `u_...` NT UID，QQNT 解析真实提及依赖它；`atUid` 只是数字 UIN 的冗余镜像，写入非数字会被 wrapper 归零成 `"0"`。发送方向单人 at 一律把目标写进 `atNtUid`（纯数字目标才写 `atUid`），`content` 归一为带 `@` 前缀的显示文本；接收方向优先读 `atNtUid`，缺失时才回退到非空且非 `"0"` 的 `atUid`，两者都无效则降级为普通文本（不把 `"0"` 传给下游 uid→uin）。`@全体` 是 `atType=1` + `atNtUid="all"`。
-- **好友列表**：优先使用已观察到的明细 UIN，按需批量补齐旧形态；未解析的 UIN 返回 `null`，UID、昵称和备注仍保留，批量调用本身失败时传播错误。
+- **好友列表**：按明细、好友快照、批量 UIN 解析的顺序补齐 QQ 号。平铺列表与分类列表共用同一条路径。批量解析失败或缺少个别映射时，仍保留好友的 UID、昵称和备注，未知 UIN 为 `null`。
 
 ## 已知边界
 

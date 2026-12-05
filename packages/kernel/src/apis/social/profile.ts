@@ -58,14 +58,14 @@ export class ProfileApi {
         return flattenStrangerInfo(uin, uid, byUin, info);
     }
 
-    /**
-     * uid → uin（弱身份兜底）。
-     *
-     * `GroupApi.uidToUin` 走群成员口径（getUinByUids），好友申请 / 陌生人这类不在任何群
-     * 的 uid 必然解析失败，此处用资料详情反查 `detail.uin`。查不到返回 `null`（不抛错：
-     * 「可能没有值」的读操作，调用方 fail-soft）；`detail.uin` 未经真实样本确认，见
-     * docs/design.md「已知边界」。
-     */
+    /** 按 QQ 号查资料，详情缺少 UID 时返回 null。 */
+    async getUidByUin(uin: string): Promise<string | null> {
+        const info = await this.service.getUserDetailInfoByUin(uin);
+        const uid = info.detail?.uid;
+        return typeof uid === "string" && uid !== "" ? uid : null;
+    }
+
+    /** 按 UID 查资料，详情缺少 QQ 号时返回 null。 */
     async getUinByUid(uid: string): Promise<string | null> {
         const info = await this.service.getUserDetailInfo(uid);
         const uin = info.detail?.uin;

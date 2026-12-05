@@ -12,6 +12,7 @@ export { FlashTransferApi } from "./flash-transfer.js";
 export {
     findPendingGroupRequest,
     GroupApi,
+    type GroupApiOptions,
     GroupNotifyApi,
     type GroupRequestKind,
     type GroupRequestRef,

@@ -45,7 +45,9 @@ export interface KernelRuntimeOptions {
     /** QQ loginService（传入时装配 LoginBridge，提供 Login 事件通道数据）。 */
     loginService?: unknown;
     /** 校准日志出口（在线状态上报失败等；缺省静默）。 */
-    logger?: { warn(obj: unknown, msg?: string): void } | undefined;
+    logger?:
+        | { warn(obj: unknown, msg?: string): void; debug?(obj: unknown, msg?: string): void }
+        | undefined;
     /** 是否自动注册全部原生事件桥与缓存（默认 true）。 */
     autoRegister?: boolean | undefined;
     /** 是否自动上报在线状态 status=10 以开启服务端实时消息推送（默认 false；自建宿主传 true）。 */
@@ -114,27 +116,39 @@ export function createKernelRuntime(opts: KernelRuntimeOptions): KernelRuntime {
     const recentContactBridge = createRecentContactBridge(session, recentContactChannel);
     const loginBridge = createLoginBridge(opts, loginChannel);
 
-    const groupApi = new GroupApi(session);
+    const buddyCache = new BuddyCache({
+        channel: friendChannel,
+        ...(opts.logger !== undefined ? { logger: opts.logger } : {}),
+    });
+    const profileApi = new ProfileApi(session);
+    const groupApi = new GroupApi(session, {
+        uinToUid: {
+            fromCache: (uin) => buddyCache.getUidByUin(uin),
+            fromProfile: (uin) => profileApi.getUidByUin(uin),
+        },
+        uidToUin: {
+            fromCache: (uid) => buddyCache.getUinByUid(uid),
+            fromProfile: (uid) => profileApi.getUinByUid(uid),
+        },
+        logger: opts.logger,
+    });
     const msgApi = new MsgApi(session, msgChannel, wrapperUtilOf(opts.wrapperExports));
     const friendApi = new FriendApi(session, {
+        getCachedUin: (uid) => buddyCache.getUinByUid(uid),
         uidToUin: (uids) => groupApi.uidToUin(uids),
+        logger: opts.logger,
     });
     const groupNotifyApi = new GroupNotifyApi(session);
     const ticketApi = new TicketApi(session);
     const richMediaApi = new RichMediaApi(session);
     const flashTransferApi = new FlashTransferApi(session);
     const recentContactApi = new RecentContactApi(session);
-    const profileApi = new ProfileApi(session);
     const profileLikeApi = new ProfileLikeApi(session);
     const webApi = new WebApi({
         getCookies: (domain) => ticketApi.getCookies(domain, opts.login?.uin ?? ""),
     });
 
     const groupCache = new GroupCache({ channel: groupChannel, groupApi });
-    const buddyCache = new BuddyCache({
-        channel: friendChannel,
-        ...(opts.logger !== undefined ? { logger: opts.logger } : {}),
-    });
 
     let disposed = false;
     const dispose = (): void => {

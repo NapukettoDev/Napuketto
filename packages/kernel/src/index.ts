@@ -25,6 +25,7 @@ export {
     FriendApi,
     findPendingGroupRequest,
     GroupApi,
+    type GroupApiOptions,
     GroupNotifyApi,
     type GroupRequestKind,
     type GroupRequestRef,

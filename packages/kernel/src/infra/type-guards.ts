@@ -10,6 +10,11 @@ export function isRecord(val: unknown): val is Record<string, unknown> {
     return typeof val === "object" && val !== null && !Array.isArray(val);
 }
 
+/** QQ 号是非零的十进制数字串。 */
+export function isValidUin(value: unknown): value is string {
+    return typeof value === "string" && /^[1-9]\d*$/.test(value);
+}
+
 /** 判断未知值是否为可调用的函数。 */
 export function isCallable(val: unknown): val is (...args: unknown[]) => unknown {
     return typeof val === "function";

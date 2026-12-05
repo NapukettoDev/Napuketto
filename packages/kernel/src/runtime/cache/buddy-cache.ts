@@ -5,7 +5,7 @@
  */
 
 import { NTEventChannel } from "../../infra/event-channel.js";
-import { isRecord } from "../../infra/type-guards.js";
+import { isRecord, isValidUin } from "../../infra/type-guards.js";
 import type { BuddyEventChannel } from "../../native/bridge/index.js";
 import type { BuddyCategory, BuddyCoreInfo, BuddyListEntry } from "../../types/index.js";
 
@@ -72,16 +72,20 @@ function parseCoreInfo(raw: unknown): BuddyCoreInfo | null {
 }
 
 /**
- * 解析单个好友明细（实测形状：uid/uin 齐备；其余展示字段按类型安全拷贝）。
+ * 解析单个好友明细（UIN 可来自顶层或 coreInfo，其余展示字段按类型安全拷贝）。
  * 返回真实构造的新对象——不把原生载荷直接断言成 `BuddyListEntry`。
  */
 export function parseBuddyMember(raw: unknown): BuddyListEntry | null {
-    if (!isRecord(raw) || typeof raw["uid"] !== "string" || typeof raw["uin"] !== "string") {
+    if (!isRecord(raw) || typeof raw["uid"] !== "string") {
         return null;
     }
-    const entry: BuddyListEntry = { uid: raw["uid"], uin: raw["uin"] };
-    copyMemberExtras(entry, raw);
     const coreInfo = parseCoreInfo(raw["coreInfo"]);
+    const uin = typeof raw["uin"] === "string" ? raw["uin"] : coreInfo?.uin;
+    if (uin === undefined) {
+        return null;
+    }
+    const entry: BuddyListEntry = { uid: raw["uid"], uin };
+    copyMemberExtras(entry, raw);
     if (coreInfo !== null) {
         entry.coreInfo = coreInfo;
     }
@@ -159,7 +163,8 @@ export class BuddyCache {
     readonly events: BuddyCacheEventChannel = new NTEventChannel("BuddyCache");
 
     /** 好友快照（uid → entry，onBuddyListChange 全量维护）。 */
-    private readonly buddies = new Map<string, BuddyListEntry>();
+    private buddies = new Map<string, BuddyListEntry>();
+    private readonly uidsByUin = new Map<string, string>();
 
     /** 首帧已建 baseline（此后快照才参与 diff）。 */
     private bootstrapped = false;
@@ -196,6 +201,7 @@ export class BuddyCache {
         this.unsubscribes?.();
         this.unsubscribes = null;
         this.buddies.clear();
+        this.uidsByUin.clear();
         this.bootstrapped = false;
     }
 
@@ -211,31 +217,28 @@ export class BuddyCache {
 
     /** 应用全量快照：首帧建 baseline，之后 diff 发布归一化事件。 */
     private applySnapshot(entries: BuddyListEntry[]): void {
-        if (!this.bootstrapped) {
-            for (const entry of entries) {
-                this.buddies.set(entry.uid, entry);
+        const next = new Map(entries.map((entry) => [entry.uid, entry]));
+        if (this.bootstrapped) {
+            for (const [uid, entry] of next) {
+                if (!this.buddies.has(uid)) {
+                    this.events.emit("BuddyCache/onBuddyAdded", entry);
+                }
             }
-            this.bootstrapped = true;
-            return;
-        }
-        const next = new Map<string, BuddyListEntry>();
-        for (const entry of entries) {
-            next.set(entry.uid, entry);
-        }
-        for (const [uid, entry] of next) {
-            if (!this.buddies.has(uid)) {
-                this.events.emit("BuddyCache/onBuddyAdded", entry);
+            for (const [uid, entry] of this.buddies) {
+                if (!next.has(uid)) {
+                    this.events.emit("BuddyCache/onBuddyRemoved", entry);
+                }
             }
         }
-        for (const [uid, entry] of this.buddies) {
-            if (!next.has(uid)) {
-                this.events.emit("BuddyCache/onBuddyRemoved", entry);
+        this.buddies = next;
+        this.uidsByUin.clear();
+        for (const uid of next.keys()) {
+            const uin = this.getUinByUid(uid);
+            if (uin !== undefined) {
+                this.uidsByUin.set(uin, uid);
             }
         }
-        this.buddies.clear();
-        for (const [uid, entry] of next) {
-            this.buddies.set(uid, entry);
-        }
+        this.bootstrapped = true;
     }
 
     /** 好友快照（只读拷贝）。 */
@@ -246,6 +249,19 @@ export class BuddyCache {
     /** 单个好友（快照；undefined = 不在缓存）。 */
     getBuddy(uid: string): BuddyListEntry | undefined {
         return this.buddies.get(uid);
+    }
+
+    getUidByUin(uin: string): string | undefined {
+        return this.uidsByUin.get(uin);
+    }
+
+    getUinByUid(uid: string): string | undefined {
+        const entry = this.buddies.get(uid);
+        if (isValidUin(entry?.uin)) {
+            return entry.uin;
+        }
+        const coreUin = entry?.coreInfo?.uin;
+        return isValidUin(coreUin) ? coreUin : undefined;
     }
 
     /** 快照是否已建（测试/诊断用）。 */

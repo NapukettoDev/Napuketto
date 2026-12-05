@@ -2,8 +2,8 @@
  * FriendApi：好友语义化 API（ADR-009 统一错误语义），内部解包原生返回，失败抛 KernelError。
  * 方法面：好友列表（含分类）+ 好友请求（审批 / 备注 / 删除 / 可疑申请）。
  */
-import { kernelError } from "../../infra/index.js";
-import { requireKernelService } from "../../infra/type-guards.js";
+import { errorMessage, kernelError } from "../../infra/index.js";
+import { isValidUin, requireKernelService } from "../../infra/type-guards.js";
 import type {
     BuddyCategory,
     BuddyListEntry,
@@ -13,8 +13,6 @@ import type {
     NodeIQQNTWrapperSession,
 } from "../../types/index.js";
 import { checkLooseResult, unwrap } from "../result.js";
-
-const QQ_NUMBER = /^[1-9]\d*$/;
 
 /** 好友条目（uid + 昵称/备注，昵称由 buddy service 缓存补全）。 */
 export interface Friend {
@@ -57,19 +55,21 @@ export interface DoubtFriendRequestInfo {
 export interface FriendApiOptions {
     /** uid→uin 转换器（通常注入 GroupApi.uidToUin）；只补缺少 UIN 的项。 */
     uidToUin?: ((uids: string[]) => Promise<Map<string, string>>) | undefined;
+    getCachedUin?: (uid: string) => string | undefined;
+    logger?: { debug?(obj: unknown, msg?: string): void } | undefined;
 }
 
 /** 好友 API：从 session 拿 buddy service，包装成语义化方法。 */
 export class FriendApi {
     private readonly service: NodeIKernelBuddyService;
-    private readonly uidToUin: ((uids: string[]) => Promise<Map<string, string>>) | undefined;
+    private readonly opts: FriendApiOptions;
 
     constructor(session: NodeIQQNTWrapperSession, opts: FriendApiOptions = {}) {
+        this.opts = opts;
         this.service = requireKernelService(session.getBuddyService(), "getBuddyService", [
             "getBuddyListFromCache",
             "getBuddyNick",
         ]);
-        this.uidToUin = opts.uidToUin;
     }
 
     /** 好友列表（分类拍平为 Friend[]；昵称/备注从 service 缓存读取）。 */
@@ -78,20 +78,30 @@ export class FriendApi {
     }
 
     private async friendsFromCategories(categories: BuddyCategory[]): Promise<Friend[]> {
-        const entries = categories.flatMap(buddyEntries);
+        const entries = categories.flatMap(buddyEntries).map((entry) => ({
+            entry,
+            uin: buddyUin(entry) ?? validUin(this.opts.getCachedUin?.(entry.uid)),
+        }));
         const unresolved = new Set(
-            entries.filter((entry) => buddyUin(entry) === null).map(({ uid }) => uid),
+            entries.filter(({ uin }) => uin === null).map(({ entry }) => entry.uid),
         );
-        const uinMap = unresolved.size > 0 ? await this.uidToUin?.([...unresolved]) : undefined;
-        return entries.map((entry) => {
-            const { uid, coreInfo } = entry;
-            return {
-                uid,
-                uin: buddyUin(entry) ?? validUin(uinMap?.get(uid)),
-                nickname: coreInfo?.nick ?? this.service.getBuddyNick(uid),
-                remark: coreInfo?.remark ?? this.service.getBuddyRemark(uid),
-            };
-        });
+        let uinMap: Map<string, string> | undefined;
+        if (unresolved.size > 0) {
+            try {
+                uinMap = await this.opts.uidToUin?.([...unresolved]);
+            } catch (error) {
+                this.opts.logger?.debug?.(
+                    { error: errorMessage(error) },
+                    "好友列表 QQ 号补全失败，保留已有好友资料",
+                );
+            }
+        }
+        return entries.map(({ entry: { uid, coreInfo }, uin }) => ({
+            uid,
+            uin: uin ?? validUin(uinMap?.get(uid)),
+            nickname: coreInfo?.nick ?? this.service.getBuddyNick(uid),
+            remark: coreInfo?.remark ?? this.service.getBuddyRemark(uid),
+        }));
     }
 
     /** 带分类的好友列表（get_friends_with_category，分类保留）。 */
@@ -176,8 +186,8 @@ export class FriendApi {
         unwrap("getDoubtBuddyReq", raw.result, raw.errMsg);
         const list: DoubtBuddyReq[] = raw.doubtList ?? [];
         let uinMap = new Map<string, string>();
-        if (this.uidToUin !== undefined && list.length > 0) {
-            uinMap = await this.uidToUin(list.map((item) => item.uid));
+        if (this.opts.uidToUin !== undefined && list.length > 0) {
+            uinMap = await this.opts.uidToUin(list.map((item) => item.uid));
         }
         return list.map((item) => toDoubtFriendRequestInfo(item, uinMap));
     }
@@ -197,7 +207,7 @@ function buddyUin(entry: BuddyListEntry): string | null {
 }
 
 function validUin(value: string | undefined): string | null {
-    return typeof value === "string" && QQ_NUMBER.test(value) ? value : null;
+    return isValidUin(value) ? value : null;
 }
 
 /** 可选字段条件赋值（undefined 跳过，兼容 exactOptionalPropertyTypes）。 */

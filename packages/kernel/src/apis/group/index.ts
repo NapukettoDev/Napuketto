@@ -2,7 +2,7 @@
  * 群域公共出口（GroupApi + 群通知 + 解析器 / 公告子模块）。
  */
 
-export { GroupApi } from "./group.js";
+export { GroupApi, type GroupApiOptions } from "./group.js";
 export {
     deleteGroupAnnouncement,
     getGroupAnnouncements,
