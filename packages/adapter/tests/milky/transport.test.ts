@@ -3,7 +3,7 @@
  *
  * 锁定 docs/protocols/milky.md §4 的传输语义：
  *  - POST /api/:api 成功信封 {status:"ok",retcode:0,data}
- *  - 未知 API → HTTP 404 空 body；Content-Type 不符 → 415
+ *  - 未知 API → HTTP 404 JSON 失败信封；Content-Type 不符 → 415
  *  - token 鉴权：Bearer 头 / access_token 查询参数，失败 401
  *  - /event SSE：event: milky_event 帧 + data JSON；broadcaster.emit 即推送
  *  - /event WS：同端口升级，事件单条 JSON 推送
@@ -27,6 +27,7 @@ import {
 import { EventBroadcaster, HttpServer } from "@napuketto/network";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { WebSocket as WsClient } from "ws";
+import adapterPackage from "../../package.json" with { type: "json" };
 import { type ActionRegistry, ConfigBase } from "../../src/framework/index.js";
 import type { MilkyAction } from "../../src/milky/action/base-action.js";
 import { createMilkyActionRegistry } from "../../src/milky/action/index.js";
@@ -161,6 +162,7 @@ describe("Milky HTTP API", () => {
         expect(body.status).toBe("ok");
         expect(body.retcode).toBe(0);
         expect(body.data["milky_version"]).toBe("1.3");
+        expect(body.data["impl_version"]).toBe("0.0.0-test");
     });
 
     it("鉴权：Bearer 头缺失 → 401；access_token 查询参数可兜底", async () => {
@@ -178,7 +180,7 @@ describe("Milky HTTP API", () => {
         expect(viaQuery.status).toBe(200);
     });
 
-    it("未知 API → HTTP 404 空 body", async () => {
+    it("未知 API → HTTP 404 JSON 失败信封", async () => {
         await set.adapters[0]?.open();
         const res = await fetch(`http://127.0.0.1:${PORT}/api/no_such_api`, {
             method: "POST",
@@ -186,7 +188,13 @@ describe("Milky HTTP API", () => {
             body: "{}",
         });
         expect(res.status).toBe(404);
-        expect(await res.text()).toBe("");
+        expect(res.headers.get("content-type")).toContain("application/json");
+        expect(await res.json()).toEqual({
+            status: "failed",
+            retcode: -404,
+            data: null,
+            message: "API not found",
+        });
     });
 
     it("Content-Type 不支持 → 415", async () => {
@@ -299,6 +307,7 @@ describe("Milky 事件推送（/event）", () => {
  */
 describe("Milky 适配器 start 即监听（回归）", () => {
     const AdapterPort = 36222;
+    const adapterBroadcaster = new EventBroadcaster();
     const adapter = new NapukettoMilkyAdapter(
         stub<ConstructorParameters<typeof NapukettoMilkyAdapter>[0]>({
             config: new ConfigBase({
@@ -309,10 +318,11 @@ describe("Milky 适配器 start 即监听（回归）", () => {
                     enabled: true,
                     host: "127.0.0.1",
                     port: AdapterPort,
+                    eventModes: ["sse", "ws"],
                     token: "",
                 }),
             }),
-            broadcaster: new EventBroadcaster(),
+            broadcaster: adapterBroadcaster,
             msgChannel: new NTEventChannel<MsgListener, "Msg">("Msg"),
             msgApi: stub<MsgApi>({}),
             groupApi: stub<GroupApi>({}),
@@ -332,7 +342,33 @@ describe("Milky 适配器 start 即监听（回归）", () => {
                 body: "{}",
             });
             expect(res.status).toBe(200);
+            expect(await res.json()).toMatchObject({
+                data: { impl_version: adapterPackage.version },
+            });
         } finally {
+            await adapter.stop();
+        }
+    });
+
+    it("Node WebSocket 在适配器监听的 /event 完成握手并接收事件", async () => {
+        await adapter.start();
+        const ws = new globalThis.WebSocket(`ws://127.0.0.1:${AdapterPort}/event`);
+        const timeout = AbortSignal.timeout(3000);
+        try {
+            await once(ws, "open", { signal: timeout });
+            expect(ws.readyState).toBe(globalThis.WebSocket.OPEN);
+            const received = once(ws, "message", { signal: timeout });
+            const event = {
+                event_type: "message_recall",
+                time: 1760000002,
+                self_id: 10000,
+                data: {},
+            };
+            adapterBroadcaster.emit(event);
+            const [message] = await received;
+            expect(message).toHaveProperty("data", JSON.stringify(event));
+        } finally {
+            ws.close();
             await adapter.stop();
         }
     });

@@ -11,7 +11,7 @@ import type { Peer, RawMessage } from "../../types/index.js";
 const SEND_STATUS = { FAILED: 0, SENDING: 1, SUCCESS: 2, SUCCESS_NO_SEQ: 3 } as const;
 
 /** 发送确认超时（毫秒）。 */
-const SEND_CONFIRM_TIMEOUT_MS = 15_000;
+export const SEND_CONFIRM_TIMEOUT_MS = 15_000;
 
 /**
  * msgId 时间戳生成器（单调递增）。
@@ -43,9 +43,10 @@ export function confirmSend(
     channel: MsgEventChannel,
     msgId: string,
     target: Peer,
+    signal?: AbortSignal,
 ): Promise<RawMessage> {
     return new Promise((resolve, reject) => {
-        // 统一清理：退订 + 清定时器（三态终局都走这里，避免 15s 定时器泄漏）。
+        signal?.throwIfAborted();
         let timer: ReturnType<typeof setTimeout> | null = null;
         const cleanup = (): void => {
             if (timer !== null) {
@@ -53,6 +54,11 @@ export function confirmSend(
                 timer = null;
             }
             off();
+            signal?.removeEventListener("abort", cancel);
+        };
+        const cancel = (): void => {
+            cleanup();
+            reject(signal?.reason);
         };
         const off = channel.on("Msg/onMsgInfoListUpdate", (list) => {
             const mine = list.find((m) => m.guildId === msgId);
@@ -82,5 +88,6 @@ export function confirmSend(
             );
         }, SEND_CONFIRM_TIMEOUT_MS);
         timer.unref?.();
+        signal?.addEventListener("abort", cancel, { once: true });
     });
 }

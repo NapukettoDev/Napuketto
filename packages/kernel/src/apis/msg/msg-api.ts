@@ -7,6 +7,7 @@ import {
     isKernelError,
     isRecord,
     kernelError,
+    raceWithTimeout,
     requireKernelService,
 } from "../../infra/index.js";
 import type { MsgEventChannel } from "../../native/bridge/index.js";
@@ -25,7 +26,7 @@ import { fetchForwardMessage, forwardSingleMessage, sendForwardMessage } from ".
 import { MediaPreparer } from "./media-prep.js";
 import { downloadPtt, fetchPttText } from "./ptt.js";
 import { fetchMessages, fetchMsgsByMsgId } from "./queries.js";
-import { confirmSend, MsgIdSequencer } from "./send-confirm.js";
+import { confirmSend, MsgIdSequencer, SEND_CONFIRM_TIMEOUT_MS } from "./send-confirm.js";
 
 const QQ_EMOJI_ID_PATTERN = /^\d+$/;
 const MESSAGE_SEQ_PATTERN = /^[1-9]\d*$/;
@@ -107,22 +108,30 @@ export class MsgApi {
         // 无事件通道（老用法）：退化为看返回值
         const channel = this.channel;
         if (channel === null) {
-            const raw = await this.service.sendMsg("0", sendPeer, sendElements, new Map());
+            const raw = await raceWithTimeout(
+                this.service.sendMsg("0", sendPeer, sendElements, new Map()),
+                SEND_CONFIRM_TIMEOUT_MS,
+                () => {
+                    throw kernelError("sendMsg 原生调用超时", "SEND_FAILED");
+                },
+            );
             unwrapResult("sendMsg", raw);
             return { msgId };
         }
         // 有事件通道：先注册确认监听（NapCat 式，事件可能早于 sendMsg 返回触发），
         // 再调 sendMsg。最终结果以事件 sendStatus 为准（raw.result 非 0 不判失败）。
-        const confirm = confirmSend(channel, msgId, target);
-        // ⚠️ 预消费 confirm 的 rejection：若下方 service.sendMsg 抛错，confirm 监听已注册却
-        // 无人 await，事件回调里 reject 会变成 unhandledRejection，Node 默认抛错退出拖垮子
-        // 进程（实测 sendStatus=0 确认事件触发后进程崩溃、IPC 通道关闭）。no-op 消费兜底不
-        // 影响 `await confirm` 取结果（Promise 允许多个消费者），失败语义不变。
-        confirm.catch(() => undefined);
-        await this.service.sendMsg("0", sendPeer, sendElements, new Map());
-        const confirmed = await confirm;
-        // 事件消息的 msgId 为准；确认事件没带 msgId（老 wrapper/测试桩）时回退生成值
-        return { msgId: confirmed.msgId || msgId };
+        const controller = new AbortController();
+        const confirm = confirmSend(channel, msgId, target, controller.signal);
+        try {
+            // 原生回调可能晚于确认事件，也可能始终不返回。
+            const native = Promise.resolve().then(() =>
+                this.service.sendMsg("0", sendPeer, sendElements, new Map()),
+            );
+            const confirmed = await Promise.race([confirm, native.then(() => confirm)]);
+            return { msgId: confirmed.msgId || msgId };
+        } finally {
+            controller.abort();
+        }
     }
 
     /** 撤回消息（群聊管理员 / 私聊 2 分钟内）。 */

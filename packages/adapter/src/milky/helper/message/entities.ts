@@ -6,7 +6,7 @@
  * （0 / 空串 / unknown），实触样本到位后逐步补真实值。
  */
 
-import type { Friend } from "@napuketto/kernel";
+import type { Friend, Group } from "@napuketto/kernel";
 import { GroupApi, type GroupDetailInfo, type GroupMember } from "@napuketto/kernel";
 import type { FriendEntity, GroupEntity, GroupMemberEntity } from "../../types.js";
 
@@ -26,18 +26,13 @@ export function toGroupEntity(detail: GroupDetailInfo | undefined, groupCode: st
 }
 
 /** 群列表项（GroupCache Group）→ GroupEntity。 */
-export function groupListToEntity(group: {
-    groupCode: string;
-    groupName: string;
-    memberCount: number;
-    maxMember: number;
-}): GroupEntity {
+export function groupListToEntity(group: Group): GroupEntity {
     return {
         group_id: Number(group.groupCode),
         group_name: group.groupName,
         member_count: group.memberCount,
         max_member_count: group.maxMember,
-        remark: "",
+        remark: group.remarkName ?? "",
         created_time: 0,
         description: "",
         question: "",

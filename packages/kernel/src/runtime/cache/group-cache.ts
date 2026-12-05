@@ -193,13 +193,13 @@ export class GroupCache {
         return signal.aborted ? undefined : this.groupList.get(groupCode);
     }
 
-    async getGroupDetail(groupCode: string): Promise<GroupDetailInfo> {
+    async getGroupDetail(groupCode: string, forceFetch = false): Promise<GroupDetailInfo> {
         this.lifetime.signal.throwIfAborted();
         const state = this.stateFor(groupCode);
         if (state === undefined) {
             return await this.groupApi.getGroupInfo(groupCode);
         }
-        if (state.detail !== undefined) {
+        if (!forceFetch && state.detail !== undefined) {
             return state.detail;
         }
         state.detailRequest ??= this.groupApi
@@ -216,30 +216,38 @@ export class GroupCache {
         return await state.detailRequest;
     }
 
-    async getMembers(groupCode: string): Promise<GroupMember[]> {
+    async getMembers(groupCode: string, forceFetch = false): Promise<GroupMember[]> {
         if (this.lifetime.signal.aborted) {
             return [];
         }
         const state = this.stateFor(groupCode);
         return state === undefined
             ? await this.groupApi.getGroupMemberList(groupCode, true)
-            : await this.loadMembers(groupCode, state);
+            : await this.loadMembers(groupCode, state, forceFetch);
     }
 
-    private async loadMembers(groupCode: string, state: GroupState): Promise<GroupMember[]> {
-        if (state.members.size > 0) {
+    private async loadMembers(
+        groupCode: string,
+        state: GroupState,
+        forceFetch = false,
+    ): Promise<GroupMember[]> {
+        if (!forceFetch && state.members.size > 0) {
             return [...state.members.values()];
         }
         return await this.dedupe(state.memberRequests, ALL_MEMBERS, async () => {
+            const before = new Map(state.members);
             const members = await this.groupApi.getGroupMemberList(groupCode, true);
-            if (this.groups.get(groupCode) === state) {
-                for (const member of members) {
-                    if (!state.members.has(member.uid)) {
-                        state.members.set(member.uid, member);
-                    }
+            if (this.groups.get(groupCode) !== state) {
+                return members;
+            }
+            const refreshed = new Map(members.map((member) => [member.uid, member]));
+            for (const [uid, member] of state.members) {
+                if (before.get(uid) !== member) {
+                    refreshed.set(uid, member);
                 }
             }
-            return members;
+            state.members = refreshed;
+            return [...refreshed.values()];
         });
     }
 
@@ -265,9 +273,14 @@ export class GroupCache {
             return cached;
         }
         const [member] = await this.dedupe(state.memberRequests, uid, async () => {
+            const snapshot = state.members;
             const members = await this.groupApi.getGroupMemberInfo(groupCode, [uid]);
             const [member] = members;
-            if (member !== undefined && this.groups.get(groupCode) === state) {
+            if (
+                member !== undefined &&
+                this.groups.get(groupCode) === state &&
+                state.members === snapshot
+            ) {
                 state.members.set(member.uid, member);
             }
             return members;

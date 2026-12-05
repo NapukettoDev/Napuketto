@@ -3,18 +3,23 @@
  * 入口是 message_seq（Milky ID 模型），经 seqIndex 反查 msgId；
  * get_forwarded_messages 经 seqIndex 转发索引（resId → peer）定位。
  */
-import type { GroupDetailInfo, GroupMember, Peer, RawMessage } from "@napuketto/kernel";
+import type { GroupMember, Peer, RawMessage } from "@napuketto/kernel";
 import { ChatType, errorMessage, kernelError, toCanonicalElements } from "@napuketto/kernel";
 import { z } from "zod";
 import { toUnixSeconds } from "../../internal/domain/raw-message.js";
 import type { MilkyApi } from "../api.js";
 import { type ReceiveTranslateContext, toMessageReceiveEvent } from "../helper/event/translate.js";
-import { toGroupEntity, toGroupMemberEntity } from "../helper/message/entities.js";
+import {
+    groupListToEntity,
+    toGroupEntity,
+    toGroupMemberEntity,
+} from "../helper/message/entities.js";
 import { canonicalToIncomingSegments, incomingForwardSegment } from "../helper/message/segments.js";
 import type {
     GetForwardedMessagesOutput,
     GetHistoryMessagesOutput,
     GetMessageOutput,
+    GroupEntity,
     IncomingForwardedMessage,
     IncomingMessage,
     IncomingSegment,
@@ -31,6 +36,12 @@ export const peerMessageFields = {
 
 /** 历史消息默认条数（规范 default 20）。 */
 const HISTORY_DEFAULT_LIMIT = 20;
+const HISTORY_MAX_LIMIT = 100;
+
+interface HistoryGroupData {
+    group: GroupEntity;
+    members: Map<string, GroupMember>;
+}
 
 /** 消息查询域动作工厂（get_message / get_history_messages / get_forwarded_messages）。 */
 export function createMessageQueryActions(api: MilkyApi): MilkyAction[] {
@@ -63,7 +74,7 @@ export function createMessageQueryActions(api: MilkyApi): MilkyAction[] {
                 message_scene: z.enum(["friend", "group", "temp"]),
                 peer_id: z.number().int().min(10001),
                 start_message_seq: z.number().int().min(0).nullable().optional(),
-                limit: z.number().int().min(0).max(100).nullable().optional(),
+                limit: z.number().int().min(0).max(HISTORY_MAX_LIMIT).nullable().optional(),
             }),
             handle: async (payload: {
                 message_scene: MessageScene;
@@ -72,31 +83,24 @@ export function createMessageQueryActions(api: MilkyApi): MilkyAction[] {
                 limit?: number | null | undefined;
             }): Promise<GetHistoryMessagesOutput> => {
                 const limit = payload.limit ?? HISTORY_DEFAULT_LIMIT;
+                if (limit === 0) {
+                    return { messages: [], next_message_seq: null };
+                }
                 const peer = await api.resolvePeer(payload.message_scene, payload.peer_id);
                 const anchor = await resolveAnchor(api, peer, payload.start_message_seq);
-                const msgs = await api.msgApi.fetchMessages(peer, {
-                    count: limit,
-                    ...(anchor !== undefined ? { msgId: anchor } : {}),
-                });
-                for (const m of msgs) {
-                    api.seqIndex.record(m);
-                }
-                // 群场景实体回填一次（群详情 + 整群成员表），避免逐消息回填
+                const page = await fetchHistoryPage(api, peer, anchor, limit + 1);
+                const delivered = page.slice(0, limit);
+                const next = page[limit];
                 const groupData =
-                    payload.message_scene === "group"
+                    delivered.length > 0 && payload.message_scene === "group"
                         ? await loadGroupData(api, peer.peerUid)
                         : null;
-                // 原生新→旧，规范要求 seq 升序 → 反转
-                const ordered = [...msgs].reverse();
-                const messages = ordered.map((m) =>
-                    translateHistoryMessage(api, m, peer.peerUid, groupData),
-                );
-                const hasMore = msgs.length >= limit;
-                const oldest = ordered[0];
+                delivered.sort((a, b) => Number(a.msgSeq) - Number(b.msgSeq));
                 return {
-                    messages,
-                    next_message_seq:
-                        hasMore && oldest !== undefined ? Number(oldest.msgSeq) : null,
+                    messages: delivered.map((msg) =>
+                        translateHistoryMessage(api, msg, peer.peerUid, groupData),
+                    ),
+                    next_message_seq: next === undefined ? null : Number(next.msgSeq),
                 };
             },
         }),
@@ -146,17 +150,8 @@ async function translateWithEntities(
 ): Promise<IncomingMessage> {
     const ctx: ReceiveTranslateContext = { selfUin: api.self.uin };
     if (scene === "group") {
-        const [detail, member] = await Promise.all([
-            api.groupCache?.getGroupDetail(peer.peerUid).catch((err) => {
-                api.logger?.warn(
-                    {
-                        group: peer.peerUid,
-                        error: errorMessage(err),
-                    },
-                    "milky: 群详情缓存读取失败，实体回填退化",
-                );
-                return undefined;
-            }),
+        const [group, member] = await Promise.all([
+            loadGroupEntity(api, peer.peerUid),
             api.groupCache?.getMember(peer.peerUid, msg.senderUid).catch((err) => {
                 api.logger?.debug(
                     {
@@ -169,7 +164,7 @@ async function translateWithEntities(
                 return undefined;
             }),
         ]);
-        ctx.groupEntity = toGroupEntity(detail, peer.peerUid);
+        ctx.groupEntity = group;
         ctx.groupMemberEntity = toGroupMemberEntity(member, peer.peerUid, msg.senderUin);
     }
     return toMessageReceiveEvent(msg, ctx).data;
@@ -191,36 +186,85 @@ async function resolveAnchor(
     return msgId;
 }
 
-/** 群场景回填数据（详情 + 成员表；缓存未装配返回空数据）。 */
-async function loadGroupData(
+/** 原生可返回短页，也可把游标消息放进响应。 */
+async function fetchHistoryPage(
     api: MilkyApi,
-    groupCode: string,
-): Promise<{ detail: GroupDetailInfo | undefined; members: Map<string, GroupMember> }> {
-    if (api.groupCache === undefined) {
-        return { detail: undefined, members: new Map() };
+    peer: Peer,
+    start: string | undefined,
+    count: number,
+): Promise<RawMessage[]> {
+    const messages = new Map<string, RawMessage>();
+    let cursor = start;
+    while (messages.size < count) {
+        const previousSize = messages.size;
+        const remaining = count - previousSize;
+        const raw = await api.msgApi.fetchMessages(peer, {
+            count: Math.min(remaining + (cursor === undefined ? 0 : 1), HISTORY_MAX_LIMIT),
+            ...(cursor === undefined ? {} : { msgId: cursor }),
+        });
+        if (
+            start !== undefined &&
+            messages.size === 0 &&
+            !raw.some(({ msgId }) => msgId === start)
+        ) {
+            const [anchor] = await api.msgApi.fetchMsgsByMsgId(peer, [start]);
+            if (anchor?.msgId === start) {
+                messages.set(start, anchor);
+            }
+        }
+        const anchor = raw.findIndex(({ msgId }) => msgId === cursor);
+        const offset = cursor === start && messages.size === 0 ? 0 : 1;
+        for (const msg of raw.slice(Math.max(0, anchor + offset))) {
+            if (msg.msgId !== "" && !messages.has(msg.msgId)) {
+                messages.set(msg.msgId, msg);
+                cursor = msg.msgId;
+            }
+        }
+        if (messages.size === previousSize) {
+            break;
+        }
     }
-    const [detail, members] = await Promise.all([
-        api.groupCache.getGroupDetail(groupCode).catch((err) => {
+    const page = [...messages.values()].slice(0, count);
+    for (const msg of page) {
+        api.seqIndex.record(msg);
+    }
+    return page;
+}
+
+async function loadGroupEntity(api: MilkyApi, groupCode: string): Promise<GroupEntity> {
+    try {
+        const detail = await (api.groupCache?.getGroupDetail(groupCode) ??
+            api.groupApi.getGroupInfo(groupCode));
+        return toGroupEntity(detail, groupCode);
+    } catch (err) {
+        api.logger?.debug({ group: groupCode, error: errorMessage(err) }, "milky: 群详情不可用");
+        const summary = await api.groupCache?.getGroup(groupCode).catch((error) => {
             api.logger?.warn(
-                { group: groupCode, error: errorMessage(err) },
-                "milky: 群详情缓存读取失败，历史翻译退化",
+                { group: groupCode, error: errorMessage(error) },
+                "milky: 群列表查询失败",
             );
             return undefined;
-        }),
-        api.groupCache.getMembers(groupCode).catch((err) => {
-            api.logger?.warn(
-                { group: groupCode, error: errorMessage(err) },
-                "milky: 群成员表缓存读取失败，历史翻译退化",
-            );
-            const empty: GroupMember[] = [];
-            return empty;
-        }),
-    ]);
-    const memberByUid = new Map<string, GroupMember>();
-    for (const m of members) {
-        memberByUid.set(m.uid, m);
+        });
+        return summary === undefined
+            ? toGroupEntity(undefined, groupCode)
+            : groupListToEntity(summary);
     }
-    return { detail, members: memberByUid };
+}
+
+async function loadGroupData(api: MilkyApi, groupCode: string): Promise<HistoryGroupData> {
+    const [group, members] = await Promise.all([
+        loadGroupEntity(api, groupCode),
+        (api.groupCache?.getMembers(groupCode) ?? api.groupApi.getGroupMemberList(groupCode)).catch(
+            (err) => {
+                api.logger?.warn(
+                    { group: groupCode, error: errorMessage(err) },
+                    "milky: 群成员列表查询失败",
+                );
+                return [];
+            },
+        ),
+    ]);
+    return { group, members: new Map(members.map((member) => [member.uid, member])) };
 }
 
 /** 单条历史消息 → IncomingMessage（群场景注入实体，fail-soft）。 */
@@ -228,16 +272,11 @@ function translateHistoryMessage(
     api: MilkyApi,
     msg: RawMessage,
     peerUid: string,
-    groupData: {
-        detail: GroupDetailInfo | undefined;
-        members: Map<string, GroupMember>;
-    } | null,
+    groupData: HistoryGroupData | null,
 ): IncomingMessage {
     const ctx: ReceiveTranslateContext = { selfUin: api.self.uin };
     if (groupData !== null) {
-        if (groupData.detail !== undefined) {
-            ctx.groupEntity = toGroupEntity(groupData.detail, peerUid);
-        }
+        ctx.groupEntity = groupData.group;
         const member = groupData.members.get(msg.senderUid);
         if (member !== undefined) {
             ctx.groupMemberEntity = toGroupMemberEntity(member, peerUid, msg.senderUin);

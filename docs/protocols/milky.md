@@ -34,7 +34,7 @@ HTTP 语义与错误码：
 |---|---|---|
 | 成功 | 200 | retcode 0，带 data |
 | 鉴权失败 | 401 | 空 body |
-| API 不存在 | 404 | 空 body（路径/方法不符同） |
+| API 不存在 | 404 | `/api/*` 返回 JSON 失败信封，`retcode` 为 `-404` |
 | Content-Type 非 JSON | 415 | 空 body |
 | 参数解析失败 | 200 | retcode -400 |
 | 未登录 | 200 | retcode -403 |

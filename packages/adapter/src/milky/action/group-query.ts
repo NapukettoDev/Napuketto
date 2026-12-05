@@ -39,7 +39,7 @@ export function createGroupQueryActions(api: MilkyApi): MilkyAction[] {
                 const groupCode = String(payload.group_id);
                 const detail =
                     api.groupCache !== undefined
-                        ? await api.groupCache.getGroupDetail(groupCode)
+                        ? await api.groupCache.getGroupDetail(groupCode, payload.no_cache === true)
                         : await api.groupApi.getGroupInfo(groupCode);
                 return { group: toGroupEntity(detail, groupCode) };
             },
@@ -52,12 +52,11 @@ export function createGroupQueryActions(api: MilkyApi): MilkyAction[] {
                 group_id: number;
                 no_cache?: boolean | null | undefined;
             }): Promise<GetGroupMemberListOutput> => {
-                const members = await membersOf(api, String(payload.group_id));
-                return {
-                    members: members.map((m) =>
-                        toGroupMemberEntity(m, String(payload.group_id), m.uin),
-                    ),
-                };
+                const groupCode = String(payload.group_id);
+                const noCache = payload.no_cache === true;
+                const members = await (api.groupCache?.getMembers(groupCode, noCache) ??
+                    api.groupApi.getGroupMemberList(groupCode, noCache));
+                return { members: members.map((m) => toGroupMemberEntity(m, groupCode, m.uin)) };
             },
         }),
         defineMilkyAction({
@@ -102,14 +101,6 @@ export function createGroupQueryActions(api: MilkyApi): MilkyAction[] {
 }
 
 /** ---------- 内部辅助 ---------- */
-
-/** 成员列表（GroupCache 优先，未装配直查）。 */
-async function membersOf(api: MilkyApi, groupCode: string): Promise<GroupMember[]> {
-    if (api.groupCache !== undefined) {
-        return await api.groupCache.getMembers(groupCode);
-    }
-    return await api.groupApi.getGroupMemberList(groupCode, true);
-}
 
 /** 成员单查（user_id = uin；自身快捷路径 → uinToUid 查缓存/API → 群成员列表按 uin 匹配）。 */
 async function memberOf(

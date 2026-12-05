@@ -169,7 +169,7 @@ export class NapukettoSatoriAdapter extends BaseProtocolAdapter<SatoriConfig> {
             uidToUin: (uids) => this.api.uidToUin(uids),
         });
         // 回填频道类型缓存（收方向已知 chatType）
-        this.api.setChannelType(String(msg.peerUin ?? ""), msg.chatType === 2);
+        this.api.setChannelType(String(msg.peerUin ?? ""), msg.chatType === 2, msg.peerUid);
         this.broadcastContent(content);
     }
 

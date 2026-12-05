@@ -4,6 +4,7 @@
  * 持有 动作面所需 kernel apis + 协议层共享状态（seq 双向映射 / 转发索引 /
  * 版本 / 发送媒体缓存目录）；动作经 Pick 视图取依赖，装配方只构造一次本对象。
  */
+
 import type {
     BuddyReq,
     FlashTransferApi,
@@ -23,6 +24,7 @@ import type {
 } from "@napuketto/kernel";
 import { ChatType, errorMessage, kernelError } from "@napuketto/kernel";
 import type { MediaOutboundPolicy } from "@napuketto/media";
+import adapterPackage from "../../package.json" with { type: "json" };
 import { toUnixSeconds } from "../internal/domain/raw-message.js";
 import { resolveUidToUinBatch, resolveUinToUidBatch } from "../internal/domain/uid-uin.js";
 import { bindLocalMediaRoots } from "../internal/infra/local-media.js";
@@ -54,7 +56,7 @@ export interface MilkyApiOptions {
     groupCache?: GroupCache | undefined;
     /** QQ 客户端版本（get_impl_info.qq_protocol_version；缺省 unknown）。 */
     qqVersion?: string | undefined;
-    /** 协议端版本（get_impl_info.impl_version；缺省 0.1.0）。 */
+    /** 协议端版本（get_impl_info.impl_version；缺省为 @napuketto/adapter 包版本）。 */
     implVersion?: string | undefined;
     /** 发送媒体 http(s)/base64 URI 下载缓存目录（缺省 = 远程媒体发送不可用）。 */
     mediaDir?: string | undefined;
@@ -126,7 +128,7 @@ export class MilkyApi {
         this.self = opts.self;
         this.groupCache = opts.groupCache;
         this.qqVersion = opts.qqVersion ?? "unknown";
-        this.implVersion = opts.implVersion ?? "0.1.0";
+        this.implVersion = opts.implVersion ?? adapterPackage.version;
         this.mediaDir = opts.mediaDir;
         this.logger = opts.logger;
         this.seqIndex = seqIndex;

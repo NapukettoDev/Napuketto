@@ -20,7 +20,6 @@ export type MessageActionDeps = Pick<
     | "selfUin"
     | "uidToUin"
     | "resolvePeer"
-    | "setChannelType"
     | "toCanonicalDeps"
     | "publishLocalAsset"
     | "logger"
@@ -48,7 +47,6 @@ export function createMessageActions(deps: MessageActionDeps): SatoriActionHandl
             handle: async (payload): Promise<Message[]> => {
                 const { channel_id: channelId, content } = payload;
                 const peer = await deps.resolvePeer(channelId);
-                deps.setChannelType(channelId, peer.chatType === 2);
                 const ownedOutputs = new Set<string>();
                 let msgId: string;
                 try {
@@ -92,7 +90,6 @@ export function createMessageActions(deps: MessageActionDeps): SatoriActionHandl
                 if (first === undefined) {
                     throw kernelError("消息不存在", "NOT_FOUND");
                 }
-                deps.setChannelType(channelId, peer.chatType === 2);
                 return toSatoriMessage(first, {
                     selfUin: deps.selfUin,
                     uidToUin: (uids) => deps.uidToUin(uids),
@@ -121,7 +118,6 @@ export function createMessageActions(deps: MessageActionDeps): SatoriActionHandl
                 const peer = await deps.resolvePeer(channelId);
                 const count = Math.min(limit ?? DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT);
                 const page = await fetchBefore(deps.msgApi, peer, next ?? "", count);
-                deps.setChannelType(channelId, peer.chatType === 2);
                 const delivered = page.slice(0, count);
                 const cursor = page.length > count ? delivered.at(-1)?.msgId : undefined;
                 const ordered = order === "desc" ? delivered : delivered.reverse();

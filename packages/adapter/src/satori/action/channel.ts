@@ -2,6 +2,7 @@
  * Satori 频道动作：channel.get / channel.list
  * （channel.create / update / delete / mute：QQ 不支持 → 501，见 registry）
  */
+import { ChatType, errorMessage } from "@napuketto/kernel";
 import { z } from "zod";
 import type { SatoriApi } from "../api/satori-api.js";
 import { toChannelById } from "../helper/index.js";
@@ -9,10 +10,7 @@ import type { Channel, List } from "../types/index.js";
 import { defineSatoriAction, type SatoriActionHandler } from "./base-action.js";
 
 /** 动作依赖（Pick<SatoriApi> 视图）。 */
-export type ChannelActionDeps = Pick<
-    SatoriApi,
-    "groupApi" | "selfUin" | "resolvePeer" | "setChannelType" | "groupCache"
->;
+export type ChannelActionDeps = Pick<SatoriApi, "resolvePeer" | "groupCache" | "logger">;
 
 /** 频道动作工厂（channel.get / channel.list）。 */
 export function createChannelActions(deps: ChannelActionDeps): SatoriActionHandler[] {
@@ -24,14 +22,24 @@ export function createChannelActions(deps: ChannelActionDeps): SatoriActionHandl
             handle: async (payload): Promise<Channel> => {
                 const { channel_id: channelId } = payload;
                 const peer = await deps.resolvePeer(channelId);
-                const isGroup = peer.chatType === 2;
-                deps.setChannelType(channelId, isGroup);
-                if (isGroup) {
-                    // 群聊频道：尝试补群名（缓存优先）
-                    const detail = await deps.groupCache?.getGroupDetail(channelId);
-                    return toChannelById(channelId, true, detail?.groupName);
+                if (peer.chatType !== ChatType.GROUP) {
+                    return toChannelById(channelId, false);
                 }
-                return toChannelById(channelId, false);
+                const group = deps.groupCache
+                    ?.listGroups()
+                    .find(({ groupCode }) => groupCode === channelId);
+                const name =
+                    group?.groupName ??
+                    (
+                        await deps.groupCache?.getGroupDetail(channelId).catch((err) => {
+                            deps.logger?.debug(
+                                { error: errorMessage(err) },
+                                "satori: 群频道名称不可用",
+                            );
+                            return undefined;
+                        })
+                    )?.groupName;
+                return toChannelById(channelId, true, name);
             },
         }),
         defineSatoriAction({

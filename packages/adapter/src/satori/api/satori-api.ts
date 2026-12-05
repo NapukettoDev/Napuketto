@@ -16,7 +16,7 @@ import type {
     MsgApi,
     ProfileApi,
 } from "@napuketto/kernel";
-import { ChatType, errorMessage, type Peer } from "@napuketto/kernel";
+import { ChatType, errorMessage, isKernelError, kernelError, type Peer } from "@napuketto/kernel";
 import type { MediaOutboundPolicy } from "@napuketto/media";
 import { resolveUidToUinBatch, resolveUinToUidBatch } from "../../internal/domain/uid-uin.js";
 import { bindLocalMediaRoots, exportQqMedia } from "../../internal/infra/local-media.js";
@@ -62,10 +62,9 @@ export class SatoriApi {
     readonly logger: AdapterLoggerLike | undefined;
 
     /**
-     * 频道类型缓存：channel_id → isGroup（群聊频道 id 与私聊 uin 无法从数字
-     * 规则区分，需从事件/查询回填——QQ 平台群号与用户 uin 同为数字）。
+     * 群号和私聊 UIN 无法从数字规则区分，需从事件或查询确认归属。
      */
-    private readonly channelTypeCache = new Map<string, boolean>();
+    private readonly channelTypeCache = new Map<string, { isGroup: boolean; uid?: string }>();
 
     private readonly getMediaOutboundPolicy: (() => MediaOutboundPolicy | undefined) | undefined;
 
@@ -107,32 +106,60 @@ export class SatoriApi {
     }
 
     /** 记录频道类型（消息事件翻译时回填：chatType GROUP → true）。 */
-    setChannelType(channelId: string, isGroup: boolean): void {
-        this.channelTypeCache.set(channelId, isGroup);
+    setChannelType(channelId: string, isGroup: boolean, uid?: string): void {
+        const knownUid = isGroup ? undefined : uid || this.channelTypeCache.get(channelId)?.uid;
+        this.channelTypeCache.set(
+            channelId,
+            knownUid === undefined ? { isGroup } : { isGroup, uid: knownUid },
+        );
     }
 
-    /**
-     * 解析 channel_id → Peer（消息动作共用）。
-     * 缓存命中直接取类型；未命中先试群号（getGroupInfo 成功 = 群聊），
-     * 失败按私聊（uin → uid）。
-     */
     async resolvePeer(channelId: string): Promise<Peer> {
         const cached = this.channelTypeCache.get(channelId);
-        if (cached === true) {
+        if (cached?.isGroup === true || this.groupCache?.hasGroup(channelId)) {
             return { chatType: ChatType.GROUP, peerUid: channelId };
         }
-        if (cached === false) {
-            return this.toC2cPeer(channelId);
+        if (cached?.isGroup === false) {
+            return cached.uid === undefined
+                ? this.toC2cPeer(channelId)
+                : { chatType: ChatType.C2C, peerUid: cached.uid };
         }
-        const isGroup = await this.groupApi
-            .getGroupInfo(channelId)
-            .then(() => true)
-            .catch(() => false);
-        this.channelTypeCache.set(channelId, isGroup);
-        if (isGroup) {
+
+        try {
+            await (this.groupCache?.getGroupDetail(channelId) ??
+                this.groupApi.getGroupInfo(channelId));
+        } catch (cause) {
+            return this.resolveAfterGroupDetailFailure(channelId, cause);
+        }
+        this.setChannelType(channelId, true);
+        return { chatType: ChatType.GROUP, peerUid: channelId };
+    }
+
+    private async resolveAfterGroupDetailFailure(channelId: string, cause: unknown): Promise<Peer> {
+        const group = await this.groupCache?.getGroup(channelId).catch((err) => {
+            this.logger?.debug({ error: errorMessage(err) }, "satori: 群列表查询失败");
+            return undefined;
+        });
+        if (group !== undefined || this.channelTypeCache.get(channelId)?.isGroup === true) {
+            this.setChannelType(channelId, true);
             return { chatType: ChatType.GROUP, peerUid: channelId };
         }
-        return this.toC2cPeer(channelId);
+
+        const friends = await this.friendApi.getFriendList();
+        const friend = friends.find(({ uin }) => uin === channelId);
+        if (friend !== undefined) {
+            this.setChannelType(channelId, false, friend.uid);
+            return { chatType: ChatType.C2C, peerUid: friend.uid };
+        }
+        if (isKernelError(cause) && cause.code === "NOT_FOUND") {
+            const uid = (await this.uinToUid([channelId])).get(channelId);
+            if (uid !== undefined) {
+                this.setChannelType(channelId, false, uid);
+                return { chatType: ChatType.C2C, peerUid: uid };
+            }
+            throw cause;
+        }
+        throw kernelError(`无法确认频道 ${channelId} 的类型`, "UNKNOWN", { cause });
     }
 
     /** uin → 私聊 Peer（uin→uid 转换；转换失败原样 uin 兜底）。 */

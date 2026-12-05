@@ -217,24 +217,18 @@ function handleMilkyHttpRequest(
     registry: ActionRegistry<MilkyAction<unknown, unknown>>,
     logger?: MilkyLoggerLike,
 ): void {
-    if (ctx.method !== "POST") {
-        respond(undefined, 404);
-        return;
-    }
-    const match = API_PATH_RE.exec(ctx.path);
-    if (match === null) {
-        respond(undefined, 404);
+    const match = ctx.method === "POST" ? API_PATH_RE.exec(ctx.path) : null;
+    const action = match === null ? undefined : registry.get(match[1] ?? "");
+    if (action === undefined) {
+        const body = ctx.path.startsWith("/api/")
+            ? { status: "failed", retcode: -404, data: null, message: "API not found" }
+            : undefined;
+        respond(body, 404);
         return;
     }
     const contentType = ctx.headers?.["content-type"];
     if (contentType !== undefined && !contentType.toLowerCase().includes("application/json")) {
         respond(undefined, 415);
-        return;
-    }
-    const action = registry.get(match[1] ?? "");
-    if (action === undefined) {
-        // API 不存在：HTTP 404 + 空 body（规范）
-        respond(undefined, 404);
         return;
     }
     action
