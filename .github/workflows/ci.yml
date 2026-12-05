@@ -63,8 +63,48 @@ permissions:
     contents: read
 
 jobs:
+    detect:
+        name: detect (release-only)
+        if: github.event_name != 'pull_request' || github.head_ref != 'changeset-release/main'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        outputs:
+            release-only: ${{ steps.check.outputs.release-only }}
+        steps:
+            - name: Checkout（仅 merge_group 检查变更）
+              if: github.event_name == 'merge_group'
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+
+            - name: 判定是否为纯 release 变更
+              id: check
+              run: |
+                  if [ "${{ github.event_name }}" != "merge_group" ]; then
+                      echo "release-only=false" >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  BASE="${{ github.event.merge_group.base_sha }}"
+                  HEAD="${{ github.event.merge_group.head_sha }}"
+                  SUBJECTS=$(git log --format=%s "$BASE..$HEAD")
+                  FILES=$(git diff --name-only "$BASE..$HEAD")
+                  if [ -z "$SUBJECTS" ] || [ -z "$FILES" ]; then
+                      echo "release-only=false" >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  if echo "$SUBJECTS" | grep -qvE '^chore\(release\): version packages([[:space:]]|$)'; then
+                      echo "release-only=false" >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  if echo "$FILES" | grep -qvE '^(\.changeset/.*\.md|((apps|packages)/[^/]+/)?(CHANGELOG\.md|package\.json)|pnpm-lock\.yaml)$'; then
+                      echo "release-only=false" >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+                  echo "release-only=true" >> "$GITHUB_OUTPUT"
+
     gate:
         name: gate (build / check / test / coverage)
+        needs: detect
         runs-on: ubuntu-24.04
         timeout-minutes: 30
         steps:
@@ -90,23 +130,28 @@ jobs:
             # 开发，而进入发布产物的漏洞必须拦。advisory 数据来自 npm registry，
             # 网络故障时该步骤失败——这是有意的「宁可红灯」选择。
             - name: 生产依赖安全门禁（pnpm audit --prod）
+              if: needs.detect.outputs.release-only != 'true'
               run: pnpm audit --prod --audit-level=high
 
             - name: 全量构建（check 与 test 的前置，见文件头注释）
               run: pnpm -r build
 
             - name: 最低 Node 版本自建宿主（合成 N-API 加载）
+              if: needs.detect.outputs.release-only != 'true'
               run: |
                   cc -shared -fPIC -o "$RUNNER_TEMP/wrapper.node" packages/loader/tests/host/bootstrap/fixtures/wrapper.c
                   HOST_TEST_ADDON="$RUNNER_TEMP/wrapper.node" node --test --test-reporter=dot packages/loader/tests/host/bootstrap/self-host-process.integration.mjs
 
             - name: biome check + tsc --noEmit
+              if: needs.detect.outputs.release-only != 'true'
               run: pnpm check
 
             - name: test（含 lcov 覆盖率产出）
+              if: needs.detect.outputs.release-only != 'true'
               run: pnpm test --coverage
 
             - name: 上传覆盖率到 Codecov
+              if: needs.detect.outputs.release-only != 'true'
               uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
               with:
                   files: coverage/lcov.info
@@ -115,8 +160,14 @@ jobs:
                   # 不阻塞 CI 与 Merge Queue。
                   fail_ci_if_error: false
 
+            - name: 纯 release 最小产物校验（exports）
+              if: needs.detect.outputs.release-only == 'true'
+              run: pnpm vitest run tooling/package-exports.test.ts --reporter=dot
+
     windows:
         name: windows (test)
+        needs: detect
+        if: needs.detect.outputs.release-only != 'true'
         runs-on: windows-latest
         timeout-minutes: 30
         steps:
@@ -148,6 +199,8 @@ jobs:
 
     audit:
         name: audit (fallow 增量门禁)
+        needs: detect
+        if: needs.detect.outputs.release-only != 'true'
         runs-on: ubuntu-24.04
         timeout-minutes: 10
         steps:
