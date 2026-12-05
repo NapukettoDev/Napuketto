@@ -4,8 +4,14 @@
  * 严格解耦：只被协议层（adapter）依赖，kernel 不背媒体依赖。
  */
 
-export type { DecodedWav, DecodeSilkToWavOptions, SilkEncodeOptions } from "./audio.js";
+export type {
+    AudioFormat,
+    DecodedWav,
+    DecodeSilkToWavOptions,
+    SilkEncodeOptions,
+} from "./audio.js";
 export {
+    AUDIO_FORMATS,
     decodeSilkToPcm,
     decodeSilkToWav,
     encodePcmToSilk,
@@ -14,6 +20,7 @@ export {
     MAX_AUDIO_SECONDS,
     SILK_DEFAULT_BIT_RATE,
     SILK_SAMPLE_RATE,
+    transcodeAudio,
 } from "./audio.js";
 export type { DownloadUrlOptions, MediaOutboundPolicy } from "./downloader.js";
 export {

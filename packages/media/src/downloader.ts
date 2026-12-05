@@ -24,6 +24,7 @@ import { dirname } from "node:path";
 import process from "node:process";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { detectFileType } from "./image.js";
 import { createPublicRequest } from "./public-download.js";
 import { MediaError, MediaSizeLimitError } from "./types.js";
 
@@ -38,6 +39,8 @@ export interface DownloadUrlOptions {
     maxBytes?: number | undefined;
     /** 初始源的附加请求头。传输/路由头忽略，跨源重定向清空所有调用者头。 */
     headers?: Record<string, string> | undefined;
+    /** 获取最终媒体后缀，目标路径仍由调用方管理。 */
+    onExtension?: (extension: string) => void;
 }
 
 /** 默认大小上限（30MB）。 */
@@ -65,7 +68,7 @@ const MEDIA_EXTENSIONS = new Map([
     ["image/gif", ".gif"],
     ["image/heic", ".heic"],
     ["image/heif", ".heif"],
-    ["image/jpeg", ".jpeg"],
+    ["image/jpeg", ".jpg"],
     ["image/png", ".png"],
     ["image/svg+xml", ".svg"],
     ["image/tiff", ".tiff"],
@@ -250,14 +253,19 @@ async function requestFollowingRedirects(
     request: DownloadRequest,
     signal: AbortSignal,
     callerHeaders: DownloadUrlOptions["headers"],
-): Promise<DownloadResponse> {
+): Promise<DownloadResponse & { url: string }> {
     let current = assertDownloadUrlSafe(url);
     let headers = initialRequestHeaders(callerHeaders);
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
         signal.throwIfAborted();
         const response = await request(current, signal, headers);
         if (!isRedirect(response.status)) {
-            return response;
+            return {
+                status: response.status,
+                headers: response.headers,
+                body: response.body,
+                url: current.href,
+            };
         }
         // 释放跳转响应 body（未消费的 body 会占住连接）
         await closeBody(response.body);
@@ -382,6 +390,11 @@ async function download(
         if (written === 0) {
             throw new MediaError("下载内容为空");
         }
+        if (options.onExtension !== undefined) {
+            const extension = await resolveDownloadExtension(response, temp, controller.signal);
+            controller.signal.throwIfAborted();
+            options.onExtension(extension);
+        }
         await rename(temp, dest);
         return written;
     } catch (err) {
@@ -391,6 +404,24 @@ async function download(
     } finally {
         clearTimeout(timer);
         await closeBody(body);
+    }
+}
+
+async function resolveDownloadExtension(
+    response: DownloadResponse & { url: string },
+    path: string,
+    signal: AbortSignal,
+): Promise<string> {
+    const contentType = response.headers.get("Content-Type");
+    const extension = inferExtension(contentType, response.url);
+    const type = contentType?.split(";", 1)[0]?.trim().toLowerCase();
+    if (extension !== ".bin" || (type && type !== "application/octet-stream")) return extension;
+    try {
+        const detected = await detectFileType(path, { signal });
+        return MEDIA_EXTENSIONS.get(detected.mime) ?? `.${detected.ext}`;
+    } catch {
+        signal.throwIfAborted();
+        return extension;
     }
 }
 

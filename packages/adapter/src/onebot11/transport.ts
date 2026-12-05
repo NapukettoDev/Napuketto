@@ -14,7 +14,9 @@
 import {
     type EventBroadcaster,
     HttpClient,
+    type HttpRouteContext,
     HttpServer,
+    type Respond,
     type TransportAdapter,
     WsClient,
     WsServer,
@@ -130,6 +132,7 @@ function assembleHttpServers(
             const options: ConstructorParameters<typeof HttpServer>[0] = {
                 host: item.host,
                 port: item.port,
+                allowEmptyBody: true,
             };
             const authorize = createTokenAuthorize(item.token ?? config.token, {
                 allowQueryToken: true,
@@ -139,10 +142,35 @@ function assembleHttpServers(
                 options.authorize = authorize;
             }
             const server = new HttpServer(options);
-            server.onRequest = handleRequest;
+            server.onPathRequest = (ctx, body, respond) =>
+                routeHttpAction(ctx, body, respond, handleRequest);
             servers.push(server);
         }
     }
+}
+
+function routeHttpAction(
+    { method, path, query }: HttpRouteContext,
+    body: unknown,
+    respond: Respond,
+    handleRequest: AssembleOb11TransportsOptions["handleRequest"],
+): void {
+    if (method !== "GET" && method !== "POST") {
+        respond({ error: "method not allowed" }, 405);
+        return;
+    }
+    if (method === "POST" && path === "/") {
+        if (body === undefined) respond({ error: "invalid json body" }, 400);
+        else handleRequest(body, respond);
+        return;
+    }
+    const action = /^\/([^/]+)\/?$/.exec(path)?.[1];
+    if (action === undefined) {
+        respond({ error: "action path not found" }, 404);
+        return;
+    }
+    const params = method === "GET" ? (query ?? new URLSearchParams()) : body;
+    handleRequest({ action, params }, respond);
 }
 
 /** 装配反向 WS server 列表（每实例一个 WsServer，心跳 ping + 鉴权）。 */

@@ -7,8 +7,9 @@
  *
  * 溢出（>2^31-1）后从头分配：优先复用已 release 的槽位（先检查释放池，再线性扫描）。
  */
-import type { Peer } from "@napuketto/kernel";
+import type { Peer, RawMessage } from "@napuketto/kernel";
 import { kernelError } from "@napuketto/kernel";
+import { Ob11MediaIndex } from "./media-index.js";
 
 /** OB11 message_id 上限（int32 max = 0x7FFF_FFFF）。 */
 const INT32_MAX = 0x7f_ff_ff_ff;
@@ -17,6 +18,26 @@ const INT32_MAX = 0x7f_ff_ff_ff;
 const INT32_MIN = 1;
 
 export class MessageUnique {
+    readonly mediaIndex = new Ob11MediaIndex();
+    private readonly seqToMsgId = new Map<string, string>();
+    private readonly msgIdToSeqKey = new Map<string, string>();
+
+    allocMessage(msg: RawMessage): number {
+        const { chatType, peerUid, msgId, msgSeq } = msg;
+        const peer = { chatType, peerUid };
+        if (msgSeq !== "" && msgSeq !== "0") {
+            const key = seqKey(peer, msgSeq);
+            this.seqToMsgId.set(key, msgId);
+            this.msgIdToSeqKey.set(msgId, key);
+        }
+        this.mediaIndex.record(msg);
+        return this.alloc(msgId, peer);
+    }
+
+    getMsgIdBySeq(peer: Peer, seq: string): string | undefined {
+        return this.seqToMsgId.get(seqKey(peer, seq));
+    }
+
     /** NT msgId → OB11 message_id。 */
     private readonly msgIdToInt = new Map<string, number>();
     /** OB11 message_id → NT msgId。 */
@@ -75,6 +96,11 @@ export class MessageUnique {
         this.intToMsgId.delete(id);
         this.msgIdToPeer.delete(msgId);
         this.freed.add(id);
+        const key = this.msgIdToSeqKey.get(msgId);
+        if (key !== undefined) {
+            if (this.seqToMsgId.get(key) === msgId) this.seqToMsgId.delete(key);
+            this.msgIdToSeqKey.delete(msgId);
+        }
     }
 
     /** 取下一个可用 id：优先释放池，否则递增（溢出后线性扫描空洞）。 */
@@ -96,6 +122,10 @@ export class MessageUnique {
         this.cursor += 1;
         return id;
     }
+}
+
+function seqKey({ chatType, peerUid }: Peer, seq: string): string {
+    return JSON.stringify([chatType, peerUid, seq]);
 }
 
 /**

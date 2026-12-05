@@ -1,4 +1,5 @@
-import { stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
     MAX_NORMALIZED_PCM_BYTES,
@@ -24,11 +25,15 @@ import { runSilk, type SilkResult } from "./audio/silk-worker-client.js";
 import { isRiffWave, monoWavPcm, wavHeader } from "./audio/wav-codec.js";
 import {
     checkMediaSignal,
+    FFMPEG_WORK_OPTIONS,
+    LOCAL_MEDIA_INPUT_OPTIONS,
     localMediaPath,
     mediaOutputLimit,
     openMediaInput,
+    publishMediaFile,
     readBoundedMediaFile,
     readMediaPrefix,
+    writeFfmpegOutput,
 } from "./process.js";
 import type {
     AudioInfo,
@@ -106,6 +111,85 @@ export async function decodeSilkToWav(
         signal,
     );
     return { wavPath, durationMs: result.duration };
+}
+
+export const AUDIO_FORMATS = [
+    "mp3",
+    "amr",
+    "wma",
+    "m4a",
+    "spx",
+    "ogg",
+    "wav",
+    "flac",
+    "silk",
+] as const;
+export type AudioFormat = (typeof AUDIO_FORMATS)[number];
+
+const AUDIO_OUTPUT_ARGS = {
+    mp3: ["-c:a", "libmp3lame", "-f", "mp3"],
+    amr: ["-ar", "8000", "-c:a", "libopencore_amrnb", "-f", "amr"],
+    wma: ["-c:a", "wmav2", "-f", "asf"],
+    m4a: ["-c:a", "aac", "-movflags", "+frag_keyframe+empty_moov", "-f", "mp4"],
+    spx: ["-ar", "16000", "-c:a", "libspeex", "-f", "ogg"],
+    ogg: ["-c:a", "libvorbis", "-f", "ogg"],
+    flac: ["-c:a", "flac", "-f", "flac"],
+} satisfies Record<Exclude<AudioFormat, "wav" | "silk">, string[]>;
+
+/** 将本地语音写成指定格式，FFmpeg 输出流受大小和执行时间限制。 */
+export async function transcodeAudio(
+    input: string,
+    outputPath: string,
+    format: AudioFormat,
+    { signal }: MediaOperationOptions = {},
+): Promise<void> {
+    if (format === "silk") {
+        const encoded = await encodePcmToSilk(input, 0, { outputPath, signal });
+        if (encoded === input && input !== outputPath) {
+            const source = await localMediaPath(input, MAX_AUDIO_INPUT_BYTES);
+            const silk = await readBoundedMediaFile(source, MAX_AUDIO_INPUT_BYTES, signal);
+            await publishAudio(input, outputPath, [silk], signal);
+        }
+        return;
+    }
+    const source = await localMediaPath(input, MAX_AUDIO_INPUT_BYTES);
+    const prefix = await readMediaPrefix(source, 10, signal);
+    const pcm =
+        silkHeaderLength(prefix) > 0
+            ? (await decodeAudio(source, SILK_SAMPLE_RATE, signal)).data
+            : await normalizeToPcm(source, dirname(outputPath), MAX_NORMALIZED_PCM_BYTES, signal);
+    const wav = [wavHeader(pcm.byteLength, SILK_SAMPLE_RATE), pcm];
+    if (format === "wav") {
+        await publishAudio(input, outputPath, wav, signal);
+        return;
+    }
+    const partial = join(dirname(outputPath), `.audio-${randomUUID()}.wav`);
+    const encoded = `${partial}.out`;
+    try {
+        await publishMediaFile(partial, wav, signal);
+        await writeFfmpegOutput(
+            [
+                "-nostdin",
+                "-v",
+                "error",
+                ...FFMPEG_WORK_OPTIONS,
+                ...LOCAL_MEDIA_INPUT_OPTIONS,
+                "-i",
+                partial,
+                "-map",
+                "0:a:0",
+                ...AUDIO_OUTPUT_ARGS[format],
+            ],
+            encoded,
+            MAX_AUDIO_INPUT_BYTES,
+            120_000,
+            signal,
+        );
+        checkMediaSignal(signal);
+        await rename(encoded, outputPath);
+    } finally {
+        await Promise.all([rm(partial, { force: true }), rm(encoded, { force: true })]);
+    }
 }
 
 export interface SilkEncodeOptions extends MediaOutputOptions {

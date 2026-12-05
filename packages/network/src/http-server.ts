@@ -151,7 +151,7 @@ export class HttpServer implements TransportAdapter {
                     HTTP_STATUS.unsupportedMediaType,
                 );
             }
-            req = JSON.parse(body);
+            req = body === "" && this.opts.allowEmptyBody === true ? undefined : JSON.parse(body);
         } catch {
             return c.json({ error: "invalid json body" }, HTTP_STATUS.badRequest);
         }
@@ -173,7 +173,12 @@ export class HttpServer implements TransportAdapter {
     ): void {
         if (this.onPathRequest !== undefined) {
             this.onPathRequest(
-                { path: c.req.path, method: c.req.method, headers: reqCtx.headers },
+                {
+                    path: c.req.path,
+                    method: c.req.method,
+                    headers: reqCtx.headers,
+                    query: new URL(reqCtx.url).searchParams,
+                },
                 req,
                 respond,
             );

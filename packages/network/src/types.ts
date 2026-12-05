@@ -73,6 +73,7 @@ export interface TransportAdapter {
  */
 export interface HttpRouteContext {
     path: string;
+    query?: URLSearchParams;
     method: string;
     headers?: Record<string, string | undefined>;
 }
@@ -121,6 +122,8 @@ export const DEFAULT_MAX_PAYLOAD_BYTES: number = 32 * 1024 * 1024;
 
 /** 反向 HTTP server 选项。 */
 export interface HttpServerOptions extends ServerOptions {
+    /** 将空请求体作为 undefined 分发。缺省仍要求有效 JSON。 */
+    allowEmptyBody?: boolean;
     /** 等待普通 JSON 请求 respond 的超时（毫秒），超时回 504；非正数/缺省不启用，不适用于原始流式响应。 */
     timeoutMs?: number | undefined;
     /** 请求体上限（字节，最大 64 MiB）；缺省 DEFAULT_MAX_BODY_BYTES。 */

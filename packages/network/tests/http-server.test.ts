@@ -67,6 +67,24 @@ describe("HttpServer", () => {
         expect(await res.json()).toEqual({ echo: { a: 1 } });
     });
 
+    it("允许空正文时提供路径和解码后的查询参数", async () => {
+        const { base } = await start(
+            (server) => {
+                server.onPathRequest = ({ path, query }, body, respond) => {
+                    respond({ path, values: query?.getAll("value"), empty: body === undefined });
+                };
+            },
+            { allowEmptyBody: true },
+        );
+
+        const response = await fetch(`${base}/path?value=a%2Bb&value=c+d`);
+        expect(await response.json()).toEqual({
+            path: "/path",
+            values: ["a+b", "c d"],
+            empty: true,
+        });
+    });
+
     it("respond 带自定义 status（404）→ 状态码透传、body 保留 JSON", async () => {
         const { base } = await start((server) => {
             server.onRequest = (_req, respond) => {

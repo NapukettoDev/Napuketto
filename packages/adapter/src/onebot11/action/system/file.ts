@@ -11,11 +11,9 @@
 
 import { basename } from "node:path";
 import { kernelError } from "@napuketto/kernel";
-import { inferExtension } from "@napuketto/media";
 import { z } from "zod";
-import { downloadProtocolMedia } from "../../../internal/domain/media.js";
+import { cacheProtocolDownload } from "../../../internal/domain/media.js";
 import { resolveLocalMedia } from "../../../internal/infra/local-media.js";
-import { cacheMediaFile } from "../../../internal/infra/media-cache.js";
 import type { OneBotApi } from "../../api/onebot-api.js";
 import { defineOb11Action, type Ob11Action, resolveTargetPeer } from "../base-action.js";
 
@@ -57,14 +55,12 @@ export function createSystemFileActions(api: OneBotApi): Ob11Action[] {
                         "INVALID_STATE",
                     );
                 }
-                const filePath = await cacheMediaFile(
+                const filePath = await cacheProtocolDownload(
                     cacheDir,
-                    inferExtension(null, payload.url),
-                    async (path) => {
-                        await downloadProtocolMedia(payload.url, path, {
-                            outboundPolicy: api.getMediaOutboundPolicy?.(),
-                            headers: payload.headers,
-                        });
+                    payload.url,
+                    {
+                        outboundPolicy: api.getMediaOutboundPolicy?.(),
+                        headers: payload.headers,
                     },
                     "reference",
                 );
