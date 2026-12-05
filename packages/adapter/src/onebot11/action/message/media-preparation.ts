@@ -6,12 +6,11 @@ import {
     extractVideoFrame,
     getImageSize,
     getVideoInfo,
-    inferExtension,
     MediaSizeLimitError,
 } from "@napuketto/media";
 import { isBase64MediaUri, writeBase64Media } from "../../../internal/domain/base64-media.js";
 import {
-    downloadProtocolMedia,
+    cacheProtocolDownload,
     ensureSilk,
     prepareImageElements,
     prepareVideoThumbnail,
@@ -103,12 +102,10 @@ async function prepareInput(input: string, deps: MediaDeps, ledger: MediaLedger)
             onPrepared: (kind, bytes) => ledger.record(kind, bytes),
         });
     }
-    const path = await cacheMediaFile(MEDIA_TEMP_ROOT, inferExtension(null, input), (target) =>
-        downloadProtocolMedia(input, target, {
-            outboundPolicy: deps.getMediaOutboundPolicy?.(),
-            maxBytes: Math.min(DEFAULT_DOWNLOAD_MAX_BYTES, ledger.remainingBytes),
-        }),
-    );
+    const path = await cacheProtocolDownload(MEDIA_TEMP_ROOT, input, {
+        outboundPolicy: deps.getMediaOutboundPolicy?.(),
+        maxBytes: Math.min(DEFAULT_DOWNLOAD_MAX_BYTES, ledger.remainingBytes),
+    });
     return await ledger.recordFile("downloadedBytes", path);
 }
 

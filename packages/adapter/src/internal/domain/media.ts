@@ -9,7 +9,7 @@
  * 都依赖 @napuketto/media，只发生在 adapter 层；kernel 不 import media（红线），
  * 只接收「文件齐全」的 canonical 元素。
  */
-import { copyFile, mkdtemp, open, rm, stat } from "node:fs/promises";
+import { copyFile, mkdtemp, open, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import type { CanonicalElement } from "@napuketto/kernel";
@@ -30,6 +30,14 @@ import {
 import type { AdapterLoggerLike } from "../infra/log.js";
 import { cacheMediaFile, MEDIA_TEMP_ROOT } from "../infra/media-cache.js";
 
+interface ProtocolDownloadOptions {
+    outboundPolicy?: MediaOutboundPolicy | undefined;
+    headers?: Record<string, string> | undefined;
+    maxBytes?: number | undefined;
+    errorLabel?: string;
+    onExtension?: (extension: string) => void;
+}
+
 const MEDIA_EXTENSION_RE = /^\.[a-zA-Z0-9]+$/;
 
 /** 协议动作默认走公网下载，兼容模式由受信任的装配方显式启用。 */
@@ -41,17 +49,13 @@ export function mediaDownloader(policy: MediaOutboundPolicy | undefined): typeof
 export async function downloadProtocolMedia(
     url: string,
     filePath: string,
-    options: {
-        outboundPolicy?: MediaOutboundPolicy | undefined;
-        headers?: Record<string, string> | undefined;
-        maxBytes?: number | undefined;
-        errorLabel?: string;
-    } = {},
+    options: ProtocolDownloadOptions = {},
 ): Promise<void> {
     try {
         await mediaDownloader(options.outboundPolicy)(url, filePath, {
             headers: options.headers,
             maxBytes: options.maxBytes,
+            ...(options.onExtension === undefined ? {} : { onExtension: options.onExtension }),
         });
     } catch (err) {
         if (options.maxBytes !== undefined && err instanceof MediaSizeLimitError) throw err;
@@ -63,6 +67,33 @@ export async function downloadProtocolMedia(
             },
         );
     }
+}
+
+/** 缓存下载使用最终响应的媒体后缀，原文件和重命名均在同一条目内。 */
+export async function cacheProtocolDownload(
+    root: string,
+    url: string,
+    options: Omit<ProtocolDownloadOptions, "onExtension">,
+    lifetime?: "temporary" | "reference",
+): Promise<string> {
+    return await cacheMediaFile(
+        root,
+        ".bin",
+        async (path) => {
+            let extension = ".bin";
+            await downloadProtocolMedia(url, path, {
+                ...options,
+                onExtension: (value) => {
+                    extension = value;
+                },
+            });
+            if (extension === ".bin") return path;
+            const output = `${path.slice(0, -4)}${extension}`;
+            await rename(path, output);
+            return output;
+        },
+        lifetime,
+    );
 }
 
 /** 读文件头 8 字节（判断 silk 魔数）。 */

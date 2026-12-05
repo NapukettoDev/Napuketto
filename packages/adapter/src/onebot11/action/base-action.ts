@@ -7,7 +7,7 @@
  * isKernelError 统一映射，映射表收拢为本文件 ob11ErrorCodeMap）。
  */
 import { ChatType, kernelError, type Peer, type RawMessage } from "@napuketto/kernel";
-import type { ZodType } from "zod";
+import { ZodObject, type ZodType } from "zod";
 import type { ErrorCodeMap } from "../../framework/index.js";
 import { runAction } from "../../framework/index.js";
 import { withMediaScope } from "../../internal/infra/media-cache.js";
@@ -64,6 +64,25 @@ export const ob11ErrorCodeMap: ErrorCodeMap = {
     UNKNOWN: 999,
 };
 
+function parseQuery(schema: ZodType, query: URLSearchParams): Record<string, unknown> {
+    if (!(schema instanceof ZodObject)) return Object.fromEntries(query);
+    const params: Record<string, unknown> = Object.create(null);
+    for (const [key, field] of Object.entries<ZodType>(schema.shape)) {
+        const value = query.get(key);
+        if (value !== null)
+            params[key] = field.safeParse(value).success ? value : parseQueryValue(value);
+    }
+    return params;
+}
+
+function parseQueryValue(value: string): unknown {
+    try {
+        return JSON.parse(value);
+    } catch {
+        return value;
+    }
+}
+
 /** 声明式动作工厂：闭包依赖 + 统一信封与错误映射。 */
 export function defineOb11Action<TPayload, TReturn>(spec: {
     name: string;
@@ -82,7 +101,7 @@ export function defineOb11Action<TPayload, TReturn>(spec: {
                 errorCodeMap: ob11ErrorCodeMap,
                 invalidRetcode,
             },
-            payload,
+            payload instanceof URLSearchParams ? parseQuery(spec.schema, payload) : payload,
         );
         const result: ActionResult<TReturn> = outcome.ok
             ? { retcode: 0, status: "ok", data: outcome.data, message: "" }

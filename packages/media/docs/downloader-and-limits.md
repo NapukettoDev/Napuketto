@@ -27,6 +27,8 @@ IPv4 含 mapped 地址复用兼容拒绝表后再拒绝环回和私网等特殊�
 - 初始源允许调用者设置普通 GET 请求头（鉴权、自定义 API 头、Origin、Referer）；传输和路由头（`Host`、连接与分帧头、`Proxy-*`、`Sec-*`、`Accept-Encoding`、`Forwarded`、`X-Forwarded-*`）由传输层管理并忽略调用者设置。同源跳转保留已接受的头，跨源时清空，之后即使跳回初始源也不恢复。
 - `inferExtension` 只从显式的媒体 MIME 类型表推断扩展名；未知或畸形类型回退到 URL 最后一个路径段的 1–5 位 ASCII 字母数字扩展名，再回退到 `.bin`。
 
+请求下载扩展名的调用方可从最终响应的媒体类型、URL 路径与有限文件头得到后缀，包括无后缀的图片。语音查询转码复用受限的 SILK 解码和 FFmpeg 音频输出，产物使用调用方指定的目标。
+
 ## 外部媒体进程与资源边界
 
 `MediaOutputOptions.maxOutputBytes` 可收紧视频转码和抽帧的硬上限，写入 FFmpeg 输出时逐块校验。

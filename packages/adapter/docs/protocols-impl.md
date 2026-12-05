@@ -7,6 +7,8 @@
 
 用户规格见 [onebot11.md](../../../docs/protocols/onebot11.md)；源码在 `src/onebot11/`（`action/` 按 message / group / friend / system 拆领域，错误码映射与 `resolveTargetPeer` / `fetchMsgById` 收在 `action/base-action.ts`）。
 
+- **HTTP 动作路由**：`POST /{action}` 读取 JSON 参数，空正文等同空对象。`GET /{action}` 根据动作 schema 解析查询参数。根路径 `POST /` 继续接收 `action`、`params` 与 `echo`。
+- **群历史游标**：省略或传 0 时从最新消息开始。指定游标时优先查同会话的 QQ 消息序号，兼容已登记的 OB11 消息 ID。查询包含锚点，原生单页不足时继续向前读取。
 - **事件与引用解析**：入站 `reply` 优先用有效 NT `msgId` 经 `MessageUnique.alloc` 幂等分配 OB11 `message_id`；缺失时若含有效 `msgSeq`，在实时链路 fail-soft 拉取近段 60 条历史消息按 `msgSeq` 反查；仍无有效 ID 时 `canonicalToSegment` 返回 `null` 跳过（绝不下发 `id: "0"`）。`get_msg` / 历史查询同步幂等分配。
 - **请求与去重**：群请求通过 `flag` 回传通知 `seq` 并附带 `doubt`，审批按指定队列查询（旧调用在两队列查找唯一待审项）。好友申请按 `processInboundBuddyReqs` 过滤已读/自己发起/历史积压，并用 `${friendUid}:${reqTime}` 去重（上限 512，跨 `reloadTransports` 保留）；`comment` 取 `extWords ?? words`。
 - **撤回与精华**：撤回保留灰条原生 ID 与 `seq`，仅同会话已登记原生 ID 复用 OB11 ID（否则 `message_id = 0`）。精华由 kernel `EssenceListSync` 列表 diff 为唯一发射路径，反查 `message_id` 后再次校验任务有效性。

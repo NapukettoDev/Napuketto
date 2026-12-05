@@ -3,6 +3,8 @@
 > 本页说明四协议消息段双向转换管线、`sysmsg` protobuf 解码识别管线，以及 `src/internal/domain/` 跨协议共享原语。
 > 面向 `@napuketto/adapter` 贡献者；`sysmsg` 实测样本见 [evidence/probes.md](./evidence/probes.md)。
 
+OB11 接收方向优先使用原生数字 UIN 或 UID 反查结果。无法还原 QQ 号的单人 `@` 保留为文本。
+
 ## 消息段双向转换管线
 
 | 协议 | 收向（canonical → 协议） | 发向（协议 → canonical） |

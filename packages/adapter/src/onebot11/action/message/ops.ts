@@ -39,10 +39,11 @@ const markGroupMsgAsReadSchema = z.object({
 const setMsgEmojiLikeSchema = z.object({
     message_id: z.union([z.number(), z.string()]),
     /** 表情 ID（如 105 点赞）。 */
-    emoji_id: z.number(),
+    emoji_id: z.union([z.number().int().nonnegative(), z.string().regex(/^\d+$/)]),
     /** 表情类型（默认 1）。 */
     emoji_type: z.number().optional(),
     /** 是否点赞（false 取消）。 */
+    set: z.boolean().optional(),
     like: z.boolean().optional(),
 });
 
@@ -121,7 +122,7 @@ export function createMsgOpsActions(api: OneBotApi): Ob11Action[] {
                     msgSeq: msg.msgSeq,
                     emojiId: String(payload.emoji_id),
                     emojiType: String(payload.emoji_type ?? 1),
-                    like: payload.like ?? true,
+                    like: payload.set ?? payload.like ?? true,
                 });
                 return null;
             },

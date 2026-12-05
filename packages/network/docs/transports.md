@@ -9,6 +9,7 @@
 - `close()` 先停止接受连接，等待 respond 的普通请求以 HTTP 503 结束；同端口 WS 发送 1001 关闭帧。最多等待 250ms 后强断剩余连接（含流式响应、未完成请求体、未完成升级、未配合 WS），释放监听器和 WebSocketServer；重复关闭安全，可再次启动。
 - `timeoutMs > 0` 从普通 JSON 请求进入分发开始计时，超时回 HTTP 504；缺省或非正数不启用。`onRawRequest` 已返回的 Response（含合法 SSE）不适用此超时。
 - 请求体缺省上限为 16 MiB。`bodyLimitBytes` 接受 1 到 67108864 字节范围内的整数，非法值回退到缺省值。普通请求的非空正文声明媒体类型时须使用 `application/json`（允许 `charset=utf-8` 等参数），其他媒体类型回 HTTP 415。缺少该头的请求仍尝试解析 JSON，无正文仍回 HTTP 400。
+- 服务可显式允许空正文透传为 `undefined`，路径路由上下文可读取解析后的查询参数。
 - Node HTTP server 缺省同时允许 128 条连接，收齐请求头限时 10 秒、收齐整个请求限时 60 秒、空闲 keep-alive 限时 5 秒。分别用 `maxConnections`、`headersTimeout`、`requestTimeout`、`keepAliveTimeout` 覆盖（超时单位毫秒，接受 1 到 2147483647 整数，请求头限时最多等于整个请求限时），非法值回退到缺省值。
 - respond 首次有效响应生效；超时、断开、关停或首次响应之后的迟到/重复调用均忽略，不再序列化载荷。同步 handler 异常或响应序列化异常回 HTTP 500；已响应时保持首个结果。超时/关停不取消协议层已开始的业务操作。
 

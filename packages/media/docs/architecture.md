@@ -33,7 +33,7 @@ ADR-011 否决了「媒体工具放进 kernel 或 common utils」：`ffmpeg`（�
 
 | 文件 | 导出 | 职责 |
 | :--- | :--- | :--- |
-| `src/audio.ts` | `encodePcmToSilk`、`decodeSilkToPcm`、`decodeSilkToWav`、`getSilkInfo`、`SILK_SAMPLE_RATE`、`SILK_DEFAULT_BIT_RATE`、`MAX_AUDIO_INPUT_BYTES`、`MAX_AUDIO_SECONDS`、`DecodedWav`、`SilkEncodeOptions`、`DecodeSilkToWavOptions` | SILK 编解码。QQ 语音 silk v3 固定 24000Hz 单声道：单声道 16-bit PCM WAV / 原始 `pcm_s16le` 直接交 `silkr`（默认 48 kbps、complexity 2、关闭 DTX、腾讯头，可通过 `bitRate` 覆盖）；立体声、非 16-bit 或压缩编码先经 `ffmpeg` 归一化为 24000Hz 单声道 `pcm_s16le` 再编码 |
+| `src/audio.ts` | `encodePcmToSilk`、`decodeSilkToPcm`、`decodeSilkToWav`、`getSilkInfo`、`transcodeAudio`、`AUDIO_FORMATS`、`AudioFormat`、`SILK_SAMPLE_RATE`、`SILK_DEFAULT_BIT_RATE`、`MAX_AUDIO_INPUT_BYTES`、`MAX_AUDIO_SECONDS`、`DecodedWav`、`SilkEncodeOptions`、`DecodeSilkToWavOptions` | SILK 编解码。QQ 语音 silk v3 固定 24000Hz 单声道：单声道 16-bit PCM WAV / 原始 `pcm_s16le` 直接交 `silkr`（默认 48 kbps、complexity 2、关闭 DTX、腾讯头，可通过 `bitRate` 覆盖）；立体声、非 16-bit 或压缩编码先经 `ffmpeg` 归一化为 24000Hz 单声道 `pcm_s16le` 再编码 |
 | `src/video.ts` | `transcodeVideo`、`getVideoInfo`、`extractVideoFrame` | 视频转码/缩放/帧率、解析 `ffprobe` JSON 取宽高与时长、抽首帧作缩略图（QQ 视频消息发送必需） |
 | `src/image.ts` | `getImageSize`、`detectFileType` | `image-size` 读缓冲区算宽高；`file-type` 按魔数识别类型（返回 `undefined` → `MediaError`） |
 | `src/downloader.ts` | `downloadUrl`、`downloadPublicUrl`、`inferExtension`、`DEFAULT_DOWNLOAD_MAX_BYTES`、`DownloadUrlOptions`、`MediaOutboundPolicy` | 共享逐跳校验、流式落盘、超时（缺省 15s）、大小上限（缺省 30 MiB）和失败清理。创建目标目录，成功文件由调用方管理 |

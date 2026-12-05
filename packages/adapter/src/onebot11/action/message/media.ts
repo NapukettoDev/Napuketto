@@ -1,24 +1,24 @@
-/**
- * 消息媒体域动作
- *
- * - get_image/get_record：经当前账号的消息 API 取资源，并导出到带租约的缓存。
- * - fetch_ptt_text：经内核拉取语音转文字。
- */
-
+/** 图片和语音只能经当前账号的消息元素定位，再导出受控快照。 */
+import { stat } from "node:fs/promises";
+import { basename, extname } from "node:path";
 import { errorMessage, kernelError, type Peer, type RawElement } from "@napuketto/kernel";
-import { inferExtension } from "@napuketto/media";
+import { AUDIO_FORMATS, type AudioFormat, transcodeAudio } from "@napuketto/media";
 import { z } from "zod";
-import { mediaDownloader } from "../../../internal/domain/media.js";
+import { cacheProtocolDownload } from "../../../internal/domain/media.js";
 import { exportQqMedia } from "../../../internal/infra/local-media.js";
-import { cacheMediaFile } from "../../../internal/infra/media-cache.js";
+import { cacheMediaFile, MEDIA_TEMP_ROOT } from "../../../internal/infra/media-cache.js";
 import type { OneBotApi } from "../../api/onebot-api.js";
+import { type MediaKind, mediaKey, mediaKeys } from "../../helper/media-index.js";
 import { resolveMsgIdAndPeer } from "../../helper/message-unique.js";
 import { defineOb11Action, type Ob11Action } from "../base-action.js";
 
 const getMediaSchema = z.object({
-    /** CQ 码 file 字段或 message_id（简化：message_id 反查）。 */
-    file: z.string().optional(),
+    file: z.string().min(1).optional(),
     message_id: z.union([z.number(), z.string()]).optional(),
+});
+
+const getRecordSchema = getMediaSchema.extend({
+    out_format: z.string().toLowerCase().pipe(z.enum(AUDIO_FORMATS)).optional(),
 });
 
 type GetMediaPayload = z.infer<typeof getMediaSchema>;
@@ -27,7 +27,6 @@ const fetchPttTextSchema = z.object({
     message_id: z.union([z.number(), z.string()]),
 });
 
-/** 媒体信息返回。 */
 export interface MediaInfoResult {
     file?: string;
     url?: string;
@@ -36,181 +35,166 @@ export interface MediaInfoResult {
     base64?: string;
 }
 
-/** 媒体动作依赖（OneBotApi 视图）。 */
-export type GetMediaDeps = Pick<
-    OneBotApi,
-    "msgApi" | "messageUnique" | "cacheDir" | "mediaBaseDir" | "logger" | "getMediaOutboundPolicy"
->;
-
-/** 图片主动下载（picUrl → cacheDir/media/<uuid>.<ext>；无 cacheDir/url 返回 null）。 */
-async function downloadImageToCache(
-    url: string,
-    deps: Pick<GetMediaDeps, "cacheDir" | "logger" | "getMediaOutboundPolicy">,
-): Promise<string | null> {
-    const cacheDir = deps.cacheDir;
-    if (cacheDir === undefined || cacheDir === "") {
-        return null;
-    }
-    try {
-        return await cacheMediaFile(
-            cacheDir,
-            inferExtension(null, url),
-            async (dest) => {
-                await mediaDownloader(deps.getMediaOutboundPolicy?.())(url, dest);
-            },
-            "reference",
-        );
-    } catch (err) {
-        // 下载失败退原始 url（QQ 端自行拉取；warn 留痕）
-        deps.logger?.warn(
-            { error: errorMessage(err) },
-            "ob11: 图片主动下载失败，get_image 退原始 url",
-        );
-        return null;
-    }
+interface LocatedMedia {
+    msgId: string;
+    peer: Peer;
+    element: RawElement;
+    firstOfKind: boolean;
 }
 
-/**
- * 反查消息并提取媒体元素路径。
- * 返回 null = 消息不存在；extract 返回 undefined = 无匹配元素。
- */
-async function resolveMedia(
-    id: number | string,
-    label: string,
-    deps: GetMediaDeps,
-    extract: (element: RawElement) => Promise<MediaInfoResult | undefined>,
-): Promise<MediaInfoResult> {
-    const { msgId, peer } = resolveMsgIdAndPeer(id, deps.messageUnique);
-    const msgs = await deps.msgApi.fetchMsgsByMsgId(peer, [msgId]);
-    const [first] = msgs;
-    if (first === undefined) {
-        throw kernelError(`消息 ${id} 不存在或已被撤回`, "NOT_FOUND");
+async function locateMedia(
+    payload: GetMediaPayload,
+    kind: MediaKind,
+    api: OneBotApi,
+): Promise<LocatedMedia> {
+    const { file, message_id } = payload;
+    if (file === undefined && message_id === undefined) {
+        throw kernelError("需要 message_id 或 file", "INVALID_PARAM");
     }
-    for (const el of first.elements) {
-        const found = await extract(el);
-        if (found !== undefined) {
-            return found;
+
+    const match =
+        message_id === undefined && file !== undefined
+            ? api.messageUnique.mediaIndex.find(kind, file)
+            : undefined;
+    const legacyId = message_id ?? (file !== undefined && /^\d+$/.test(file) ? file : undefined);
+    const message =
+        match ??
+        (legacyId === undefined ? undefined : resolveMsgIdAndPeer(legacyId, api.messageUnique));
+    if (message === undefined) throw kernelError("找不到文件对应的媒体消息", "NOT_FOUND");
+
+    const { msgId, peer } = message;
+    const [msg] = await api.msgApi.fetchMsgsByMsgId(peer, [msgId]);
+    const elements = msg?.elements.filter((item) =>
+        kind === "image" ? item.picElement != null : item.pttElement != null,
+    );
+    const element = elements?.find((item) => {
+        if (match === undefined || file === undefined) return true;
+        if (match.elementId !== undefined) return item.elementId === match.elementId;
+        return mediaKeys(kind, item).includes(mediaKey(file));
+    });
+    if (element === undefined) throw kernelError("消息中未找到对应媒体", "NOT_FOUND");
+    return { msgId, peer, element, firstOfKind: element === elements?.[0] };
+}
+
+async function getImage(payload: GetMediaPayload, api: OneBotApi): Promise<MediaInfoResult> {
+    const { element } = await locateMedia(payload, "image", api);
+    const pic = element.picElement;
+    if (pic == null) throw kernelError("消息不包含图片", "NOT_FOUND");
+
+    const result: MediaInfoResult = {
+        ...(pic.fileSize != null ? { file_size: pic.fileSize } : {}),
+        ...(pic.fileName != null ? { file_name: pic.fileName } : {}),
+        ...(pic.picUrl ? { url: pic.picUrl } : {}),
+    };
+    for (const source of [pic.sourcePath, pic.picPath]) {
+        if (!source) continue;
+        const local = await exportQqMedia(source, api.mediaBaseDir, api.cacheDir);
+        if (local !== undefined) return { ...result, file: local };
+    }
+    if (result.url && api.cacheDir) {
+        try {
+            result.file = await cacheProtocolDownload(
+                api.cacheDir,
+                result.url,
+                {
+                    outboundPolicy: api.getMediaOutboundPolicy?.(),
+                },
+                "reference",
+            );
+        } catch (err) {
+            api.logger?.warn({ error: errorMessage(err) }, "ob11: 图片主动下载失败，返回原始 URL");
         }
     }
-    throw kernelError(`消息 ${id} 不包含${label}`, "NOT_FOUND");
+    return result;
 }
 
-/** 取 id 参数（message_id 优先，file 兜底）。 */
-function takeId(payload: GetMediaPayload, actionName: string): number | string {
-    const id = payload.message_id ?? payload.file;
-    if (id === undefined) {
-        throw kernelError(`${actionName} 需要 message_id 或 file`, "INVALID_PARAM");
-    }
-    return id;
-}
-
-/** 提取 pic 元素 → 媒体信息（url / 本地 file / 元数据；非 pic 元素返回 undefined）。 */
-async function extractPicElement(
-    el: RawElement,
-    deps: GetMediaDeps,
-): Promise<MediaInfoResult | undefined> {
-    const pic = el.picElement;
-    if (pic == null) {
-        return undefined;
-    }
-    const out: MediaInfoResult = {};
-    if (pic.fileSize != null) {
-        out.file_size = pic.fileSize;
-    }
-    if (pic.fileName != null) {
-        out.file_name = pic.fileName;
-    }
-    if (pic.picUrl != null) {
-        out.url = pic.picUrl;
-    }
-    const rel = pic.sourcePath || pic.picPath;
-    if (rel != null) {
-        const local = await exportQqMedia(rel, deps.mediaBaseDir, deps.cacheDir);
-        if (local !== undefined) {
-            out.file = local;
-        }
-    }
-    return out;
-}
-
-/** 原生下载语音 → 元素回查本地路径；下载失败/未命中 null（warn 留痕，不抛错）。 */
 async function downloadPttFallback(
     msgId: string,
     peer: Peer,
-    id: number | string,
-    deps: GetMediaDeps,
-): Promise<MediaInfoResult | null> {
+    api: OneBotApi,
+): Promise<MediaInfoResult | undefined> {
     try {
-        const downloaded = await deps.msgApi.downloadPtt(msgId, peer);
-        const rel = downloaded.filePath;
-        if (rel != null && rel !== "") {
-            const localAfter = await exportQqMedia(rel, deps.mediaBaseDir, deps.cacheDir);
-            if (localAfter !== undefined) {
-                return {
-                    ...(downloaded.fileSize != null ? { file_size: downloaded.fileSize } : {}),
-                    ...(downloaded.fileName != null ? { file_name: downloaded.fileName } : {}),
-                    file: localAfter,
-                };
-            }
-        }
+        const downloaded = await api.msgApi.downloadPtt(msgId, peer);
+        const info = await recordInfo(downloaded, api);
+        return info.file === undefined ? undefined : info;
     } catch (err) {
-        deps.logger?.warn(
-            { message_id: id, error: errorMessage(err) },
+        api.logger?.warn(
+            { msgId, error: errorMessage(err) },
             "ob11: 语音原生下载失败，get_record 回退元数据",
         );
+        return undefined;
     }
-    return null;
 }
 
-/** 消息媒体域动作工厂（get_image / get_record / fetch_ptt_text）。 */
+interface RecordSource {
+    filePath?: string | null;
+    fileSize?: string | null;
+    fileName?: string | null;
+}
+
+async function recordInfo(ptt: RecordSource, api: OneBotApi): Promise<MediaInfoResult> {
+    const local =
+        ptt.filePath && (await exportQqMedia(ptt.filePath, api.mediaBaseDir, api.cacheDir));
+    return {
+        ...(ptt.fileSize != null ? { file_size: ptt.fileSize } : {}),
+        ...(ptt.fileName != null ? { file_name: ptt.fileName } : {}),
+        ...(local ? { file: local } : {}),
+    };
+}
+
+async function formatRecord(
+    info: MediaInfoResult,
+    format: AudioFormat,
+    api: OneBotApi,
+): Promise<MediaInfoResult> {
+    const source = info.file;
+    if (source === undefined) throw kernelError("语音文件不可用", "NOT_FOUND");
+    if (extname(source).toLowerCase() === `.${format}`) return info;
+    let output: string;
+    try {
+        output = await cacheMediaFile(
+            api.cacheDir || MEDIA_TEMP_ROOT,
+            `.${format}`,
+            (path) => transcodeAudio(source, path, format),
+            "reference",
+        );
+    } catch (err) {
+        throw kernelError(`语音转码失败: ${errorMessage(err)}`, "SEND_FAILED", { cause: err });
+    }
+    return {
+        file: output,
+        file_name: basename(output),
+        file_size: String((await stat(output)).size),
+    };
+}
+
 export function createMediaActions(api: OneBotApi): Ob11Action[] {
     return [
         defineOb11Action({
             name: "get_image",
             schema: getMediaSchema,
-            handle: async (payload): Promise<MediaInfoResult> => {
-                const id = takeId(payload, "get_image");
-                const base = await resolveMedia(id, "图片", api, (el) =>
-                    extractPicElement(el, api),
-                );
-                // 本地未命中且有 URL → 主动下载到缓存目录
-                if (base.file === undefined && base.url !== undefined) {
-                    const downloaded = await downloadImageToCache(base.url, api);
-                    if (downloaded !== null) {
-                        base.file = downloaded;
-                    }
-                }
-                return base;
-            },
+            handle: (payload) => getImage(payload, api),
         }),
         defineOb11Action({
             name: "get_record",
-            schema: getMediaSchema,
+            schema: getRecordSchema,
             handle: async (payload): Promise<MediaInfoResult> => {
-                const id = takeId(payload, "get_record");
-                const { msgId, peer } = resolveMsgIdAndPeer(id, api.messageUnique);
-                const msgs = await api.msgApi.fetchMsgsByMsgId(peer, [msgId]);
-                const [first] = msgs;
-                if (first === undefined) {
-                    throw kernelError(`消息 ${id} 不存在或已被撤回`, "NOT_FOUND");
+                const { msgId, peer, element, firstOfKind } = await locateMedia(
+                    payload,
+                    "record",
+                    api,
+                );
+                const ptt = element.pttElement;
+                if (ptt == null) throw kernelError("消息不包含语音", "NOT_FOUND");
+
+                let info = await recordInfo(ptt, api);
+                // 原生下载以消息为单位。含多段语音时保留所选元素，避免下载并返回另一段。
+                if (info.file === undefined && firstOfKind) {
+                    info = (await downloadPttFallback(msgId, peer, api)) ?? info;
                 }
-                const el = first.elements.find((e) => e.pttElement != null);
-                const ptt = el?.pttElement;
-                const filePath = ptt?.filePath;
-                if (ptt == null || filePath == null) {
-                    throw kernelError(`消息 ${id} 不包含语音`, "NOT_FOUND");
-                }
-                const meta = (): MediaInfoResult => ({
-                    ...(ptt.fileSize != null ? { file_size: ptt.fileSize } : {}),
-                    ...(ptt.fileName != null ? { file_name: ptt.fileName } : {}),
-                });
-                const local = await exportQqMedia(filePath, api.mediaBaseDir, api.cacheDir);
-                if (local !== undefined) {
-                    return { ...meta(), file: local };
-                }
-                // 本地未命中 → 原生下载 + 元素回查；失败回退元数据
-                const downloaded = await downloadPttFallback(msgId, peer, id, api);
-                return downloaded ?? meta();
+                return payload.out_format === undefined
+                    ? info
+                    : await formatRecord(info, payload.out_format, api);
             },
         }),
         defineOb11Action({

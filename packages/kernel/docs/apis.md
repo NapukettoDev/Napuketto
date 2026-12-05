@@ -3,6 +3,8 @@
 > 本页说明 `src/apis/` 业务 API 分层、`KernelError` 统一错误语义、发消息确认、表态与群请求身份约束。
 > 面向 `@napuketto/kernel` 及 `@napuketto/adapter` 贡献者；源码位置 `packages/kernel/src/apis/`。
 
+消息编解码的 canonical `at` 可同时携带 NT UID 与原生数字 UIN，供发送及协议层读取。
+
 ## 业务 API 与错误语义
 
 `src/apis/` 按子域分组（`msg/`、`group/`、`social/`），顶层为 `index.ts`、`result.ts` 与拆平后的媒体 / Web 模块（`rich-media.ts`、`flash-transfer.ts`、`regular-file.ts`、`ticket.ts`、`web.ts`），共 11 个 Api 类（msg / group / friend / group-notify / richmedia / profile（含 `ProfileLikeApi`）/ recent-contact / ticket / web / flash-transfer）+ `stranger-info` 纯映射。

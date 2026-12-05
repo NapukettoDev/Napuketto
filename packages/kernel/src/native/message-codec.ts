@@ -100,7 +100,14 @@ function textToCanonical(textEl: TextElement | null | undefined): CanonicalEleme
         if (target !== undefined) {
             // at 段补 display（显示名）：QQ 的 content 通常是 "@昵称"，剥掉 @ 作 display，
             // 供 OB11 at 段 name / 日志渲染使用。
-            const base = { type: "at" as const, target };
+            const uin = textEl.atUid;
+            const base = {
+                type: "at" as const,
+                target,
+                ...(uin && uin !== target && uin !== AT_TARGET_ZERO && NUMERIC_UIN_RE.test(uin)
+                    ? { uin }
+                    : {}),
+            };
             const display = content.startsWith("@") ? content.slice(1) : content;
             if (display === "") {
                 return base;
@@ -418,7 +425,7 @@ export function toSendElements(elements: CanonicalElement[]): SendMessageElement
                         textElement: {
                             content: atContent(el.display, "@"),
                             atType: AtType.ONE,
-                            atUid: isNumericUin ? target : "",
+                            atUid: isNumericUin ? target : (el.uin ?? ""),
                             atNtUid: isNumericUin ? "" : target,
                         },
                     });
