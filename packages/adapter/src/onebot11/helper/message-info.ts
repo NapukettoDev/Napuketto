@@ -29,11 +29,10 @@ export function toOb11MessageInfo(
     if (msg.chatType === ChatType.GROUP) {
         messageType = "group";
     }
+    const seq = Number(msg.msgSeq);
     const info: OB11MessageInfo = {
-        message_id: unique.alloc(msg.msgId, {
-            chatType: msg.chatType,
-            peerUid: msg.peerUid,
-        }),
+        message_id: unique.allocMessage(msg),
+        ...(Number.isSafeInteger(seq) && seq > 0 ? { message_seq: seq } : {}),
         message_type: messageType,
         sender: {
             user_id: Number(msg.senderUin),

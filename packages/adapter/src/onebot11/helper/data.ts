@@ -13,6 +13,7 @@
 
 import type { CanonicalElement } from "@napuketto/kernel";
 import { kernelError } from "@napuketto/kernel";
+import { NUMERIC_RE } from "../../internal/domain/uid-uin.js";
 import type { OB11MessageSegment } from "../types/index.js";
 import {
     canonicalToSegment,
@@ -84,7 +85,12 @@ export function collectReceiveNeeds(elements: CanonicalElement[]): {
     const replyMsgIds = new Set<string>();
     const replyMsgSeqs = new Set<string>();
     for (const el of elements) {
-        if (el.type === "at" && el.target !== "all") {
+        if (
+            el.type === "at" &&
+            el.target !== "all" &&
+            el.uin === undefined &&
+            !NUMERIC_RE.test(el.target)
+        ) {
             atUids.add(el.target);
         } else if (el.type === "reply") {
             if (isValidReplyRef(el.messageId)) {
@@ -130,24 +136,21 @@ function applyReceiveReply(
 
 /**
  * canonical 元素数组 → 应用接收方向 ID 转换（at uid→uin、reply NT msgId/seq→OB11 id）。
- * 转换失败的 at 原样保留；无法解析的 reply 置空串由 canonicalToSegment 跳过，不透传 `"0"`。
+ * 无法解析的 at 按文本保留显示内容，无法解析的 reply 由 canonicalToSegment 跳过。
  */
 export function applyReceiveContext(
     elements: CanonicalElement[],
     ctx: ReceiveTranslateContext,
 ): CanonicalElement[] {
-    if (
-        ctx.uidToUin === undefined &&
-        ctx.msgIdToOb11Id === undefined &&
-        ctx.replySeqToOb11Id === undefined
-    ) {
-        return elements;
-    }
     const out: CanonicalElement[] = [];
     for (const el of elements) {
         if (el.type === "at" && el.target !== "all") {
-            const uin = ctx.uidToUin?.get(el.target);
-            out.push(uin !== undefined ? { ...el, target: uin } : el);
+            const uin = el.uin ?? ctx.uidToUin?.get(el.target) ?? recoverAtUin(el.target);
+            out.push(
+                uin !== undefined && uin !== "0" && NUMERIC_RE.test(uin)
+                    ? { ...el, target: uin }
+                    : { type: "text", text: `@${el.display ?? ""}` },
+            );
             continue;
         }
         if (el.type === "reply") {
@@ -157,6 +160,12 @@ export function applyReceiveContext(
         out.push(el);
     }
     return out;
+}
+
+function recoverAtUin(target: string): string | undefined {
+    if (NUMERIC_RE.test(target)) return target;
+    // QQNT can return a placeholder NT UID followed by the original UIN.
+    return /^u_[a-zA-Z0-9*_-]+_(\d+)$/.exec(target)?.[1];
 }
 
 /**
@@ -182,7 +191,9 @@ function translateAtElement(
         return el;
     }
     const uid = ctx.uinToUid?.get(el.target);
-    return uid !== undefined ? { ...el, target: uid } : el;
+    return uid !== undefined && NUMERIC_RE.test(el.target)
+        ? { ...el, target: uid, uin: el.target }
+        : el;
 }
 
 /** reply 段：OB11 message_id → NT msgId（反查不到原样透传）。 */

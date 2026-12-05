@@ -7,7 +7,7 @@
 /** 协议无关的规范消息元素。 */
 export type CanonicalElement =
     | { type: "text"; text: string }
-    | { type: "at"; target: string; display?: string }
+    | { type: "at"; target: string; uin?: string; display?: string }
     | {
           type: "image";
           path: string;

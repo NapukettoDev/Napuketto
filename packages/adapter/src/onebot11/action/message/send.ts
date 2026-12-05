@@ -23,22 +23,22 @@ import { defineOb11Action, type Ob11Action, resolveTargetPeer } from "../base-ac
 import { MAX_MESSAGE_SEGMENTS } from "../limits.js";
 import { prepareOb11MessageMedia } from "./media-preparation.js";
 
+const sendMsgBodyFields = {
+    message: z.union([
+        z.string().refine((value) => value.trim().length > 0, "消息不能为空"),
+        z.array(z.unknown()).min(1).max(MAX_MESSAGE_SEGMENTS),
+    ]),
+    auto_escape: z.boolean().optional(),
+} as const;
+
 const sendMsgSchema = z.object({
     message_type: z.enum(["group", "private"]).optional(),
     user_id: z.number().optional(),
     group_id: z.number().optional(),
-    // 上界见 action/limits.ts：第三方可直接 POST 本动作，数组必须限长
-    message: z.union([z.string(), z.array(z.unknown()).max(MAX_MESSAGE_SEGMENTS)]),
-    auto_escape: z.boolean().optional(),
+    ...sendMsgBodyFields,
 });
 
 type SendMsgPayload = z.infer<typeof sendMsgSchema>;
-
-/** send_private / send_group 共用的消息与转义字段（上界见 action/limits.ts）。 */
-const sendMsgBodyFields = {
-    message: z.union([z.string(), z.array(z.unknown()).max(MAX_MESSAGE_SEGMENTS)]),
-    auto_escape: z.boolean().optional(),
-} as const;
 
 const sendPrivateMsgSchema = z.object({ user_id: z.number(), ...sendMsgBodyFields });
 

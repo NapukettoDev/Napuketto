@@ -98,8 +98,8 @@ it.each([
     });
     expect(fetchMessages).not.toHaveBeenCalled();
     expect(await action(name).handle({ ...params, count: 100 })).toMatchObject({
-        status: "failed",
-        retcode: 102,
+        status: "ok",
+        data: { messages: [] },
     });
     expect(fetchMessages.mock.calls[0]?.[1]).toEqual({ count: 100 });
 });

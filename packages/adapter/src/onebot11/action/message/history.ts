@@ -6,7 +6,14 @@
  *   拉取历史消息 → at uid 批量转换 → OB11 消息信息数组（共享 fetchAndTranslateHistory）
  */
 
-import { ChatType, errorMessage, kernelError, toCanonicalElements } from "@napuketto/kernel";
+import {
+    ChatType,
+    errorMessage,
+    kernelError,
+    type Peer,
+    type RawMessage,
+    toCanonicalElements,
+} from "@napuketto/kernel";
 import { z } from "zod";
 import type { OneBotApi } from "../../api/onebot-api.js";
 import {
@@ -41,20 +48,64 @@ const msgHistoryParamsSchema = {
     reverseOrder: z.boolean().optional(),
 } as const;
 
-/** 解析 message_seq → 起始 msgId（int32 经 MessageUnique 反查，否则原样透传）。 */
-function resolveStartMsgId(
-    messageSeq: number | string | undefined,
-    messageUnique: MsgHistoryDeps["messageUnique"],
-): string | undefined {
-    if (messageSeq === undefined) {
-        return undefined;
+const HISTORY_LOOKUP_LIMIT = 100;
+
+async function findHistoryAnchor(peer: Peer, seq: string, deps: MsgHistoryDeps): Promise<string> {
+    const { messageUnique, msgApi } = deps;
+    const indexed = messageUnique.getMsgIdBySeq(peer, seq);
+    if (indexed !== undefined) return indexed;
+
+    const recent = await readHistoryPage(peer, HISTORY_LOOKUP_LIMIT, msgApi);
+    const match = recent.find((msg) => msg.msgSeq === seq || msg.msgId === seq);
+    if (match !== undefined) return match.msgId;
+
+    const msgId = messageUnique.getMsgId(Number(seq));
+    const messagePeer = msgId === undefined ? undefined : messageUnique.getPeer(msgId);
+    if (
+        msgId !== undefined &&
+        messagePeer?.chatType === peer.chatType &&
+        messagePeer.peerUid === peer.peerUid
+    ) {
+        return msgId;
     }
-    const raw = String(messageSeq);
-    const shortId = Number(raw);
-    if (Number.isFinite(shortId)) {
-        return messageUnique.getMsgId(shortId) ?? raw;
+    // 早期客户端也会用原生 msgId 当作游标。
+    const [raw] = await msgApi.fetchMsgsByMsgId(peer, [seq]);
+    if (raw !== undefined) return raw.msgId;
+    throw kernelError(`消息 ${seq} 不存在`, "NOT_FOUND");
+}
+
+async function readHistoryPage(
+    peer: Peer,
+    count: number,
+    msgApi: MsgHistoryDeps["msgApi"],
+    anchor?: string,
+): Promise<RawMessage[]> {
+    const messages: RawMessage[] =
+        anchor === undefined ? [] : await msgApi.fetchMsgsByMsgId(peer, [anchor]);
+    const seen = new Set(messages.map((msg) => msg.msgId));
+    let cursor = anchor;
+    while (messages.length < count) {
+        const page = await msgApi.fetchMessages(peer, {
+            // 部分原生响应可能包含游标本身。
+            count: Math.min(
+                count - messages.length + Number(cursor !== undefined),
+                HISTORY_LOOKUP_LIMIT,
+            ),
+            ...(cursor === undefined ? {} : { msgId: cursor }),
+        });
+        const anchorIndex = page.findIndex(({ msgId }) => msgId === cursor);
+        const older = page
+            .slice(anchorIndex + 1)
+            .filter(({ msgId }) => !seen.has(msgId) && msgId !== cursor);
+        if (older.length === 0) break;
+        for (const msg of older) {
+            if (seen.has(msg.msgId)) continue;
+            seen.add(msg.msgId);
+            messages.push(msg);
+        }
+        cursor = messages.at(-1)?.msgId;
     }
-    return raw;
+    return messages.slice(0, count);
 }
 
 /**
@@ -63,20 +114,15 @@ function resolveStartMsgId(
  * 群聊另取发送者角色表（GroupCache 一次整表读取，失败回退缺省 member）。
  */
 async function fetchAndTranslateHistory(
-    peer: { chatType: ChatType; peerUid: string },
+    peer: Peer,
     messageSeq: number | string | undefined,
     count: number,
     deps: MsgHistoryDeps,
 ): Promise<{ messages: OB11MessageInfo[] }> {
-    const startMsgId = resolveStartMsgId(messageSeq, deps.messageUnique);
-    const opts: { count: number; msgId?: string } = { count };
-    if (startMsgId !== undefined) {
-        opts.msgId = startMsgId;
-    }
-    const msgs = await deps.msgApi.fetchMessages(peer, opts);
-    if (msgs.length === 0) {
-        throw kernelError(`消息 ${messageSeq ?? "0"} 不存在`, "NOT_FOUND");
-    }
+    if (count === 0) return { messages: [] };
+    const seq = messageSeq === undefined ? "0" : String(messageSeq);
+    const anchor = seq === "0" || seq === "" ? undefined : await findHistoryAnchor(peer, seq, deps);
+    const msgs = await readHistoryPage(peer, count, deps.msgApi, anchor);
     // 收集全部消息 at uid → 一次批量 uidToUin；有效 reply msgId 幂等登记，
     // 仅有 msgSeq 的 reply 在本批历史内反查并登记。
     const atUids = new Set<string>();
@@ -113,10 +159,9 @@ async function fetchAndTranslateHistory(
         try {
             uidToUin = await deps.uidToUin([...atUids]);
         } catch (err) {
-            // uid 解析失败：at 原样（uid），warn 留痕
             deps.logger?.warn(
                 { count: atUids.size, error: errorMessage(err) },
-                "ob11: 历史消息 at uid→uin 失败，at 原样",
+                "ob11: 历史消息 at uid→uin 失败",
             );
         }
     }
@@ -174,13 +219,12 @@ export function createHistoryActions(api: OneBotApi): Ob11Action[] {
                     try {
                         uidToUin = await api.uidToUin(atUids);
                     } catch (err) {
-                        // uid 解析失败：at 原样（uid），warn 留痕
                         api.logger?.warn(
                             {
                                 count: atUids.length,
                                 error: errorMessage(err),
                             },
-                            "ob11: get_msg at uid→uin 失败，at 原样",
+                            "ob11: get_msg at uid→uin 失败",
                         );
                     }
                 }

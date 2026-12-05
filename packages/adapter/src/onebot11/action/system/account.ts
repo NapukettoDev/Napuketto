@@ -11,12 +11,10 @@
  */
 
 import { kernelError, TicketApi } from "@napuketto/kernel";
-import { inferExtension } from "@napuketto/media";
 import { z } from "zod";
-import { downloadProtocolMedia } from "../../../internal/domain/media.js";
+import { cacheProtocolDownload } from "../../../internal/domain/media.js";
 import { assertTicketAccount, qqTicketDomain } from "../../../internal/domain/ticket-domain.js";
 import { resolveLocalMedia } from "../../../internal/infra/local-media.js";
-import { cacheMediaFile } from "../../../internal/infra/media-cache.js";
 import type { OneBotApi } from "../../api/onebot-api.js";
 import { defineOb11Action, type Ob11Action } from "../base-action.js";
 
@@ -68,11 +66,9 @@ async function downloadAvatarToCache(url: string, api: OneBotApi): Promise<strin
     if (cacheDir === undefined || cacheDir === "") {
         throw kernelError("set_qq_avatar 处理 URL 需要缓存目录（装配方未注入）", "INVALID_STATE");
     }
-    return await cacheMediaFile(cacheDir, inferExtension(null, url), async (path) => {
-        await downloadProtocolMedia(url, path, {
-            outboundPolicy: api.getMediaOutboundPolicy?.(),
-            errorLabel: "头像下载失败",
-        });
+    return await cacheProtocolDownload(cacheDir, url, {
+        outboundPolicy: api.getMediaOutboundPolicy?.(),
+        errorLabel: "头像下载失败",
     });
 }
 
@@ -98,9 +94,14 @@ export function createSystemAccountActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "get_cookies",
             schema: ticketParamsSchema,
-            handle: (payload): Promise<Record<string, string>> => {
+            handle: async (payload): Promise<{ cookies: string }> => {
                 const domain = payload.domain ?? DEFAULT_DOMAIN;
-                return getOwnCookies(api, domain, payload.user_id);
+                const cookies = await getOwnCookies(api, domain, payload.user_id);
+                return {
+                    cookies: Object.entries(cookies)
+                        .map(([key, value]) => `${key}=${value}`)
+                        .join("; "),
+                };
             },
         }),
         defineOb11Action({

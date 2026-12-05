@@ -51,6 +51,47 @@ describe("downloadUrl", () => {
         if (process.platform !== "win32") expect(statSync(dest).mode & 0o077).toBe(0);
     });
 
+    it.each([
+        ["image/jpeg; charset=binary", "PNG", ".jpg"],
+        ["image/png", "PNG", ".png"],
+        ["image/gif", "PNG", ".gif"],
+        ["image/webp", "PNG", ".webp"],
+        [undefined, "PNG", ".png"],
+        ["application/octet-stream", "PNG", ".png"],
+        [undefined, "unrecognized", ".bin"],
+    ] as const)("按最终响应类型 %s 或文件头识别后缀", async (header, content, expected) => {
+        const bytes =
+            content === "PNG"
+                ? Buffer.from(
+                      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMB/6X2uZkAAAAASUVORK5CYII=",
+                      "base64",
+                  )
+                : Buffer.from(content);
+        const site = await serve((req, res) => {
+            if (req.url === "/start.bin") {
+                res.writeHead(302, {
+                    Location: "/avatar?size=100",
+                    "Content-Type": "text/plain",
+                }).end();
+                return;
+            }
+            if (header !== undefined) res.setHeader("Content-Type", header);
+            res.end(bytes);
+        });
+        const dest = join(dir, "payload");
+        let extension: string | undefined;
+        await expect(
+            downloadUrl(`${site.url}/start.bin`, dest, {
+                onExtension: (value) => {
+                    extension = value;
+                },
+            }),
+        ).resolves.toBe(bytes.length);
+        expect(extension).toBe(expected);
+        expect(readFileSync(dest)).toEqual(bytes);
+        expect(readdirSync(dir)).toEqual(["payload"]);
+    });
+
     it("compat 通过 IPv6 环回下载并写盘", async () => {
         const stub = await listenHttp((_req, res) => {
             res.end("loopback");
@@ -507,7 +548,7 @@ describe("downloadUrl 字面地址策略（fetch mock，不访问外网）", () 
 describe("inferExtension", () => {
     it.each([
         ["image/png", "http://x/a", ".png"],
-        ["image/jpeg; charset=binary", "http://x/a", ".jpeg"],
+        ["image/jpeg; charset=binary", "http://x/a", ".jpg"],
         ["IMAGE/WEBP", "http://x/a", ".webp"],
         ["audio/mpeg", "http://x/a", ".mpeg"],
         ["video/mp4", "http://x/a", ".mp4"],

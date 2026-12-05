@@ -4,7 +4,7 @@ Napuketto 独立媒体处理层（ADR-011）：提供 SILK 语音编解码、视
 
 ## 导出概览
 
-- 音频：`encodePcmToSilk`、`decodeSilkToPcm`、`decodeSilkToWav`、`getSilkInfo`、`SILK_SAMPLE_RATE`、`SILK_DEFAULT_BIT_RATE`、`MAX_AUDIO_INPUT_BYTES`、`MAX_AUDIO_SECONDS`、`DecodedWav`、`SilkEncodeOptions`、`DecodeSilkToWavOptions`
+- 音频：`encodePcmToSilk`、`decodeSilkToPcm`、`decodeSilkToWav`、`getSilkInfo`、`transcodeAudio`、`AUDIO_FORMATS`、`AudioFormat`、`SILK_SAMPLE_RATE`、`SILK_DEFAULT_BIT_RATE`、`MAX_AUDIO_INPUT_BYTES`、`MAX_AUDIO_SECONDS`、`DecodedWav`、`SilkEncodeOptions`、`DecodeSilkToWavOptions`
 - 视频与图像：`transcodeVideo`、`getVideoInfo`、`extractVideoFrame`、`getImageSize`、`detectFileType`
 - 下载与策略：`downloadUrl`、`downloadPublicUrl`、`inferExtension`、`DEFAULT_DOWNLOAD_MAX_BYTES`、`DownloadUrlOptions`、`MediaOutboundPolicy`
 - 错误与公共类型：`MediaError`、`MediaSizeLimitError`、`ImageSize`、`FileTypeResult`、`AudioInfo`、`VideoInfo`、`DecodedAudio`、`MediaOperationOptions`、`MediaOutputOptions`、`TranscodeOptions`

@@ -56,6 +56,7 @@ export interface LoginInfo {
 export interface OB11MessageInfo {
     message_id: number;
     real_id?: number;
+    message_seq?: number;
     message_type: "group" | "private";
     sender: {
         user_id: number;
