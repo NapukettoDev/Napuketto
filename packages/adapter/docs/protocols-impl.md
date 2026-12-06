@@ -3,6 +3,8 @@
 > 本页说明 OneBot 11、Satori、KuroBot、Milky 在 `@napuketto/adapter` 内的事件管线、连接管理与传输装配实现细节。
 > 面向 `@napuketto/adapter` 贡献者；对外配置、动作与事件规格见根 [docs/protocols/](../../../docs/protocols/)。
 
+OneBot 11 和 Satori 的传输用例在回环地址请求系统分配端口，客户端读取已启动监听器的实际地址。
+
 ## OneBot 11 内部实现
 
 用户规格见 [onebot11.md](../../../docs/protocols/onebot11.md)；源码在 `src/onebot11/`（`action/` 按 message / group / friend / system 拆领域，错误码映射与 `resolveTargetPeer` / `fetchMsgById` 收在 `action/base-action.ts`）。

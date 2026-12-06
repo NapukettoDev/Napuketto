@@ -5,7 +5,7 @@
  * 另覆盖装配分支（自 transport-branches 并入）：enabled=false 不装配、
  * wsServers token 兜底链、恶意请求行鉴权 fail-closed。
  *
- * 锁定 docs/protocols/onebot11.md §2 的传输语义；端口固定（CI 两平台跑同一套）。
+ * 锁定 docs/protocols/onebot11.md §2 的传输语义；回环端口由系统分配。
  */
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -16,11 +16,9 @@ import { WebSocket as WsTestClient } from "ws";
 import type { OB11Config } from "../../src/onebot11/helper/index.js";
 import { ob11ConfigSchema } from "../../src/onebot11/helper/index.js";
 import { assembleOb11Transports, type Ob11TransportSet } from "../../src/onebot11/transport.js";
+import { loopbackPort, openLoopback } from "../internal/infra/loopback.js";
 
-const HTTP_PORT = 37230;
-const WS_PORT = 37231;
-const REVERSE_PORT = 37232;
-const POST_PORT = 37233;
+const LOOPBACK = { enabled: true, host: "127.0.0.1", port: 0 };
 const TOKEN = "tok-1";
 
 /** 组装（zod 补全默认值）。 */
@@ -60,8 +58,7 @@ it("OneBot 11 Webhook 只记录配置索引并在关停时清理慢请求", asyn
     });
     stub.listen(0, "127.0.0.1");
     await once(stub, "listening");
-    const addr = stub.address();
-    if (!addr || typeof addr === "string") throw new Error("未取得环回端口");
+    const port = loopbackPort(stub);
     const broadcaster = new EventBroadcaster();
     const logger = { warn: vi.fn() };
     const set = assembleOb11Transports({
@@ -70,7 +67,7 @@ it("OneBot 11 Webhook 只记录配置索引并在关停时清理慢请求", asyn
                 {
                     enabled: true,
                     token: TOKEN,
-                    url: `http://127.0.0.1:${addr.port}/hook?key=test-key`,
+                    url: `http://127.0.0.1:${port}/hook?key=test-key`,
                 },
             ],
         }),
@@ -99,7 +96,12 @@ it("OneBot 11 Webhook 只记录配置索引并在关停时清理慢请求", asyn
 
 describe("HTTP 反向 server（token 鉴权 + 请求-响应）", () => {
     const { set, requests } = assemble({
-        httpServers: [{ enabled: true, port: HTTP_PORT, token: TOKEN }],
+        httpServers: [{ ...LOOPBACK, token: TOKEN }],
+    });
+    let port: number;
+
+    beforeAll(async () => {
+        port = await openLoopback(set.servers[0]);
     });
 
     afterAll(async () => {
@@ -107,14 +109,13 @@ describe("HTTP 反向 server（token 鉴权 + 请求-响应）", () => {
     });
 
     it("open 后无鉴权 → 401；Bearer 头 → 200 信封", async () => {
-        await set.servers[0]?.open();
-        const denied = await fetch(`http://127.0.0.1:${HTTP_PORT}`, {
+        const denied = await fetch(`http://127.0.0.1:${port}`, {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ action: "get_status" }),
         });
         expect(denied.status).toBe(401);
-        const ok = await fetch(`http://127.0.0.1:${HTTP_PORT}`, {
+        const ok = await fetch(`http://127.0.0.1:${port}`, {
             method: "POST",
             headers: {
                 "content-type": "application/json",
@@ -129,13 +130,13 @@ describe("HTTP 反向 server（token 鉴权 + 请求-响应）", () => {
     });
 
     it("裸 Authorization 头（无 Bearer 前缀）与 ?access_token= 均可过鉴权", async () => {
-        const bare = await fetch(`http://127.0.0.1:${HTTP_PORT}`, {
+        const bare = await fetch(`http://127.0.0.1:${port}`, {
             method: "POST",
             headers: { "content-type": "application/json", authorization: TOKEN },
             body: "{}",
         });
         expect(bare.status).toBe(200);
-        const viaQuery = await fetch(`http://127.0.0.1:${HTTP_PORT}?access_token=${TOKEN}`, {
+        const viaQuery = await fetch(`http://127.0.0.1:${port}?access_token=${TOKEN}`, {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: "{}",
@@ -144,7 +145,7 @@ describe("HTTP 反向 server（token 鉴权 + 请求-响应）", () => {
     });
 
     it("echo 参数原样响应", async () => {
-        const res = await fetch(`http://127.0.0.1:${HTTP_PORT}`, {
+        const res = await fetch(`http://127.0.0.1:${port}`, {
             method: "POST",
             headers: {
                 "content-type": "application/json",
@@ -159,7 +160,12 @@ describe("HTTP 反向 server（token 鉴权 + 请求-响应）", () => {
 
 describe("反向 WS server（升级前鉴权 + echo 透传）", () => {
     const { set } = assemble({
-        wsServers: [{ enabled: true, port: WS_PORT, token: TOKEN }],
+        wsServers: [{ ...LOOPBACK, token: TOKEN }],
+    });
+    let port: number;
+
+    beforeAll(async () => {
+        port = await openLoopback(set.servers[0]);
     });
 
     afterAll(async () => {
@@ -167,8 +173,7 @@ describe("反向 WS server（升级前鉴权 + echo 透传）", () => {
     });
 
     it("无 token 连入 → 握手返回 HTTP 401", async () => {
-        await set.servers[0]?.open();
-        const ws = new WsTestClient(`ws://127.0.0.1:${WS_PORT}`, { handshakeTimeout: 3_000 });
+        const ws = new WsTestClient(`ws://127.0.0.1:${port}`, { handshakeTimeout: 3_000 });
         try {
             await expect(once(ws, "open")).rejects.toThrow("Unexpected server response: 401");
         } finally {
@@ -178,7 +183,7 @@ describe("反向 WS server（升级前鉴权 + echo 透传）", () => {
 
     it("Bearer 鉴权连入 → 请求-响应 echo 透传", async () => {
         const received = await new Promise<string>((resolve, reject) => {
-            const ws = new WsTestClient(`ws://127.0.0.1:${WS_PORT}`, {
+            const ws = new WsTestClient(`ws://127.0.0.1:${port}`, {
                 headers: { authorization: `Bearer ${TOKEN}` },
             });
             ws.on("open", () => {
@@ -197,29 +202,32 @@ describe("反向 WS server（升级前鉴权 + echo 透传）", () => {
 
 describe("HTTP 正向上报（webhook 头 + fire-and-forget）", () => {
     const captured: { headers: IncomingMessage["headers"]; body: string }[] = [];
-    let stub: ReturnType<typeof createServer> | undefined;
-    const { set, broadcaster } = assemble({
-        httpPostUrls: [{ enabled: true, url: `http://127.0.0.1:${POST_PORT}/hook`, token: TOKEN }],
+    let set: Ob11TransportSet;
+    let broadcaster: EventBroadcaster;
+    const stub = createServer((req: IncomingMessage, res: ServerResponse) => {
+        let body = "";
+        req.on("data", (chunk: Buffer) => {
+            body += chunk.toString();
+        });
+        req.on("end", () => {
+            captured.push({ headers: req.headers, body });
+            res.writeHead(200);
+            res.end();
+        });
     });
 
     beforeAll(async () => {
-        stub = createServer((req: IncomingMessage, res: ServerResponse) => {
-            let body = "";
-            req.on("data", (chunk: Buffer) => {
-                body += chunk.toString();
-            });
-            req.on("end", () => {
-                captured.push({ headers: req.headers, body });
-                res.writeHead(200);
-                res.end();
-            });
-        });
-        await new Promise<void>((resolve) => stub?.listen(POST_PORT, "127.0.0.1", resolve));
+        stub.listen(0, "127.0.0.1");
+        await once(stub, "listening");
+        const port = loopbackPort(stub);
+        ({ set, broadcaster } = assemble({
+            httpPostUrls: [{ enabled: true, url: `http://127.0.0.1:${port}/hook`, token: TOKEN }],
+        }));
     });
 
     afterAll(async () => {
-        await set.close();
-        await new Promise<void>((resolve) => stub?.close(() => resolve()));
+        await closeAll(set);
+        await new Promise<void>((resolve) => stub.close(() => resolve()));
     });
 
     it("broadcaster.emit → POST x-self-id + Bearer 头 + 事件 JSON", async () => {
@@ -239,20 +247,11 @@ describe("正向 WS client（握手头 + 请求回包）", () => {
     /** 上游捕获：握手头 + 收到的请求帧。 */
     const upgradeHeaders: Record<string, string | undefined>[] = [];
     const upstreamRequests: unknown[] = [];
-    const { set } = assemble({
-        wsReverseUrls: [
-            {
-                enabled: true,
-                url: `ws://127.0.0.1:${REVERSE_PORT}`,
-                token: TOKEN,
-                heartbeatInterval: 30000,
-            },
-        ],
-    });
+    let set: Ob11TransportSet;
     /** 手工装配的上游 server（authorize 捕获握手头；onRequest 捕获回包）。 */
     const upstream = new WsServer({
         host: "127.0.0.1",
-        port: REVERSE_PORT,
+        port: 0,
         authorize: (ctx) => {
             upgradeHeaders.push(ctx.headers);
             return true;
@@ -263,12 +262,22 @@ describe("正向 WS client（握手头 + 请求回包）", () => {
     };
 
     beforeAll(async () => {
-        await upstream.open();
-        await (set.transports[0] as unknown as { open: () => Promise<void> }).open();
+        const port = await openLoopback(upstream);
+        ({ set } = assemble({
+            wsReverseUrls: [
+                {
+                    enabled: true,
+                    url: `ws://127.0.0.1:${port}`,
+                    token: TOKEN,
+                    heartbeatInterval: 30000,
+                },
+            ],
+        }));
+        await set.transports[0]?.open();
     });
 
     afterAll(async () => {
-        await set.close();
+        await closeAll(set);
         await upstream.close();
     });
 
@@ -319,11 +328,11 @@ describe("assembleOb11Transports（装配形态）", () => {
 describe("装配分支补充（无 token / 可选字段）", () => {
     it("无 token 的 HTTP server → 不装配鉴权钩子（匿名可访问）", async () => {
         const { set, requests } = assemble({
-            httpServers: [{ enabled: true, port: 37242 }],
+            httpServers: [LOOPBACK],
         });
         try {
-            await set.servers[0]?.open();
-            const res = await fetch(`http://127.0.0.1:${37242}`, {
+            const port = await openLoopback(set.servers[0]);
+            const res = await fetch(`http://127.0.0.1:${port}`, {
                 method: "POST",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({ action: "get_status" }),
@@ -336,9 +345,6 @@ describe("装配分支补充（无 token / 可选字段）", () => {
     });
 });
 const BRANCH_TOKEN = "tok-x";
-const WS_CONFIG_TOKEN_PORT = 37243;
-const WS_NO_TOKEN_PORT = 37244;
-const RAW_PROBE_PORT = 37245;
 
 /** 关闭全部装配（有则关；幂等）。 */
 async function closeAll(...sets: Array<Ob11TransportSet | undefined>): Promise<void> {
@@ -377,14 +383,8 @@ function wsRequest(
 describe("enabled=false 实例不装配", () => {
     it("httpServers / wsServers 混合开关 → 只装配 enabled 实例", async () => {
         const { set } = assemble({
-            httpServers: [
-                { enabled: false, host: "127.0.0.1", port: 1 },
-                { enabled: true, host: "127.0.0.1", port: RAW_PROBE_PORT },
-            ],
-            wsServers: [
-                { enabled: true, host: "127.0.0.1", port: WS_NO_TOKEN_PORT },
-                { enabled: false, host: "127.0.0.1", port: 1 },
-            ],
+            httpServers: [{ enabled: false, host: "127.0.0.1", port: 1 }, LOOPBACK],
+            wsServers: [LOOPBACK, { enabled: false, host: "127.0.0.1", port: 1 }],
         });
         // 2 个反向 server（1 HTTP + 1 WS），禁用项被跳过
         expect(set.servers).toHaveLength(2);
@@ -397,11 +397,11 @@ describe("wsServers token 兜底链", () => {
     it("实例无 token + 协议级 config.token → Bearer 连入成功（?? 右支兜底）", async () => {
         const { set } = assemble({
             token: BRANCH_TOKEN,
-            wsServers: [{ enabled: true, host: "127.0.0.1", port: WS_CONFIG_TOKEN_PORT }],
+            wsServers: [LOOPBACK],
         });
         try {
-            await set.servers[0]?.open();
-            const reply = await wsRequest(WS_CONFIG_TOKEN_PORT, {
+            const port = await openLoopback(set.servers[0]);
+            const reply = await wsRequest(port, {
                 authorization: `Bearer ${BRANCH_TOKEN}`,
             });
             expect(reply.retcode).toBe(0);
@@ -413,11 +413,11 @@ describe("wsServers token 兜底链", () => {
 
     it("协议级与实例都无 token → 匿名连入可请求（authorize 未装配）", async () => {
         const { set } = assemble({
-            wsServers: [{ enabled: true, host: "127.0.0.1", port: WS_NO_TOKEN_PORT }],
+            wsServers: [LOOPBACK],
         });
         try {
-            await set.servers[0]?.open();
-            const reply = await wsRequest(WS_NO_TOKEN_PORT);
+            const port = await openLoopback(set.servers[0]);
+            const reply = await wsRequest(port);
             expect(reply.retcode).toBe(0);
         } finally {
             await closeAll(set);
@@ -428,7 +428,7 @@ describe("wsServers token 兜底链", () => {
 describe("access_token 查询参数解析失败兜底（恶意请求行）", () => {
     const { set } = assemble({
         token: BRANCH_TOKEN,
-        wsServers: [{ enabled: true, host: "127.0.0.1", port: RAW_PROBE_PORT }],
+        wsServers: [LOOPBACK],
     });
 
     afterAll(async () => {
@@ -436,8 +436,8 @@ describe("access_token 查询参数解析失败兜底（恶意请求行）", () 
     });
 
     it("WS 请求目标无法解析 → 握手返回 HTTP 401 并关闭 TCP", async () => {
-        await set.servers[0]?.open();
-        const raw = connect({ host: "127.0.0.1", port: RAW_PROBE_PORT });
+        const port = await openLoopback(set.servers[0]);
+        const raw = connect({ host: "127.0.0.1", port });
         raw.setTimeout(3_000, () => raw.destroy(new Error("等待握手拒绝超时")));
         const chunks: Buffer[] = [];
         raw.on("data", (chunk: Buffer) => chunks.push(chunk));
