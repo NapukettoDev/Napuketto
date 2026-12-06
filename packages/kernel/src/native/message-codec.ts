@@ -246,10 +246,13 @@ function fileToCanonical(file: FileElement | null | undefined): CanonicalElement
 /** wrapper 对无效引用 ID / seq 的归零占位值。 */
 const REPLY_ID_ZERO = "0";
 
-/** 提取有效的引用标识（剔除 null / undefined / 空串 / 纯空白 / `"0"`）。 */
-function validReplyId(value: string | null | undefined): string | undefined {
-    const trimmed = value?.trim();
-    if (trimmed === undefined || trimmed === "" || trimmed === REPLY_ID_ZERO) {
+/** 原生回调可能以数值 0 代替字符串占位。 */
+function validReplyId(value: unknown): string | undefined {
+    if (typeof value !== "string") {
+        return undefined;
+    }
+    const trimmed = value.trim();
+    if (trimmed === "" || trimmed === REPLY_ID_ZERO) {
         return undefined;
     }
     return trimmed;

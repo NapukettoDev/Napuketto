@@ -304,6 +304,10 @@ export class FakeNativeDriver {
 
     emitRecvMsg(...[messages]: Parameters<MsgListener["onRecvMsg"]>): void {
         for (const message of messages) this.messages.set(message.msgId, message);
+        this.emitRawRecvMsg(messages);
+    }
+
+    emitRawRecvMsg(messages: readonly unknown[]): void {
         this.emit("msg", "onRecvMsg", messages);
     }
 

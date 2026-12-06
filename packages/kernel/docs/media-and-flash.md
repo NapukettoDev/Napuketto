@@ -25,7 +25,7 @@
   1. **桥层落盘宽限**（`native/bridge/pic-path-grace.ts`）：`MsgBridge` 发射 `Msg/onRecvMsg` 与 `Msg/onMsgInfoListUpdate` 前，对本批消息全部 pic 本地路径候选做有界并行等待（任一存在即放行；缺省上限 2s / 250ms 轮询）。无 pic 或路径已在时保持同步发射。
   2. **canonical 存在性裁决**（`native/message-codec.ts` `picToCanonical`）：候选链取第一个真实存在的本地路径（`picPath` → `sourcePath`；`http(s)` URL 不校验直接可用）；全部缺失时回退 `picUrl`，仍无则置空。**严禁把不存在的本地路径暴露给协议层**。
   - 真机实测：stub 补丁状态 `applied` 后，入站图落盘 `nt_data/Pic/<月>/Ori/`，OB11 `file` 与 Milky `resource_id` 均为 `stat` 通过的绝对路径；`Thumb/` 零文件时走原图分支。
-- **入站引用消息 ID 解析**：QQNT 实网入站引用消息中，`replyElement.replayMsgId` 常为占位 `"0"`，真实被引用消息 ID 位于 `replyElement.sourceMsgIdInRecords` 或 `RawMessage.records` 中。`native/message-codec.ts` 的 `replyToCanonical` 按以下优先级提取有效 `messageId`（剔除空串、纯空白与 `"0"`）：
+- **入站引用消息 ID 解析**：QQNT 实网入站引用消息中，`replyElement.replayMsgId` 常为占位 `"0"`，真实被引用消息 ID 位于 `replyElement.sourceMsgIdInRecords` 或 `RawMessage.records` 中。`native/message-codec.ts` 的 `replyToCanonical` 按以下优先级提取有效 `messageId`（跳过空串、纯空白、`"0"` 和数值 `0` 等非字符串值）：
   1. `replyElement.replayMsgId`；
   2. `replyElement.sourceMsgIdInRecords`；
   3. `RawMessage.records`（优先按 `replayMsgSeq` 匹配 `rec.msgSeq`，仅在无明确 seq 冲突且单条记录时兜底取 `records[0].msgId`）；
