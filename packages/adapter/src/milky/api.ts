@@ -24,7 +24,7 @@ import type {
 } from "@napuketto/kernel";
 import { ChatType, errorMessage, kernelError } from "@napuketto/kernel";
 import type { MediaOutboundPolicy } from "@napuketto/media";
-import adapterPackage from "../../package.json" with { type: "json" };
+import { readAdapterVersion } from "../internal/adapter-version.js";
 import { toUnixSeconds } from "../internal/domain/raw-message.js";
 import { resolveUidToUinBatch, resolveUinToUidBatch } from "../internal/domain/uid-uin.js";
 import { bindLocalMediaRoots } from "../internal/infra/local-media.js";
@@ -128,7 +128,7 @@ export class MilkyApi {
         this.self = opts.self;
         this.groupCache = opts.groupCache;
         this.qqVersion = opts.qqVersion ?? "unknown";
-        this.implVersion = opts.implVersion ?? adapterPackage.version;
+        this.implVersion = opts.implVersion ?? readAdapterVersion() ?? "unknown";
         this.mediaDir = opts.mediaDir;
         this.logger = opts.logger;
         this.seqIndex = seqIndex;

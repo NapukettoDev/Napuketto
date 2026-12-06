@@ -7,10 +7,10 @@
  * session.ts。纯客户端出向协议，不发协议事件给 network 广播器。
  */
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import type { MsgEventChannel } from "@napuketto/kernel";
-import { errorMessage, isRecord, kernelError } from "@napuketto/kernel";
+import { kernelError } from "@napuketto/kernel";
 import { BaseProtocolAdapter, type ConfigBase, resolveProtocolConfig } from "../framework/index.js";
+import { readAdapterVersion } from "../internal/adapter-version.js";
 import { type KurobotConfig, kurobotConfigDefaults, kurobotConfigSchema } from "./config.js";
 import type { KurobotConnectionOptions, KurobotLogger } from "./connection.js";
 import { KurobotConnection } from "./connection.js";
@@ -129,12 +129,13 @@ export class NapukettoKurobotAdapter extends BaseProtocolAdapter<KurobotConfig> 
     private async startKurobot(config: KurobotConfig): Promise<void> {
         this.currentConfig = config;
         this.session.resetForStart();
+        const packageVersion = resolvePackageVersion(this.log);
         const hello: KurobotConnectionOptions["hello"] = {
             peerId: this.selfUin,
             platform: "qq",
-            version: resolvePackageVersion(this.log) ?? "unknown",
+            version: packageVersion ?? "unknown",
             protocolVersion: PROTOCOL_VERSION,
-            client: config.client ?? resolveDefaultClient(this.log),
+            client: config.client ?? resolveDefaultClient(packageVersion),
         };
         if (config.token !== "") {
             hello.token = config.token;
@@ -192,27 +193,19 @@ export class NapukettoKurobotAdapter extends BaseProtocolAdapter<KurobotConfig> 
     }
 }
 
-/** best-effort 读取 adapter 包版本（dist 与 src 双布局相对包根一致；失败 debug 留痕）。 */
+/** best-effort 读取 adapter 包版本；失败 debug 留痕。 */
 function resolvePackageVersion(log?: KurobotLogger): string | null {
-    try {
-        const parsed: unknown = JSON.parse(
-            readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
-        );
-        if (isRecord(parsed) && typeof parsed["version"] === "string" && parsed["version"] !== "") {
-            return parsed["version"];
-        }
-        return null;
-    } catch (err) {
+    const version = readAdapterVersion();
+    if (version === null) {
         log?.debug(
-            { error: errorMessage(err) },
+            {},
             "kurobot: package.json 版本探测失败，hello.client 降级为 napuketto（不带版本）",
         );
-        return null;
     }
+    return version;
 }
 
 /** hello.client 缺省身份：napuketto/<版本>（取不到版本则 napuketto）。 */
-function resolveDefaultClient(log?: KurobotLogger): string {
-    const version = resolvePackageVersion(log);
+function resolveDefaultClient(version: string | null): string {
     return version === null ? "napuketto" : `napuketto/${version}`;
 }
