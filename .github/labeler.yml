@@ -56,10 +56,10 @@
       - any-glob-to-any-file:
           - "packages/adapter/src/satori/**"
 
-"protocol: kurobot":
+"protocol: kurobridge":
   - changed-files:
       - any-glob-to-any-file:
-          - "packages/adapter/src/kurobot/**"
+          - "packages/adapter/src/kurobridge/**"
 
 "native":
   - changed-files:

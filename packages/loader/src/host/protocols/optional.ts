@@ -1,6 +1,6 @@
 /**
- * optional.ts：可选协议（Satori / Kurobot / Milky）装配——「段存在即启用、不写不启用」，段为空连 adapter 子路径都不 `import()`。
- * 协议隔离：每个协议一个独立 EventBroadcaster，事件只推给本协议的传输客户端；kurobot 是纯客户端出向协议，没有广播器。
+ * optional.ts：可选协议（Satori / Kurobridge / Milky）装配——「段存在即启用、不写不启用」，段为空连 adapter 子路径都不 `import()`。
+ * 协议隔离：每个协议一个独立 EventBroadcaster，事件只推给本协议的传输客户端；kurobridge 是纯客户端出向协议，没有广播器。
  * OB11 主装配在 assemble-ob11.ts；`startAdapter` / `stopAdapters` 是两者共用的生命周期原语故在此导出。
  */
 import { join } from "node:path";
@@ -13,7 +13,7 @@ import { hasSection } from "../runtime/module-loader.js";
 import type {
     AdapterCoreModuleLike,
     AdapterLifecycleLike,
-    KurobotModuleLike,
+    KurobridgeModuleLike,
     MilkyModuleLike,
     NetworkModuleLike,
     SatoriModuleLike,
@@ -41,7 +41,7 @@ interface SatoriAssemblyInput extends OptionalAssemblyDeps {
 }
 
 /**
- * 装配 Satori：**段为空返回 null**——与 kurobot/milky 同一范式（「段存在即启用、不写不启用」）。
+ * 装配 Satori：**段为空返回 null**——与 kurobridge/milky 同一范式（「段存在即启用、不写不启用」）。
  * 无条件装配会让未配置 satori 的账号也订阅 kernel 事件并向空传输广播。
  *
  * 与 OB11 共享 kernel apis / 消息通道 / 缓存，但**广播器独立**（协议隔离）：
@@ -87,26 +87,30 @@ function createSatori(input: SatoriAssemblyInput): AdapterHandle | null {
     });
 }
 
-/** Kurobot 装配依赖（段非空才调用）。 */
-interface KurobotAssemblyInput extends OptionalAssemblyDeps {
-    kurobotAdapter: KurobotModuleLike;
+/** Kurobridge 装配依赖（段非空才调用）。 */
+interface KurobridgeAssemblyInput extends OptionalAssemblyDeps {
+    kurobridgeAdapter: KurobridgeModuleLike;
     section: Record<string, unknown>;
 }
 
 /**
- * 装配 Kurobot：**仅当账号段非空才装配**（url 必填，空段
- * parse 会炸；「段存在即启用、不写不启用」）。作为 WS 客户端连入 KuroBot 服务端
- * （kurobot-ws），段内协议配置经 zod 校验作 seed。
+ * 装配 Kurobridge：**仅当账号段非空才装配**（url 必填，空段
+ * parse 会炸；「段存在即启用、不写不启用」）。作为 WS 客户端连入 KuroBridge 服务端
+ * （kurobridge-ws），段内协议配置经 zod 校验作 seed。
  */
-function createKurobot(input: KurobotAssemblyInput): AdapterHandle {
+function createKurobridge(input: KurobridgeAssemblyInput): AdapterHandle {
     const { section, services } = input;
     const config = new input.adapterCore.ProtocolConfig({
         path: input.cfgFile,
-        schema: input.kurobotAdapter.kurobotConfigSchema,
-        defaults: input.kurobotAdapter.kurobotConfigDefaults(),
-        seed: parseProtocolSeed("kurobot", input.kurobotAdapter.kurobotConfigSchema, section),
+        schema: input.kurobridgeAdapter.kurobridgeConfigSchema,
+        defaults: input.kurobridgeAdapter.kurobridgeConfigDefaults(),
+        seed: parseProtocolSeed(
+            "kurobridge",
+            input.kurobridgeAdapter.kurobridgeConfigSchema,
+            section,
+        ),
     });
-    return new input.kurobotAdapter.NapukettoKurobotAdapter({
+    return new input.kurobridgeAdapter.NapukettoKurobridgeAdapter({
         config,
         msgChannel: services.channel,
         msgApi: services.msgApi,
@@ -176,14 +180,14 @@ function createMilky(input: MilkyAssemblyInput): AdapterHandle {
 /** 可选协议子模块（undefined = 段为空，未加载）。 */
 export interface OptionalModules {
     satori: SatoriModuleLike | undefined;
-    kurobot: KurobotModuleLike | undefined;
+    kurobridge: KurobridgeModuleLike | undefined;
     milky: MilkyModuleLike | undefined;
 }
 
 /** 可选协议段（键与 OptionalModules 对齐）。 */
 export interface OptionalSections {
     satori: Record<string, unknown>;
-    kurobot: Record<string, unknown>;
+    kurobridge: Record<string, unknown>;
     milky: Record<string, unknown>;
 }
 
@@ -238,15 +242,15 @@ export async function assembleOptionalProtocols(
             "satori",
         );
     }
-    if (modules.kurobot !== undefined && !isShuttingDown()) {
+    if (modules.kurobridge !== undefined && !isShuttingDown()) {
         await startAdapter(
             adapters,
-            createKurobot({
+            createKurobridge({
                 ...deps,
-                kurobotAdapter: modules.kurobot,
-                section: sections.kurobot,
+                kurobridgeAdapter: modules.kurobridge,
+                section: sections.kurobridge,
             }),
-            "kurobot",
+            "kurobridge",
         );
     }
     if (modules.milky !== undefined && !isShuttingDown()) {

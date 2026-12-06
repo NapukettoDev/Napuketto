@@ -1,5 +1,5 @@
 /**
- * KurobotConnection：kurobridge-ws 客户端连接层（任务书 KUROBOT-PROMPT §1.2 决策二）
+ * KurobridgeConnection：kurobridge-ws 客户端连接层
  *
  * 自建而不复用 network.WsClient 的四个协议语义理由（均已核实 WsClient 现状）：
  * ① 服务端 handleProtocols 校验子协议 `kurobridge-ws.v1`，不带直接拒连——WsClient
@@ -61,7 +61,7 @@ import {
 } from "./schema.js";
 
 /** 连接层日志最小面（装配方传 pino 实例；缺省静默）。 */
-export interface KurobotLogger {
+export interface KurobridgeLogger {
     debug(obj: unknown, msg: string): void;
     info(obj: unknown, msg: string): void;
     warn(obj: unknown, msg: string): void;
@@ -97,8 +97,8 @@ export interface ConnectionEndedReason {
     detail: string;
 }
 
-/** hello body（protocolVersion 固定 0.3.1；peerId/platform/version/client 由适配器解析）。 */
-export interface KurobotHello {
+/** hello body（protocolVersion 1.0.0；peerId/platform/version/client 由适配器解析）。 */
+export interface KurobridgeHello {
     peerId: string;
     platform: string;
     version: string;
@@ -108,10 +108,10 @@ export interface KurobotHello {
 }
 
 /** 连接层参数（重连节奏等可注入测试快值；生产用缺省）。 */
-export interface KurobotConnectionOptions {
-    /** KuroBot 服务端完整地址（ws:// / wss://）。 */
+export interface KurobridgeConnectionOptions {
+    /** KuroBridge 服务端完整地址（ws:// / wss://）。 */
     url: string;
-    hello: KurobotHello;
+    hello: KurobridgeHello;
     /** 应用层心跳间隔毫秒（须显著小于服务端 30s 空闲阈值；0 = 关闭）。 */
     pingIntervalMs: number;
     /** 建立（hello → ack）超时毫秒。 */
@@ -127,7 +127,7 @@ export interface KurobotConnectionOptions {
     /** 连接永久停止（1002/1008/hello_ack 拒绝）；用户 stop() 不触发。 */
     onEnded: (reason: ConnectionEndedReason) => void;
     /** 日志（缺省静默）。 */
-    logger?: KurobotLogger;
+    logger?: KurobridgeLogger;
 }
 
 /** 连接层内部状态。 */
@@ -261,9 +261,9 @@ const SERVER_FRAME_PARSERS = new Map<string, (json: unknown) => ServerEventMessa
 ]);
 
 /** kurobridge-ws 客户端连接（子协议 + hello + 应用层 ping + 感知 close code 的指数退避）。 */
-export class KurobotConnection {
-    private readonly opts: KurobotConnectionOptions;
-    private readonly log: KurobotLogger;
+export class KurobridgeConnection {
+    private readonly opts: KurobridgeConnectionOptions;
+    private readonly log: KurobridgeLogger;
     private state: ConnectionState = "idle";
     private ws: WebSocket | null = null;
     /** 用户主动 stop（其后一切 close 都不再重连、不上报 onEnded）。 */
@@ -277,7 +277,7 @@ export class KurobotConnection {
     /** 连续失败计数（established 成功后清零）。 */
     private attempt = 0;
 
-    constructor(opts: KurobotConnectionOptions) {
+    constructor(opts: KurobridgeConnectionOptions) {
         this.opts = opts;
         this.log = opts.logger ?? SILENT_LOGGER;
     }
@@ -312,7 +312,7 @@ export class KurobotConnection {
     send(message: { type: string; body: unknown; id?: string }): boolean {
         const ws = this.ws;
         if (this.state !== "established" || ws === null || ws.readyState !== WebSocket.OPEN) {
-            this.log.debug({ type: message.type }, "kurobot: 未建立连接，丢弃出站帧");
+            this.log.debug({ type: message.type }, "kurobridge: 未建立连接，丢弃出站帧");
             return false;
         }
         ws.send(encodeFrame(message));
@@ -332,7 +332,7 @@ export class KurobotConnection {
         } catch {
             const detail = "WebSocket 构造失败（非法 URL），永久停止";
             // 构造异常可能原样包含无法解析的 URL 和凭证。
-            this.log.error({}, `kurobot: ${detail}`);
+            this.log.error({}, `kurobridge: ${detail}`);
             this.reject(detail);
             return;
         }
@@ -348,7 +348,7 @@ export class KurobotConnection {
         });
         ws.addEventListener("error", (event) => {
             // close 总会跟随 error 到达（连接失败 / 中途断开），状态迁移统一在 onClose
-            this.log.warn({ err: errorDetail(event) }, "kurobot: 连接错误");
+            this.log.warn({ err: errorDetail(event) }, "kurobridge: 连接错误");
         });
     }
 
@@ -366,7 +366,7 @@ export class KurobotConnection {
         this.helloTimer = setTimeout(() => {
             this.helloTimer = null;
             if (this.state === "establishing") {
-                this.log.warn({}, "kurobot: 等待 hello_ack 超时，关闭重试");
+                this.log.warn({}, "kurobridge: 等待 hello_ack 超时，关闭重试");
                 this.ws?.close();
             }
         }, this.opts.helloTimeoutMs);
@@ -379,17 +379,17 @@ export class KurobotConnection {
             const parsed: unknown = JSON.parse(text);
             json = parsed;
         } catch {
-            this.log.warn({ text: text.slice(0, 200) }, "kurobot: 非法 JSON 帧，忽略");
+            this.log.warn({ text: text.slice(0, 200) }, "kurobridge: 非法 JSON 帧，忽略");
             return;
         }
         const wire = wireFrameSchema.safeParse(json);
         if (!wire.success) {
-            this.log.warn({ text: text.slice(0, 200) }, "kurobot: 帧骨架非法，忽略");
+            this.log.warn({ text: text.slice(0, 200) }, "kurobridge: 帧骨架非法，忽略");
             return;
         }
         const { type } = wire.data.header;
         if (type === "hello") {
-            this.log.warn({}, "kurobot: 收到非预期的 hello 帧，忽略");
+            this.log.warn({}, "kurobridge: 收到非预期的 hello 帧，忽略");
             return;
         }
         if (type === "hello_ack") {
@@ -411,7 +411,7 @@ export class KurobotConnection {
         }
         const msg = parser(json);
         if (msg === null) {
-            this.log.warn({ type }, "kurobot: 已知帧 body 校验失败，丢弃");
+            this.log.warn({ type }, "kurobridge: 已知帧 body 校验失败，丢弃");
         }
         return msg;
     }
@@ -419,14 +419,14 @@ export class KurobotConnection {
     /** 未知帧容忍（对齐 服务端策略）：事件帧忽略；请求帧回 `<type>_result` 失败回执；`_result` 结尾不回执（防乒乓）。 */
     private handleUnknownFrame(type: string, id: string | undefined): void {
         if (id === undefined) {
-            this.log.debug({ type }, "kurobot: 未知事件帧，忽略");
+            this.log.debug({ type }, "kurobridge: 未知事件帧，忽略");
             return;
         }
         if (type.endsWith("_result")) {
-            this.log.debug({ type }, "kurobot: 未知响应帧，忽略（不回执防乒乓）");
+            this.log.debug({ type }, "kurobridge: 未知响应帧，忽略（不回执防乒乓）");
             return;
         }
-        this.log.debug({ type }, "kurobot: 未知请求帧，回执 unknown frame type");
+        this.log.debug({ type }, "kurobridge: 未知请求帧，回执 unknown frame type");
         this.send({ type: `${type}_result`, id, body: { ok: false, error: "unknown frame type" } });
     }
 
@@ -434,16 +434,19 @@ export class KurobotConnection {
     private handleHelloAck(json: unknown): void {
         const parsed = helloAckFrame.safeParse(json);
         if (!parsed.success) {
-            this.log.warn({ type: "hello_ack" }, "kurobot: 已知帧 body 校验失败，丢弃");
+            this.log.warn({ type: "hello_ack" }, "kurobridge: 已知帧 body 校验失败，丢弃");
             return;
         }
         if (parsed.data.id !== this.pendingHelloId) {
-            this.log.warn({}, "kurobot: hello_ack id 与请求不匹配，忽略");
+            this.log.warn({}, "kurobridge: hello_ack id 与请求不匹配，忽略");
             return;
         }
         if (!parsed.data.body.ok) {
-            this.log.error({ reason: parsed.data.body.reason }, "kurobot: 握手被拒，停止重连");
-            this.reject(`hello_ack: ${parsed.data.body.reason}`);
+            this.log.error(
+                { error: parsed.data.body.error, code: parsed.data.body.code },
+                "kurobridge: 握手被拒，停止重连",
+            );
+            this.reject(`hello_ack: ${parsed.data.body.error}`);
             return;
         }
         const ack = parsed.data.body;
@@ -451,7 +454,7 @@ export class KurobotConnection {
             // 主版本协商在服务端（已接受才会回 ok），此处仅告警异常不一致
             this.log.warn(
                 { peer: ack.protocolVersion, self: this.opts.hello.protocolVersion },
-                "kurobot: hello_ack 版本与本地声明主版本不一致",
+                "kurobridge: hello_ack 版本与本地声明主版本不一致",
             );
         }
         if (this.helloTimer !== null) {
@@ -463,7 +466,7 @@ export class KurobotConnection {
         this.startPing();
         this.log.info(
             { serverId: ack.serverId, version: ack.version, protocolVersion: ack.protocolVersion },
-            "kurobot: 握手成功",
+            "kurobridge: 握手成功",
         );
         this.opts.onEstablished(ack);
     }
@@ -532,14 +535,14 @@ export class KurobotConnection {
         this.state = "idle";
         // 1002 协议错误（版本不匹配）/ 1008 策略违规（token 错）：等待版本升级/配置修正
         if (code === 1002 || code === 1008) {
-            this.log.error({ code, reason }, "kurobot: 连接被拒（不可重试错误），停止重连");
+            this.log.error({ code, reason }, "kurobridge: 连接被拒（不可重试错误），停止重连");
             this.rejected = true;
             this.state = "stopped";
             this.opts.onEnded({ permanent: true, code, detail: reason || `closed ${code}` });
             return;
         }
         if (wasEstablished) {
-            this.log.warn({ code, reason }, "kurobot: 连接断开，准备重连");
+            this.log.warn({ code, reason }, "kurobridge: 连接断开，准备重连");
         }
         this.scheduleRetry();
     }
@@ -555,7 +558,7 @@ export class KurobotConnection {
             this.opts.retryMaxDelayMs,
         );
         this.attempt += 1;
-        this.log.debug({ delay, attempt: this.attempt }, "kurobot: 退避后重连");
+        this.log.debug({ delay, attempt: this.attempt }, "kurobridge: 退避后重连");
         this.retryTimer = setTimeout(() => {
             this.retryTimer = null;
             this.connect();
@@ -589,7 +592,7 @@ function errorDetail(event: Event): string {
 }
 
 /** 静默日志（缺省）。 */
-const SILENT_LOGGER: KurobotLogger = {
+const SILENT_LOGGER: KurobridgeLogger = {
     debug: () => undefined,
     info: () => undefined,
     warn: () => undefined,

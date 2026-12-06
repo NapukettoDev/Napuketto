@@ -13,7 +13,7 @@ describe("脚手架参数解析", () => {
                 "--qq",
                 "10001",
                 "--protocol",
-                "Milky, satori,milky,onebot11,KuroBot",
+                "Milky, satori,milky,onebot11,KuroBridge",
                 "--host",
                 "0.0.0.0",
             ]),
@@ -25,7 +25,7 @@ describe("脚手架参数解析", () => {
             help: false,
             preset: "custom",
             qq: "10001",
-            protocols: ["milky", "satori", "onebot11", "kurobot"],
+            protocols: ["milky", "satori", "onebot11", "kurobridge"],
             host: "0.0.0.0",
         });
     });

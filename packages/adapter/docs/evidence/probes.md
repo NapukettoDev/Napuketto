@@ -56,7 +56,7 @@ CQ 转义（纯文本 `&` `[` `]`，参数额外 `,`）：`a&b[c]d` → `a&amp;b
 ### Linux 原生宿主与四协议入站样本
 
 - **Linux 空值与时间单位**：Linux 3.2.x 将未命中元素变体置 `null`（须用 `!= null` 判定），`msgTime` 为 10 位秒（Windows 13 位毫秒，经 `toUnixSeconds` 归一），`sendNickName` 缺失时回退 `sendMemberName`。
-- **KuroBot golden 帧**（`kurobridge-ws.v1` / `0.4.0`）：
+- **KuroBridge golden 帧**（`kurobridge-ws.v1` / `1.0.0`）：
   ```text
   {"header":{"type":"hello","id":"<id>"},"body":{"peerId":"10001","platform":"qq","protocolVersion":"0.4.0"}}
   {"header":{"type":"hello_ack","id":"<id>"},"body":{"ok":true,"channelBindings":["808"]}}

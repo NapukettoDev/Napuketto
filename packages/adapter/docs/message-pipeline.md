@@ -11,12 +11,12 @@ OB11 接收方向优先使用原生数字 UIN 或 UID 反查结果。无法还�
 |---|---|---|
 | OB11 | `canonicalToSegments` / `canonicalToCqMessage` | `segmentsToCanonical` / `cqMessageToCanonical` |
 | Satori | `canonical.ts` → XML | `element-convert.ts` XML → canonical |
-| KuroBot | `degradeElements` 单行文本 | 无（纯出向） |
+| KuroBridge | `degradeElements` 单行文本 | 无（纯出向） |
 | Milky | `canonicalToIncomingSegments` | `outgoingSegmentsToCanonical` |
 
 - **OB11**：无法表达的 canonical 元素静默跳过；未知 segment 按 `xml` 兜底；未知 CQ 类型保留原文为 `text` 段（往返不丢数据），CQ 转义/解析为纯函数（`helper/codec/`）。发送 `at` 时纯数字 `qq` 批量 uin→uid，`u_...` NT UID 直通；群聊缺 `name` 按成员缓存补显示名（fail-soft）。
 - **Satori**：`parseElements` / `renderElements` 解析渲染 XML（限制最多 64 层标签、2048 节点、每标签 128 属性、全文 4096 属性）；媒体元素在 `helper/element/media-convert.ts` 本地化与转码（`audio` 走 `ensureSilk`，`video` 非 mp4 走 `transcodeVideo` 并在 `finally` 清理独占临时目录）。
-- **KuroBot**：仅保留 `text` 原文、`at`、`@全体`、`image`/`face`/`reply` 占位，其余跳过，结果空白不发。
+- **KuroBridge**：仅保留 `text` 原文、`at`、`@全体`、`image`/`face`/`reply` 占位，其余跳过，结果空白不发。
 - **Milky**：收向 12 种（未知跳过），发向 10 种；`forward` 顶层段由组装链分流，混发或嵌套显式拒绝；`json` → `light_app`，`xml` → `xml`。
 
 ## sysmsg 解码与识别

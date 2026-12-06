@@ -43,8 +43,8 @@ export interface CliAccountConfig {
     onebot11?: Record<string, unknown>;
     /** Satori 协议段（与 satoriConfigSchema 对应，宽松对象，装配时 zod 校验）。 */
     satori?: Record<string, unknown>;
-    /** Kurobot 协议段（与 kurobotConfigSchema 对应，宽松对象，装配时 zod 校验）。 */
-    kurobot?: Record<string, unknown>;
+    /** Kurobridge 协议段（与 kurobridgeConfigSchema 对应，宽松对象，装配时 zod 校验）。 */
+    kurobridge?: Record<string, unknown>;
     /** Milky 协议段（与 milkyConfigSchema 对应，宽松对象，装配时 zod 校验）。 */
     milky?: Record<string, unknown>;
 }
@@ -197,7 +197,7 @@ function applyAccountEnabled(out: CliAccountConfig, enabled: unknown): void {
     out.enabled = enabled;
 }
 
-/** 账号内协议段装配（onebot11/satori/kurobot/milky 缺省 = 不启用该协议）。 */
+/** 账号内协议段装配（onebot11/satori/kurobridge/milky 缺省 = 不启用该协议）。 */
 function applyProtocolSections(raw: Record<string, unknown>, out: CliAccountConfig): void {
     const onebot11 = parseProtocolSection(raw, "onebot11");
     if (onebot11 !== undefined) {
@@ -207,9 +207,9 @@ function applyProtocolSections(raw: Record<string, unknown>, out: CliAccountConf
     if (satori !== undefined) {
         out.satori = satori;
     }
-    const kurobot = parseProtocolSection(raw, "kurobot");
-    if (kurobot !== undefined) {
-        out.kurobot = kurobot;
+    const kurobridge = parseProtocolSection(raw, "kurobridge");
+    if (kurobridge !== undefined) {
+        out.kurobridge = kurobridge;
     }
     const milky = parseProtocolSection(raw, "milky");
     if (milky !== undefined) {

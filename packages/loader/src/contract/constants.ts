@@ -7,7 +7,7 @@
  * 协议键（账号内配置段名 = adapter 子路径名，表驱动单一来源）：
  * 协议段提取、子路径校验与装配顺序都从这里派生，避免四协议各写一遍。
  */
-export const PROTOCOL_KEYS = ["onebot11", "satori", "kurobot", "milky"] as const;
+export const PROTOCOL_KEYS = ["onebot11", "satori", "kurobridge", "milky"] as const;
 
 /** 协议键字面量联合。 */
 export type ProtocolKey = (typeof PROTOCOL_KEYS)[number];

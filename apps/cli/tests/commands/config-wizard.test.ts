@@ -328,7 +328,7 @@ cliTest("编辑启停、监听、Token、媒体和日志，删除账号后保留
     });
 });
 
-cliTest("增删协议时保留未编辑的协议段，并配置 Satori 和 KuroBot", async ({ cli }) => {
+cliTest("增删协议时保留未编辑的协议段，并配置 Satori 和 KuroBridge", async ({ cli }) => {
     await writeFile(
         cli.configPath,
         [
@@ -353,7 +353,7 @@ cliTest("增删协议时保留未编辑的协议段，并配置 Satori 和 KuroB
         ["Satori WS #1 监听端口", ENTER],
         ["Satori WS #1 监听地址", ENTER],
         ["生成随机 Token", `${DOWN.repeat(2)}${ENTER}`],
-        ["KuroBot 服务端地址", `wss://kuro.example.invalid:25580${ENTER}`],
+        ["KuroBridge 服务端地址", `wss://kuro.example.invalid:25580${ENTER}`],
         ["生成随机 Token", `${DOWN.repeat(2)}${ENTER}`],
         ["配置管理", `${DOWN.repeat(3)}${ENTER}`],
         ["保存配置？", ENTER],
@@ -366,7 +366,7 @@ cliTest("增删协议时保留未编辑的协议段，并配置 Satori 和 KuroB
                 qq: "20002",
                 milky: { enabled: true, port: 4600 },
                 satori: { httpServers: [{ port: 5500 }], wsServers: [{ port: 5501 }] },
-                kurobot: { url: "wss://kuro.example.invalid:25580" },
+                kurobridge: { url: "wss://kuro.example.invalid:25580" },
             },
         ],
     });

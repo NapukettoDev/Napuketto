@@ -1,18 +1,18 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { kurobotConfigSchema } from "../../src/kurobot/config.js";
-import { KurobotServerFrameHandler } from "../../src/kurobot/inbound/server-frames.js";
-import { KurobotSession } from "../../src/kurobot/session.js";
-import { renderTemplate } from "../../src/kurobot/translate.js";
-import type { KurobotMsgApi } from "../../src/kurobot/types.js";
+import { kurobridgeConfigSchema } from "../../src/kurobridge/config.js";
+import { KurobridgeServerFrameHandler } from "../../src/kurobridge/inbound/server-frames.js";
+import { KurobridgeSession } from "../../src/kurobridge/session.js";
+import { renderTemplate } from "../../src/kurobridge/translate.js";
+import type { KurobridgeMsgApi } from "../../src/kurobridge/types.js";
 
 afterEach(() => vi.useRealTimers());
 
 function createCapturingMsgApi(): {
-    api: KurobotMsgApi;
+    api: KurobridgeMsgApi;
     sent: Array<{ channel: string; text: string }>;
 } {
     const sent: Array<{ channel: string; text: string }> = [];
-    const api: KurobotMsgApi = {
+    const api: KurobridgeMsgApi = {
         sendMessage: async (target, elements) => {
             const first = elements[0];
             sent.push({
@@ -27,7 +27,7 @@ function createCapturingMsgApi(): {
 
 it("命令及查询只消费期限内的回执", () => {
     vi.useFakeTimers({ toFake: ["performance"] });
-    const session = new KurobotSession({});
+    const session = new KurobridgeSession({});
     session.trackCommand("expired-command", "1");
     session.trackQuery("expired-query", "bindings");
     vi.advanceTimersByTime(1);
@@ -38,14 +38,14 @@ it("命令及查询只消费期限内的回执", () => {
     expect(session.takeCommand("expired-command")).toBeUndefined();
     expect(session.takeCommand("live-command")).toBe("2");
     expect(session.takeCommand("live-command")).toBeUndefined();
-    session.applyQueryResult("expired-query", { ok: true, data: ["1"] });
+    session.applyQueryResult("expired-query", { ok: true, kind: "bindings", data: ["1"] });
     expect(session.isBound("1")).toBe(false);
-    session.applyQueryResult("live-query", { ok: true, data: ["2"] });
+    session.applyQueryResult("live-query", { ok: true, kind: "bindings", data: ["2"] });
     expect(session.isBound("2")).toBe(true);
 });
 
 it("命令和查询分别淘汰最早的待回执请求", () => {
-    const session = new KurobotSession({});
+    const session = new KurobridgeSession({});
     for (let i = 0; i <= 256; i += 1) {
         session.trackCommand(`command-${i}`, String(i));
         session.trackQuery(`query-${i}`, "bindings");
@@ -54,17 +54,17 @@ it("命令和查询分别淘汰最早的待回执请求", () => {
     expect(session.takeCommand("command-0")).toBeUndefined();
     expect(session.takeCommand("command-1")).toBe("1");
     expect(session.takeCommand("command-256")).toBe("256");
-    session.applyQueryResult("query-0", { ok: true, data: ["0"] });
+    session.applyQueryResult("query-0", { ok: true, kind: "bindings", data: ["0"] });
     expect(session.isBound("0")).toBe(false);
-    session.applyQueryResult("query-1", { ok: true, data: ["1"] });
+    session.applyQueryResult("query-1", { ok: true, kind: "bindings", data: ["1"] });
     expect(session.isBound("1")).toBe(true);
 });
 
 it("command_result 流式分段按 chunkIndex 合并并在 isFinal=true 时发群", () => {
-    const session = new KurobotSession({});
+    const session = new KurobridgeSession({});
     const { api, sent } = createCapturingMsgApi();
-    const config = kurobotConfigSchema.parse({ url: "ws://127.0.0.1:25580" });
-    const handler = new KurobotServerFrameHandler({
+    const config = kurobridgeConfigSchema.parse({ url: "ws://127.0.0.1:25580" });
+    const handler = new KurobridgeServerFrameHandler({
         msgApi: api,
         requireConfig: () => config,
         session,
@@ -100,7 +100,7 @@ it("command_result 流式分段按 chunkIndex 合并并在 isFinal=true 时发�
 });
 
 it("status.players 与 query players 同步缓存玩家列表", () => {
-    const session = new KurobotSession({});
+    const session = new KurobridgeSession({});
     session.applyStatus({
         tps: 20,
         onlinePlayers: 2,
@@ -110,20 +110,20 @@ it("status.players 与 query players 同步缓存玩家列表", () => {
     expect(session.lastPlayers).toEqual(["Steve", "Alex"]);
 
     session.trackQuery("q-players", "players");
-    session.applyQueryResult("q-players", { ok: true, data: ["Notch"] });
+    session.applyQueryResult("q-players", { ok: true, kind: "players", data: ["Notch"] });
     expect(session.lastPlayers).toEqual(["Notch"]);
 });
 
 it("0.5.0 扩展频道事件与多服占位符按模板渲染回群", () => {
-    const session = new KurobotSession({});
+    const session = new KurobridgeSession({});
     session.applyBindings(["808", "909"]);
     const { api, sent } = createCapturingMsgApi();
-    const config = kurobotConfigSchema.parse({
+    const config = kurobridgeConfigSchema.parse({
         url: "ws://127.0.0.1:25580",
         chatTemplate: "[{serverName}][{player}] {content}",
         serverStartTemplate: "服务器 {serverName} 已启动",
     });
-    const handler = new KurobotServerFrameHandler({
+    const handler = new KurobridgeServerFrameHandler({
         msgApi: api,
         requireConfig: () => config,
         session,

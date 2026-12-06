@@ -1,6 +1,6 @@
 # Napuketto 全局配置
 # 一个 QQ 账号使用一个 [[accounts]] 段，至少填写一个账号。
-# OneBot 11、Satori、KuroBot 与 Milky 的配置都放在各自账号下。省略某协议段时，该账号不装配该协议。
+# OneBot 11、Satori、KuroBridge 与 Milky 的配置都放在各自账号下。省略某协议段时，该账号不装配该协议。
 # 多个账号启用监听服务时，为共用监听地址的服务分别配置端口。
 # 修改后重启生效。含真实账号和 token 的配置应保存在本机。
 

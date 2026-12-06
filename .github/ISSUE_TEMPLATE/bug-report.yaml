@@ -95,7 +95,7 @@ body:
               - 操作系统:
               - Node.js 版本（`node -v`，CI 口径为 24）:
               - QQ NT 版本 / `wrapper.node` 来源:
-              - 启用的协议段（OneBot 11 / Satori / KuroBot / Milky）:
+              - 启用的协议段（OneBot 11 / Satori / KuroBridge / Milky）:
               - 数据根与启动方式（前台 / supervisor / Docker）:
       validations:
           required: true

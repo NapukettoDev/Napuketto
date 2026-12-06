@@ -8,7 +8,7 @@
 ## 包职责与架构边界（ADR-002）
 
 ADR-002 否决了「传输层直接绑定 OB11 类型」：一旦把协议语义写进传输层，Satori
-的路径路由、Milky 的同端口 WS 升级、KuroBot 的子协议握手就会各自打补丁。
+的路径路由、Milky 的同端口 WS 升级、KuroBridge 的子协议握手就会各自打补丁。
 
 | 原语 | 实现 | 典型承载场景 |
 | :--- | :--- | :--- |
@@ -27,7 +27,7 @@ ADR-002 否决了「传输层直接绑定 OB11 类型」：一旦把协议语义
 - **依赖方向**：`kernel` / `media` / `network` 三个底层包互不依赖；本包被 `packages/adapter` 与 `apps/cli` 消费。
 - **WS 连接类型收敛**：`types.ts` 导出 `WsSocket`、`isWsOpen()` 和 `sendWsText()`，上层不需要在 `dependencies` 声明 `ws`。
 - **入帧 UTF-8 强校验与零原生插件**：`WsClient`、`WsServer` 与 `HttpServer` 同端口升级显式设置 `skipUTF8Validation: false`，且刻意不安装 `bufferutil` / `utf-8-validate`。
-- **ADR-021 补充边界**：KuroBot 的子协议握手、应用层心跳、close-code 感知退避属于协议语义，在 adapter 内自建连接层，不下沉本包。
+- **ADR-021 补充边界**：KuroBridge 的子协议握手、应用层心跳、close-code 感知退避属于协议语义，在 adapter 内自建连接层，不下沉本包。
 - **无全局状态**：不读配置文件、不持有进程生命周期、`host` / `port` / `timeoutMs` 全部由调用方传入。
 
 ## 核心抽象与实现清单

@@ -256,7 +256,7 @@ export function main(): void {
     program
         .name("napuketto")
         .version(cliVersion())
-        .description("Napuketto QQ 机器人框架（Milky、OneBot 11、Satori、KuroBot）");
+        .description("Napuketto QQ 机器人框架（Milky、OneBot 11、Satori、KuroBridge）");
 
     program
         .option(

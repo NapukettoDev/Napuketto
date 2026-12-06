@@ -1,6 +1,6 @@
-# KuroBot 客户端主动连入 Minecraft 服务端。群聊与游戏聊天可互通，带前缀的群命令会发送到游戏。
-[accounts.kurobot]
-url = "ws://127.0.0.1:25580"   # 必填：KuroBot 服务端地址（ws:// 或 wss://）
+# KuroBridge 客户端主动连入 Minecraft 服务端。群聊与游戏聊天可互通，带前缀的群命令会发送到游戏。
+[accounts.kurobridge]
+url = "ws://127.0.0.1:25580"   # 必填：KuroBridge 服务端地址（ws:// 或 wss://）
 #? token = ""                  # 服务端配置了 token 时必须填相同值
 #? client = "napuketto"        # 自报身份，缺省使用 napuketto 或 napuketto/<版本>
 #? commandPrefix = "/"         # QQ 群命令前缀

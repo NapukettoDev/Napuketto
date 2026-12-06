@@ -141,7 +141,7 @@ describe("scaffoldProject 产物（真实落盘）", () => {
         expect(pkg["private"]).toBe(true);
         expect(pkg["type"]).toBe("module");
         expect(pkg["description"]).toBe(
-            "Napuketto 机器人项目（Milky / Satori / OneBot 11 / KuroBot）",
+            "Napuketto 机器人项目（Milky / Satori / OneBot 11 / KuroBridge）",
         );
         const scripts = pkg["scripts"] as Record<string, string>;
         expect(scripts["start"]).toBe("napuketto");

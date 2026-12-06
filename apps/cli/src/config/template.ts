@@ -1,5 +1,5 @@
 import globalTemplate from "../../templates/global.toml?raw";
-import kurobotTemplate from "../../templates/kurobot.toml?raw";
+import kurobridgeTemplate from "../../templates/kurobridge.toml?raw";
 import logTemplate from "../../templates/log.toml?raw";
 import milkyTemplate from "../../templates/milky.toml?raw";
 import onebot11Template from "../../templates/onebot11.toml?raw";
@@ -20,13 +20,13 @@ export function qqInvalidReason(qq: string): QqInvalidReason | undefined {
     return;
 }
 
-export const PROTOCOL_NAMES = ["onebot11", "satori", "kurobot", "milky"] as const;
+export const PROTOCOL_NAMES = ["onebot11", "satori", "kurobridge", "milky"] as const;
 export type ProtocolName = (typeof PROTOCOL_NAMES)[number];
 
 const PROTOCOL_TEMPLATES: Record<ProtocolName, string> = {
     onebot11: onebot11Template,
     satori: satoriTemplate,
-    kurobot: kurobotTemplate,
+    kurobridge: kurobridgeTemplate,
     milky: milkyTemplate,
 };
 
@@ -41,8 +41,8 @@ export interface AccountTemplateInput {
     token?: string;
     /** 入站协议的鉴权 token，优先于 token。 */
     listenerToken?: string;
-    /** KuroBot 服务端地址，仅应用于 KuroBot。 */
-    kurobotUrl?: string;
+    /** KuroBridge 服务端地址，仅应用于 KuroBridge。 */
+    kurobridgeUrl?: string;
 }
 
 export interface RenderConfigOptions {
@@ -77,11 +77,11 @@ function renderProtocol(
 ): string {
     const host = account.host ?? (docker ? "0.0.0.0" : undefined);
     const configuredToken =
-        protocol === "kurobot" ? account.token : (account.listenerToken ?? account.token);
+        protocol === "kurobridge" ? account.token : (account.listenerToken ?? account.token);
     const token = configuredToken ?? (docker ? "REPLACE_WITH_RANDOM_TOKEN" : undefined);
     let text = PROTOCOL_TEMPLATES[protocol];
-    if (protocol === "kurobot" && account.kurobotUrl !== undefined) {
-        const url = tomlString(account.kurobotUrl);
+    if (protocol === "kurobridge" && account.kurobridgeUrl !== undefined) {
+        const url = tomlString(account.kurobridgeUrl);
         text = text.replace(/^url = "[^"]*"/m, () => `url = ${url}`);
     }
     if (host !== undefined) {
@@ -126,7 +126,7 @@ export function renderConfig(options: RenderConfigOptions = {}): string {
             sections.push(renderProtocol(protocol, account, docker));
         }
         if (preset === "full" && options.accounts === undefined) {
-            for (const template of [satoriTemplate, kurobotTemplate, milkyTemplate]) {
+            for (const template of [satoriTemplate, kurobridgeTemplate, milkyTemplate]) {
                 sections.push(template.replace(/^(?!#)(?=\S)/gm, "#? "));
             }
         }

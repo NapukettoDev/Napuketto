@@ -216,13 +216,13 @@ function formatEndpoint(listener: WizardListener): string {
 }
 
 function protocolDetail(protocol: ProtocolName, section: Record<string, unknown>): string {
-    if (protocol === "kurobot") {
+    if (protocol === "kurobridge") {
         const url =
             typeof section["url"] === "string" && section["url"] !== ""
                 ? maskUrlSecrets(section["url"])
                 : "未配置地址";
         const token = hasCredential(section["token"]) ? ", token=***" : "";
-        return `kurobot (${url}${token})`;
+        return `kurobridge (${url}${token})`;
     }
     const listeners = protocolListeners(protocol, section);
     const endpoints =

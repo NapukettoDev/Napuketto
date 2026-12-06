@@ -12,7 +12,7 @@
 | A | 安装并跑起第一个机器人 | [根 README 快速开始](../README.md#快速开始) → [配置指南](guides/configuration.md) |
 | A | 环境变量与数据目录布局 | [环境变量与路径](guides/environment.md) |
 | A | Docker 部署 | [Docker 指南](guides/docker.md) |
-| A | 接 Koishi / 第三方客户端 | [OneBot 11](protocols/onebot11.md) · [Satori](protocols/satori.md) · [KuroBot](protocols/kurobot.md) · [Milky](protocols/milky.md) |
+| A | 接 Koishi / 第三方客户端 | [OneBot 11](protocols/onebot11.md) · [Satori](protocols/satori.md) · [KuroBridge](protocols/kurobridge.md) · [Milky](protocols/milky.md) |
 | A | 启动失败、掉线、端口冲突 | [运维与排障](guides/operations.md) |
 | B | 本地开发、构建与测试 | [开发指南](guides/development.md) |
 | B | CI、PR 模板、Changesets 与发布 | [发布与 CI 规范](guides/release.md) |
@@ -35,7 +35,7 @@
 | [guides/release.md](guides/release.md) | CI 工作流、PR 模板、pre-commit、Changesets 与 npm 发布链 | CI、发布脚本或 PR 流程变更 |
 | [protocols/onebot11.md](protocols/onebot11.md) | OB11 配置、动作/事件面、ID 映射、差异 | 增改 OB11 行为 |
 | [protocols/satori.md](protocols/satori.md) | Satori 传输、动作/事件、元素编解码 | 增改 Satori 行为 |
-| [protocols/kurobot.md](protocols/kurobot.md) | KuroBridge WS 客户端、映射、限制 | 增改 KuroBot 行为 |
+| [protocols/kurobridge.md](protocols/kurobridge.md) | KuroBridge WS 客户端、映射、限制 | 增改 KuroBridge 行为 |
 | [protocols/milky.md](protocols/milky.md) | Milky 配置、能力面、已知差异 | Milky 接口实现变更 |
 
 包内文档入口（详见各包 `README.md` 与 `docs/`）：

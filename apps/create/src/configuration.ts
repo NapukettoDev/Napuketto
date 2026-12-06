@@ -83,7 +83,7 @@ async function askProtocols(): Promise<ProtocolName[] | undefined> {
             { value: "onebot11", label: PROTOCOL_LABELS.onebot11 },
             { value: "milky", label: PROTOCOL_LABELS.milky },
             { value: "satori", label: PROTOCOL_LABELS.satori },
-            { value: "kurobot", label: PROTOCOL_LABELS.kurobot },
+            { value: "kurobridge", label: PROTOCOL_LABELS.kurobridge },
         ],
         initialValues: ["onebot11"],
         required: true,
@@ -91,7 +91,7 @@ async function askProtocols(): Promise<ProtocolName[] | undefined> {
     return typeof protocols === "symbol" ? undefined : protocols;
 }
 
-function validateKurobotUrl(input: string | undefined): string | undefined {
+function validateKurobridgeUrl(input: string | undefined): string | undefined {
     const value = input?.trim() ?? "";
     const url = URL.parse(value);
     if (
@@ -106,12 +106,12 @@ function validateKurobotUrl(input: string | undefined): string | undefined {
     return;
 }
 
-async function askKurobotUrl(): Promise<string | undefined> {
+async function askKurobridgeUrl(): Promise<string | undefined> {
     const url = await text({
-        message: "KuroBot 服务端地址",
+        message: "KuroBridge 服务端地址",
         placeholder: "ws://127.0.0.1:25580",
         defaultValue: "ws://127.0.0.1:25580",
-        validate: validateKurobotUrl,
+        validate: validateKurobridgeUrl,
     });
     return typeof url === "string" ? url.trim() : undefined;
 }
@@ -187,15 +187,15 @@ async function configureAccount(
     interactive: boolean,
 ): Promise<Configuration | undefined> {
     const account: CustomAccount = { qq, protocols };
-    if (interactive && protocols.includes("kurobot")) {
-        const kurobotUrl = await askKurobotUrl();
-        if (kurobotUrl === undefined) {
+    if (interactive && protocols.includes("kurobridge")) {
+        const kurobridgeUrl = await askKurobridgeUrl();
+        if (kurobridgeUrl === undefined) {
             return;
         }
-        account.kurobotUrl = kurobotUrl;
+        account.kurobridgeUrl = kurobridgeUrl;
     }
 
-    if (protocols.some((protocol) => protocol !== "kurobot")) {
+    if (protocols.some((protocol) => protocol !== "kurobridge")) {
         const listener = await configureListener(host, interactive);
         return listener && { preset: "custom", account: { ...account, ...listener } };
     }
@@ -212,7 +212,7 @@ export function configurationSummary(config: Configuration): string {
             : "配置摘要 · Docker 部署模板（docker） · QQ 号待填写 · OneBot 11 监听待配置 Token 后启用";
     }
 
-    const { qq, protocols, host, listenerToken, kurobotUrl } = config.account;
+    const { qq, protocols, host, listenerToken, kurobridgeUrl } = config.account;
     const lines = [
         `配置摘要 · QQ ***${qq.slice(-4)}`,
         `协议 · ${protocols.map((protocol) => PROTOCOL_LABELS[protocol]).join(" / ")}`,
@@ -221,11 +221,11 @@ export function configurationSummary(config: Configuration): string {
         const token = listenerToken === undefined ? "未生成" : `***${listenerToken.slice(-4)}`;
         lines.push(`监听 · ${host} · Token ${token}`);
     }
-    if (protocols.includes("kurobot")) {
+    if (protocols.includes("kurobridge")) {
         lines.push(
-            kurobotUrl === undefined
-                ? "KuroBot · 使用模板中的服务端地址"
-                : "KuroBot · 服务端地址已设置",
+            kurobridgeUrl === undefined
+                ? "KuroBridge · 使用模板中的服务端地址"
+                : "KuroBridge · 服务端地址已设置",
         );
     }
     return lines.join("\n");

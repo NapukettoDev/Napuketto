@@ -9,7 +9,7 @@
 
 ## 项目概览
 
-Napuketto：基于原生模块（`wrapper.node`）的自托管机器人框架，提供 Milky、OneBot 11、Satori 与 KuroBot 协议支持。 技术栈：pnpm monorepo + TypeScript (ESM) + tsdown + Biome + Fallow，MIT 协议，包名前缀 `@napuketto/*`。
+Napuketto：基于原生模块（`wrapper.node`）的自托管机器人框架，提供 Milky、OneBot 11、Satori 与 KuroBridge 协议支持。 技术栈：pnpm monorepo + TypeScript (ESM) + tsdown + Biome + Fallow，MIT 协议，包名前缀 `@napuketto/*`。
 
 ## 硬性约束（违反 = 错误）
 

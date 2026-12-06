@@ -11,7 +11,7 @@ Napuketto 是基于 QQ NT 客户端原生模块（`wrapper.node`）的机器人�
   不注入 QQ 进程、无 UI。Windows 用 PE stub `QQNT.dll`（PATH 前置转发宿主符号）；
   Linux 用 `libnapuketto_stub.so` + `LD_PRELOAD` 加载官方 ELF `wrapper.node`，不需要
   Wine（ADR-027，见 [decisions.md](decisions.md)）。
-- **多协议对外**：OneBot 11、Satori、Milky，另含 KuroBot 群服互通客户端。
+- **多协议对外**：OneBot 11、Satori、Milky，另含 KuroBridge 群服互通客户端。
 - **全自研**：pnpm monorepo + TypeScript + tsdown + biome + vitest；MIT 许可。
 - **单一配置**：项目根一份 `napuketto.toml`（支持 `NAPUKETTO_CONFIG_JSON` 零落盘内联覆盖），账号必填，协议段内嵌在 `[[accounts]]` 下。
 
@@ -26,7 +26,7 @@ Napuketto 是基于 QQ NT 客户端原生模块（`wrapper.node`）的机器人�
 | `packages/kernel` | `@napuketto/kernel` | 唯一原生交互层：wrapper 加载、登录/session、业务 API、事件通道、缓存、配置/路径/日志/错误 |
 | `packages/network` | `@napuketto/network` | 协议无关传输原语：HTTP server/client、WS server/client、SSE、泛型广播 |
 | `packages/media` | `@napuketto/media` | 媒体识别与转码：图片尺寸/类型、silk、ffmpeg 视频 |
-| `packages/adapter` | `@napuketto/adapter` | 协议适配器容器：core 框架 + onebot11 / satori / kurobot / milky |
+| `packages/adapter` | `@napuketto/adapter` | 协议适配器容器：core 框架 + onebot11 / satori / kurobridge / milky |
 | `packages/loader` | `@napuketto/loader` | QQ 原生文件定位/下载、stub 校验、自建宿主启动、实例锁、IPC |
 | `apps/cli` | `@napuketto/cli` | 命令行入口：单账号/多账号 supervisor、config、status/stop/restart |
 | `apps/create` | `create-napuketto` | 项目脚手架：生成 `napuketto.toml` 与目录骨架 |
@@ -81,7 +81,7 @@ CLI（单账号或 supervisor）
             ├─ wrapper.node（dlopen）
             └─ kernel → 登录/session → 事件通道/缓存/API
                  ├─ adapter（onebot11 / satori / milky）→ network 传输
-                 └─ adapter（kurobot）→ 自带 WS 客户端
+                 └─ adapter（kurobridge）→ 自带 WS 客户端
 ```
 
 自建宿主没有 QQ 进程和 UI，因此“无头阻断”天然满足；载具层历史职责（激活 `cpp_impl`、

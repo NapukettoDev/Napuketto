@@ -289,9 +289,6 @@ importers:
 
   packages/adapter:
     dependencies:
-      '@kuro-bridge/protocol':
-        specifier: ^0.5.0
-        version: 0.5.0
       '@napuketto/kernel':
         specifier: workspace:*
         version: link:../kernel
@@ -608,11 +605,6 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
-
-  '@kuro-bridge/protocol@0.5.0':
-    resolution: {integrity: sha512-wXnyG1XwQkb3hpQgAT9s5FUzJ5ZVChNHlbmn1Q+7Lnl6AgkzN+IyuuxQGoaQsoMZ7sxi4yX67h16smUkOqg9Jg==}
-    engines: {node: '>=22.18.0'}
-    hasBin: true
 
   '@manypkg/find-root@3.1.0':
     resolution: {integrity: sha512-BcSqCyKhBVZ5YkSzOiheMCV41kqAFptW6xGqYSTjkVTl9XQpr+pqHhwgGCOHQtjDCv7Is6EFyA14Sm5GVbVABA==}
@@ -1940,10 +1932,6 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
-
-  '@kuro-bridge/protocol@0.5.0':
-    dependencies:
-      zod: 4.6.7
 
   '@manypkg/find-root@3.1.0':
     dependencies:

@@ -1,6 +1,6 @@
 # @napuketto/adapter 四协议内部实现机制
 
-> 本页说明 OneBot 11、Satori、KuroBot、Milky 在 `@napuketto/adapter` 内的事件管线、连接管理与传输装配实现细节。
+> 本页说明 OneBot 11、Satori、KuroBridge、Milky 在 `@napuketto/adapter` 内的事件管线、连接管理与传输装配实现细节。
 > 面向 `@napuketto/adapter` 贡献者；对外配置、动作与事件规格见根 [docs/protocols/](../../../docs/protocols/)。
 
 OneBot 11 和 Satori 的传输用例在回环地址请求系统分配端口，客户端读取已启动监听器的实际地址。
@@ -28,12 +28,12 @@ OneBot 11 和 Satori 的传输用例在回环地址请求系统分配端口，�
 - **分页与游标**：`message.list` 沿已接线方向读取较早消息，排除锚点，默认 50 条、上限 100 条；仅当存在下一条不同消息时才返回 `prev` / `next`；不支持的方向返回参数错误。
 - **表态与媒体**：`reaction.create` / `reaction.delete` 委托 `MsgApi.setMsgEmojiLikeById` 精确查询 `msgSeq` 并写入表态（删除仅支持自己的表态）。挂载 `mediaProxy` 时，`HttpServer.onRawRequest` 承接鉴权后的 `GET /v1/proxy/*`（复用 `internal:qq/<账号>/_tmp/<条目>/<文件>` 校验与 `leaseInternalMedia` 租约打开只读流，按魔数/扩展名返回 `Content-Type`），且 `READY` 与 `POST /v1/meta` 声明 `proxy_urls: ["internal:"]`。
 
-## KuroBot 自建连接层
+## KuroBridge 自建连接层
 
-用户规格见 [kurobot.md](../../../docs/protocols/kurobot.md)；源码在 `src/kurobot/`。
+用户规格见 [kurobridge.md](../../../docs/protocols/kurobridge.md)；源码在 `src/kurobridge/`。
 
-- **独立连接（`KurobotConnection`）**：使用 Node 内置 `WebSocket`（不复用 `network.WsClient`，ADR-021），实现 `kurobridge-ws.v1` 子协议握手、每次 open 重发 `hello`、15s 应用层 ping 与 close-code（`1002`/`1008` 或 `hello_ack ok:false` 永久停止，其余 1s–60s 退避）重连。只向服务端发送 token，本地不新增校验路径。
-- **会话与 pending 映射**：命令与查询分别最多保留 256 个待回执请求（60s 失效，满表淘汰最早项），收到 `command_result` 按 UUID 找回群号渲染回群（支持 `chunkIndex` / `totalChunks` / `isFinal` 分段缓冲至末片合并；超过 1500 UTF-16 码元截断）。纯出向协议不建 `EventBroadcaster`，收向订阅共用 `subscribeRawMessages`。协议 schema 直接依赖 `@kuro-bridge/protocol`。
+- **独立连接（`KurobridgeConnection`）**：使用 Node 内置 `WebSocket`（不复用 `network.WsClient`，ADR-021），实现 `kurobridge-ws.v1` 子协议握手、每次 open 重发 `hello`、15s 应用层 ping 与 close-code（`1002`/`1008` 或 `hello_ack ok:false` 永久停止，其余 1s–60s 退避）重连。只向服务端发送 token，本地不新增校验路径。
+- **会话与 pending 映射**：命令与查询分别最多保留 256 个待回执请求（60s 失效，满表淘汰最早项），收到 `command_result` 按 UUID 找回群号渲染回群（支持 `chunkIndex` / `totalChunks` / `isFinal` 分段缓冲至末片合并；超过 1500 UTF-16 码元截断）。纯出向协议不建 `EventBroadcaster`，收向订阅共用 `subscribeRawMessages`。协议 schema 在 `schema.ts` 内本地维护（1.0.0 冻结）。
 
 ## Milky 单端口传输
 

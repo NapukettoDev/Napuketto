@@ -85,7 +85,7 @@
         {
             "includes": [
                 "packages/*/src/index.ts",
-                "packages/adapter/src/{framework,kurobot,milky,onebot11,satori}/index.ts"
+                "packages/adapter/src/{framework,kurobridge,milky,onebot11,satori}/index.ts"
             ],
             "linter": {
                 "rules": {

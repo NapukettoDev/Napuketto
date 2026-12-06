@@ -15,7 +15,7 @@ import type { KernelLike } from "./types.js";
 /** 协议段表（协议键 → 宽松段对象；装配时 zod 校验）。 */
 type SectionMap = Record<ProtocolKey, Record<string, unknown>>;
 
-/** 协议配置段（账号内 [onebot11] / [satori] / [kurobot] / [milky]，宽松对象，装配时 zod 校验）。 */
+/** 协议配置段（账号内 [onebot11] / [satori] / [kurobridge] / [milky]，宽松对象，装配时 zod 校验）。 */
 export interface ProtocolSections {
     cfgFile: string;
     /** 表驱动访问面：协议键 → 段对象（装配方按 PROTOCOL_KEYS 消费）。 */
@@ -23,14 +23,14 @@ export interface ProtocolSections {
     /** 具名投影（兼容既有调用方；= sections.onebot11 等，同一引用）。 */
     ob11Section: Record<string, unknown>;
     satoriSection: Record<string, unknown>;
-    kurobotSection: Record<string, unknown>;
+    kurobridgeSection: Record<string, unknown>;
     milkySection: Record<string, unknown>;
 }
 
 /** ProtocolSections 的具名投影面（兼容既有测试与调用方）。 */
 type SectionFields = Pick<
     ProtocolSections,
-    "sections" | "ob11Section" | "satoriSection" | "kurobotSection" | "milkySection"
+    "sections" | "ob11Section" | "satoriSection" | "kurobridgeSection" | "milkySection"
 >;
 
 /** 内联来源时 cfgFile 的哨兵值（非文件路径；日志/错误标注里不出现真实路径）。 */
@@ -68,7 +68,7 @@ function sectionOf(account: AccountLike, key: ProtocolKey): Record<string, unkno
 
 /** 全空协议段表（未找到账号 / 无协议段 / 读取失败）。 */
 function emptySections(): SectionMap {
-    return { onebot11: {}, satori: {}, kurobot: {}, milky: {} };
+    return { onebot11: {}, satori: {}, kurobridge: {}, milky: {} };
 }
 
 /** 协议段表 → ProtocolSections（具名属性只是同一批对象的兼容投影）。 */
@@ -77,7 +77,7 @@ function sectionFields(sections: SectionMap): SectionFields {
         sections,
         ob11Section: sections.onebot11,
         satoriSection: sections.satori,
-        kurobotSection: sections.kurobot,
+        kurobridgeSection: sections.kurobridge,
         milkySection: sections.milky,
     };
 }

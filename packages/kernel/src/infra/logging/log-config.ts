@@ -53,7 +53,7 @@ export interface LogConfig {
     banner: boolean;
     /** 时间戳渲染模式（json 格式恒为 ISO8601，不受此键影响）。 */
     timestamp: TimestampMode;
-    /** false = 未绑定频道的群消息接收行不打（需 kurobot 握手拿到绑定表后生效）。 */
+    /** false = 未绑定频道的群消息接收行不打（需 kurobridge 握手拿到绑定表后生效）。 */
     unboundReceive: boolean;
     /** 按模块覆盖全局级别。 */
     levels: Partial<Record<LogModuleName, LogLevel>>;

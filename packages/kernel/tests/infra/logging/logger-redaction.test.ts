@@ -97,7 +97,10 @@ describe("createLogger 结构化凭据脱敏", () => {
                             },
                             milky: { token: "fake-h03-milky", port: 3001 },
                             satori: { token: "fake-h03-satori" },
-                            kurobot: { token: "fake-h03-kurobot", url: "wss://example.invalid/ws" },
+                            kurobridge: {
+                                token: "fake-h03-kurobridge",
+                                url: "wss://example.invalid/ws",
+                            },
                         },
                     ],
                 },

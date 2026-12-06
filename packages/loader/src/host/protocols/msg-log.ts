@@ -81,10 +81,10 @@ function formatMessageLog(kernel: KernelLike, msg: unknown): MessageLogLine {
 }
 
 /**
- * 接收行绑定过滤 holder：kurobot 适配器握手（hello_ack /
+ * 接收行绑定过滤 holder：kurobridge 适配器握手（hello_ack /
  * bindings_updated）后填充 current；[log].unboundReceive=false 时 setupMsgLogging
  * 消费——未绑定频道的群消息接收行不打（私聊无绑定概念，恒放行）。
- * null = 无绑定信息（kurobot 未启用/未握手），不过滤。
+ * null = 无绑定信息（kurobridge 未启用/未握手），不过滤。
  */
 export interface ReceiveLogFilter {
     current: ((peerUin: string, isGroup: boolean) => boolean) | null;

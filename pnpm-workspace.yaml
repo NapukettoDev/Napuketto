@@ -35,7 +35,6 @@ overrides:
 # （旧写法列了 14 条具体版本，永远不清）。
 minimumReleaseAgeExclude:
   - "@napuketto/*"
-  - "@kuro-bridge/*"
   - '@silkr/silkr-darwin-arm64@1.0.0'
   - '@silkr/silkr-darwin-x64@1.0.0'
   - '@silkr/silkr-linux-x64-gnu@1.0.0'

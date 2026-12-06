@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="860" height="500" viewBox="0 0 860 500" role="img" aria-labelledby="title desc">
 <title id="title">Napuketto 架构总览</title>
-<desc id="desc">CLI / supervisor 启动 boot，boot 拉起自建宿主（标准 Node，加载 stub QQNT.dll 与 wrapper.node）；wrapper.node 向下接 kernel，kernel 下方是 adapter，adapter 对外提供 Milky、OneBot 11、Satori、KuroBot 四套协议。</desc>
+<desc id="desc">CLI / supervisor 启动 boot，boot 拉起自建宿主（标准 Node，加载 stub QQNT.dll 与 wrapper.node）；wrapper.node 向下接 kernel，kernel 下方是 adapter，adapter 对外提供 Milky、OneBot 11、Satori、KuroBridge 四套协议。</desc>
 <defs>
 <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
 <path d="M0 0 L10 5 L0 10 Z" fill="#8b949e"/>
@@ -45,5 +45,5 @@
 <text x="166" y="460" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif" font-size="15.5" font-weight="400" fill="#f4f4f5">Milky</text>
 <text x="342" y="460" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif" font-size="15.5" font-weight="400" fill="#f4f4f5">OneBot 11</text>
 <text x="518" y="460" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif" font-size="15.5" font-weight="400" fill="#f4f4f5">Satori</text>
-<text x="694" y="460" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif" font-size="15.5" font-weight="400" fill="#f4f4f5">KuroBot</text>
+<text x="694" y="460" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif" font-size="15.5" font-weight="400" fill="#f4f4f5">KuroBridge</text>
 </svg>

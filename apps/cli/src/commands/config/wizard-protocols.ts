@@ -25,7 +25,7 @@ import { generateConfigToken } from "./commands.js";
 export const PROTOCOL_LABELS: Record<ProtocolName, string> = {
     onebot11: "OneBot 11",
     satori: "Satori",
-    kurobot: "KuroBot",
+    kurobridge: "KuroBridge",
     milky: "Milky",
 };
 
@@ -183,7 +183,10 @@ async function configureListener(
     });
 }
 
-export function validateKurobotUrl(input: string | undefined, fallback = ""): string | undefined {
+export function validateKurobridgeUrl(
+    input: string | undefined,
+    fallback = "",
+): string | undefined {
     const value = (input || fallback).trim();
     const url = URL.parse(value);
     if (
@@ -198,19 +201,19 @@ export function validateKurobotUrl(input: string | undefined, fallback = ""): st
     return;
 }
 
-async function configureKurobot(
+async function configureKurobridge(
     section: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
     const current = typeof section["url"] === "string" ? section["url"] : "ws://127.0.0.1:25580";
     const url = answer(
         await text({
-            message: "KuroBot 服务端地址",
+            message: "KuroBridge 服务端地址",
             placeholder: current,
             defaultValue: current,
-            validate: (input) => validateKurobotUrl(input, current),
+            validate: (input) => validateKurobridgeUrl(input, current),
         }),
     ).trim();
-    log.info("KuroBot Token 需与服务端配置一致。");
+    log.info("KuroBridge Token 需与服务端配置一致。");
     const token = await askToken(
         typeof section["token"] === "string" ? section["token"] : undefined,
     );
@@ -259,8 +262,8 @@ export async function chooseAccountProtocols(
     }
     for (const protocol of added) {
         const section = defaults[protocol] ?? {};
-        if (protocol === "kurobot") {
-            next[protocol] = await configureKurobot(section);
+        if (protocol === "kurobridge") {
+            next[protocol] = await configureKurobridge(section);
         } else {
             next[protocol] = section;
             for (const listener of protocolListeners(protocol, section)) {
@@ -319,7 +322,7 @@ export async function editAccountProtocol(
 ): Promise<CliAccountConfig> {
     const next = { ...account };
     const section = account[protocol] ?? {};
-    const listeners = protocol === "kurobot" ? [] : protocolListeners(protocol, section);
+    const listeners = protocol === "kurobridge" ? [] : protocolListeners(protocol, section);
     const action = answer(
         await select<WizardListener | "endpoint" | "media" | "rotate" | "back">({
             message: PROTOCOL_LABELS[protocol],
@@ -332,12 +335,12 @@ export async function editAccountProtocol(
                 {
                     value: "endpoint",
                     label: "修改服务端地址和 Token",
-                    disabled: protocol !== "kurobot",
+                    disabled: protocol !== "kurobridge",
                 },
                 {
                     value: "media",
                     label: "调整 media.outboundPolicy",
-                    disabled: protocol === "kurobot",
+                    disabled: protocol === "kurobridge",
                 },
                 { value: "rotate", label: "轮换协议级随机 Token", hint: "实例级 Token 保持原值" },
                 { value: "back", label: "返回" },
@@ -347,7 +350,7 @@ export async function editAccountProtocol(
     if (typeof action === "object") {
         await editListener(next, action, otherAccounts);
     } else if (action === "endpoint") {
-        next[protocol] = await configureKurobot(section);
+        next[protocol] = await configureKurobridge(section);
     } else if (action === "media") {
         next[protocol] = await editMediaPolicy(section);
     } else if (action === "rotate") {

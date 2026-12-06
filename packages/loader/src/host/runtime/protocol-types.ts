@@ -108,11 +108,11 @@ export interface SatoriAdapterOptionsLike {
 }
 
 /**
- * Kurobot 构造入参（`KurobotAdapterOptions` 的 loader 侧结构面）。
+ * Kurobridge 构造入参（`KurobridgeAdapterOptions` 的 loader 侧结构面）。
  *
  * 纯出向 WS 客户端协议：无广播器、无传输门面。
  */
-export interface KurobotAdapterOptionsLike {
+export interface KurobridgeAdapterOptionsLike {
     config: unknown;
     msgChannel: EventChannelLike;
     msgApi: MsgApiLike;
@@ -248,11 +248,11 @@ export interface SatoriModuleLike {
     NapukettoSatoriAdapter: new (options: SatoriAdapterOptionsLike) => AdapterLifecycleLike;
 }
 
-/** adapter 包 kurobot 子路径最小面（@napuketto/adapter，动态 import）。 */
-export interface KurobotModuleLike {
-    kurobotConfigSchema: ConfigSchemaLike;
-    kurobotConfigDefaults: () => unknown;
-    NapukettoKurobotAdapter: new (options: KurobotAdapterOptionsLike) => AdapterLifecycleLike;
+/** adapter 包 kurobridge 子路径最小面（@napuketto/adapter，动态 import）。 */
+export interface KurobridgeModuleLike {
+    kurobridgeConfigSchema: ConfigSchemaLike;
+    kurobridgeConfigDefaults: () => unknown;
+    NapukettoKurobridgeAdapter: new (options: KurobridgeAdapterOptionsLike) => AdapterLifecycleLike;
 }
 
 /** adapter 包 milky 子路径最小面（@napuketto/adapter，动态 import）。 */

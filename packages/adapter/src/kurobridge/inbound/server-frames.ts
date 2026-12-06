@@ -1,12 +1,12 @@
 /**
- * kurobot inbound 服务端帧域：服务端帧 → 模板渲染回群文本、status 快照缓存、
+ * kurobridge inbound 服务端帧域：服务端帧 → 模板渲染回群文本、status 快照缓存、
  * 绑定集维护（bindings_updated / query_result）、command_result 关联回发群。
  * 共享状态在 session.ts。
  */
 import { ChatType, errorMessage } from "@napuketto/kernel";
-import type { KurobotConfig } from "../config.js";
-import type { KurobotConnectionOptions, ServerEventMessage } from "../connection.js";
-import type { KurobotSession } from "../session.js";
+import type { KurobridgeConfig } from "../config.js";
+import type { KurobridgeConnectionOptions, ServerEventMessage } from "../connection.js";
+import type { KurobridgeSession } from "../session.js";
 import {
     renderCommandResult,
     renderDeathText,
@@ -14,22 +14,22 @@ import {
     renderTemplate,
     truncateForGroup,
 } from "../translate.js";
-import type { KurobotMsgApi } from "../types.js";
+import type { KurobridgeMsgApi } from "../types.js";
 
-export interface KurobotServerFrameDeps {
-    msgApi: KurobotMsgApi;
-    requireConfig: () => KurobotConfig;
-    session: KurobotSession;
-    logger?: KurobotConnectionOptions["logger"] | undefined;
+export interface KurobridgeServerFrameDeps {
+    msgApi: KurobridgeMsgApi;
+    requireConfig: () => KurobridgeConfig;
+    session: KurobridgeSession;
+    logger?: KurobridgeConnectionOptions["logger"] | undefined;
 }
 
-export class KurobotServerFrameHandler {
-    private readonly msgApi: KurobotMsgApi;
-    private readonly requireConfig: () => KurobotConfig;
-    private readonly session: KurobotSession;
-    private readonly log: KurobotConnectionOptions["logger"];
+export class KurobridgeServerFrameHandler {
+    private readonly msgApi: KurobridgeMsgApi;
+    private readonly requireConfig: () => KurobridgeConfig;
+    private readonly session: KurobridgeSession;
+    private readonly log: KurobridgeConnectionOptions["logger"];
 
-    constructor(deps: KurobotServerFrameDeps) {
+    constructor(deps: KurobridgeServerFrameDeps) {
         this.msgApi = deps.msgApi;
         this.requireConfig = deps.requireConfig;
         this.session = deps.session;
@@ -76,7 +76,7 @@ export class KurobotServerFrameHandler {
                     truncateForGroup(
                         renderDeathText(
                             this.requireConfig().deathTemplate,
-                            msg.body.player,
+                            msg.body.playerName,
                             msg.body.message,
                             { serverId: msg.body.serverId, serverName: msg.body.serverName },
                         ),
@@ -149,16 +149,16 @@ export class KurobotServerFrameHandler {
                 return;
             case "bindings_updated":
                 this.session.applyBindings(msg.body.channelBindings);
-                this.log?.info({ bindings: msg.body.channelBindings }, "kurobot: 绑定表已更新");
+                this.log?.info({ bindings: msg.body.channelBindings }, "kurobridge: 绑定表已更新");
                 return;
             case "command_result": {
                 const resolved = this.session.consumeCommandResult(msg.id, msg.body);
                 if (resolved.status === "missing") {
-                    this.log?.warn({ id: msg.id }, "kurobot: command_result 无对应请求，丢弃");
+                    this.log?.warn({ id: msg.id }, "kurobridge: command_result 无对应请求，丢弃");
                     return;
                 }
                 if (resolved.status === "buffering") {
-                    this.log?.debug({ id: msg.id }, "kurobot: command_result 分片已缓冲");
+                    this.log?.debug({ id: msg.id }, "kurobridge: command_result 分片已缓冲");
                     return;
                 }
                 this.sendToGroup(
@@ -180,7 +180,7 @@ export class KurobotServerFrameHandler {
     ): void {
         this.log?.info(
             { type, serverId: body.serverId, serverName: body.serverName },
-            `kurobot: 收到服务器生命周期事件 ${type}`,
+            `kurobridge: 收到服务器生命周期事件 ${type}`,
         );
         const config = this.requireConfig();
         const template =
@@ -204,10 +204,10 @@ export class KurobotServerFrameHandler {
         this.msgApi
             .sendMessage({ chatType: ChatType.GROUP, peerUid: channel }, [{ type: "text", text }])
             .then(() => {
-                this.log?.debug({ channel }, "kurobot: 群消息已发送");
+                this.log?.debug({ channel }, "kurobridge: 群消息已发送");
             })
             .catch((err: unknown) => {
-                this.log?.error({ channel, err: errorMessage(err) }, "kurobot: 群消息发送失败");
+                this.log?.error({ channel, err: errorMessage(err) }, "kurobridge: 群消息发送失败");
             });
     }
 }

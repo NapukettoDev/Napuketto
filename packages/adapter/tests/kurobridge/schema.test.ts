@@ -1,5 +1,5 @@
 /**
- * schema.test.ts：kurobridge-ws 协议 schema 互验测试（基于 `@kuro-bridge/protocol`）。
+ * schema.test.ts：kurobridge-ws 1.0.0 协议 schema 测试。
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -31,7 +31,7 @@ import {
     statusFrame,
     WS_SUBPROTOCOL,
     wireFrameSchema,
-} from "../../src/kurobot/schema.js";
+} from "../../src/kurobridge/schema.js";
 
 /** 请求帧测试用固定 UUID（golden 锁线格式用）。 */
 const UUID_A = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
@@ -52,17 +52,17 @@ function expectGoldenRoundTrip(
 }
 
 describe("协议元信息", () => {
-    it("协议名 / 版本 0.5.0 / 子协议 kurobridge-ws.v1", () => {
+    it("协议名 / 版本 1.0.0 / 子协议 kurobridge-ws.v1", () => {
         expect(PROTOCOL_NAME).toBe("kurobridge-ws");
-        expect(PROTOCOL_VERSION).toBe("0.5.0");
+        expect(PROTOCOL_VERSION).toBe("1.0.0");
         expect(WS_SUBPROTOCOL).toBe("kurobridge-ws.v1");
     });
 
     it("主版本相同即兼容（isProtocolVersionCompatible）", () => {
-        expect(isProtocolVersionCompatible("0.5.0", "0.4.0")).toBe(true);
-        expect(isProtocolVersionCompatible("0.2.0", "0.5.0")).toBe(true);
-        expect(isProtocolVersionCompatible("1.0.0", "0.5.0")).toBe(false);
-        expect(isProtocolVersionCompatible("bad", "0.5.0")).toBe(false);
+        expect(isProtocolVersionCompatible("1.0.0", "1.2.0")).toBe(true);
+        expect(isProtocolVersionCompatible("1.1.0", "1.0.0")).toBe(true);
+        expect(isProtocolVersionCompatible("2.0.0", "1.0.0")).toBe(false);
+        expect(isProtocolVersionCompatible("bad", "1.0.0")).toBe(false);
     });
 });
 
@@ -121,7 +121,7 @@ describe("golden 帧对表：Server → Peer", () => {
     });
 
     it("hello_ack error（版本不符 → close 1002；token 错 → close 1008）", () => {
-        const golden = `{"header":{"type":"hello_ack","id":"${UUID_A}"},"body":{"ok":false,"reason":"auth failed"}}`;
+        const golden = `{"header":{"type":"hello_ack","id":"${UUID_A}"},"body":{"ok":false,"error":"auth failed","code":"AUTH_FAILED"}}`;
         expectGoldenRoundTrip(helloAckFrame, golden);
     });
 
@@ -142,9 +142,9 @@ describe("golden 帧对表：Server → Peer", () => {
         );
     });
 
-    it("death（⚠️ 字段名是 player/message，与 join/leave 的 playerName 不一致——照抄 SSOT 不「修正」；message 允许空串）", () => {
+    it("death（1.0.0 统一字段名 playerName/message；message 允许空串）", () => {
         const golden =
-            '{"header":{"type":"death"},"body":{"channel":"808","player":"Alex","message":""}}';
+            '{"header":{"type":"death"},"body":{"channel":"808","playerName":"Alex","message":""}}';
         expectGoldenRoundTrip(deathFrame, golden);
     });
 
@@ -203,8 +203,8 @@ describe("golden 帧对表：Server → Peer", () => {
         );
     });
 
-    it("query_result（data 形状由 kind 决定）", () => {
-        const goldenOk = `{"header":{"type":"query_result","id":"${UUID_B}"},"body":{"ok":true,"data":["808"]}}`;
+    it("query_result（1.0.0 按 ok 与 kind 判别联合体）", () => {
+        const goldenOk = `{"header":{"type":"query_result","id":"${UUID_B}"},"body":{"ok":true,"kind":"bindings","data":["808"]}}`;
         expectGoldenRoundTrip(queryResultFrame, goldenOk);
     });
 

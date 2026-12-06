@@ -9,10 +9,10 @@
  * 1. `package.json` 的 `"."` 子路径需要真实文件存在，`import.meta.resolve()` /
  *    `createRequire().resolve()` 才解析得到本包（外部消费方据此定位 dist）；
  * 2. cli 把解析结果注入 `NAPUKETTO_ADAPTER_ENTRY`，loader 再按 `index.mjs` →
- *    `core|onebot11|satori|kurobot|milky/index.mjs` 字符串替换推出各协议入口
+ *    `core|onebot11|satori|kurobridge|milky/index.mjs` 字符串替换推出各协议入口
  *    （见 loader `assemble-protocols.ts` / `ipc-ob11.ts` 的 `INDEX_MJS_RE`）。
  *
- * 子路径导出（./core、./onebot11、./satori、./kurobot、./milky）保持不变；
+ * 子路径导出（./core、./onebot11、./satori、./kurobridge、./milky）保持不变；
  * 本文件只追加聚合，不改变任何子路径的解析结果。
  */
 
@@ -34,8 +34,8 @@ export {
     runAction,
 } from "./framework/index.js";
 export type { ProtocolMediaConfig } from "./internal/infra/media-config.js";
-export type { KurobotAdapterOptions, KurobotConfig } from "./kurobot/index.js";
-export { kurobotConfigSchema, NapukettoKurobotAdapter } from "./kurobot/index.js";
+export type { KurobridgeAdapterOptions, KurobridgeConfig } from "./kurobridge/index.js";
+export { kurobridgeConfigSchema, NapukettoKurobridgeAdapter } from "./kurobridge/index.js";
 export type { MilkyAdapterOptions, MilkyConfig } from "./milky/index.js";
 export { milkyConfigSchema, NapukettoMilkyAdapter } from "./milky/index.js";
 export type {

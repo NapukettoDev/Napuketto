@@ -59,7 +59,7 @@ export interface KernelServices {
      */
     calibLogger: LoggerLike;
     /**
-     * 接收行绑定过滤 holder：kurobot 握手拿到绑定表后填充 current（返回该频道是否绑定）；
+     * 接收行绑定过滤 holder：kurobridge 握手拿到绑定表后填充 current（返回该频道是否绑定）；
      * [log].unboundReceive=false 时未绑定频道的接收行不打。null = 无绑定信息（不过滤）。
      */
     receiveFilter: ReceiveLogFilterLike;

@@ -142,8 +142,8 @@ OB11 模板列出账号级 `media.messageBudget`，CLI 配置检查复用 OB11 s
 `apps/cli/templates/` 保存全局、日志和四套协议的 TOML 片段。`#? ` 标记可展开的配置行；
 普通生成时这些行保持注释，契约测试展开后对照主配置和协议 schema 双向检查字段。
 `config init` 和首次生成使用 `full` 预设，默认只启用 OneBot 11。脚手架可选择任一预设。
-`custom` 按账号选择协议、监听地址、鉴权 token 和 KuroBot 服务端 URL。
-`AccountTemplateInput.kurobotUrl` 覆盖 KuroBot 的 `url`，`listenerToken` 给入站协议设置独立凭据，
+`custom` 按账号选择协议、监听地址、鉴权 token 和 KuroBridge 服务端 URL。
+`AccountTemplateInput.kurobridgeUrl` 覆盖 KuroBridge 的 `url`，`listenerToken` 给入站协议设置独立凭据，
 通用 `token` 仍可用于各协议。Docker 示例使用 `docker` 预设，
 容器监听使用 `0.0.0.0` 并在配置随机 token 前保持关闭。`pnpm config:sync` 直接从源码模板同步示例。
 
@@ -156,7 +156,7 @@ OB11 模板列出账号级 `media.messageBudget`，CLI 配置检查复用 OB11 s
 
 向导按生效路径读取文件，配置缺失或仍是 `config init` 的原始模板时从空账号草稿开始。
 主菜单展示账号与协议，支持增加账号、编辑账号、删除账号和全局日志设置。账号支持启停、
-增删协议、修改监听、轮换凭据和调整适用协议的媒体出站策略。KuroBot 作为主动连接客户端，
+增删协议、修改监听、轮换凭据和调整适用协议的媒体出站策略。KuroBridge 作为主动连接客户端，
 配置 WebSocket 服务端地址及配套 Token。账号启用的监听使用 TCP，新增和修改时将其他活跃
 监听的端口视为已占用，从模板端口或原端口向上建议可用值。非回环监听必须具有有效 Token，
 向导提供随机生成和隐藏输入，也按实例覆盖协议级 Token 的优先级判断有效凭据。

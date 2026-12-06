@@ -1,7 +1,7 @@
 /**
- * kurobot 协议配置（zod schema）。
+ * kurobridge 协议配置（zod schema）。
  *
- * 单一 TOML 的 `[accounts.kurobot]` 账号段（段存在即启用、不写不启用），
+ * 单一 TOML 的 `[accounts.kurobridge]` 账号段（段存在即启用、不写不启用），
  * seed 注入对齐 onebot11/satori 的 ConfigBase 模式。
  */
 import { z } from "zod";
@@ -22,9 +22,9 @@ export const TEMPLATE_PLACEHOLDERS = [
     "serverName",
 ] as const;
 
-/** kurobot 配置 schema。 */
-export const kurobotConfigSchema = z.object({
-    /** KuroBot 服务端完整地址（必填，ws:// 或 wss://）。 */
+/** kurobridge 配置 schema。 */
+export const kurobridgeConfigSchema = z.object({
+    /** KuroBridge 服务端完整地址（必填，ws:// 或 wss://）。 */
     url: z.url().refine((u) => u.startsWith("ws://") || u.startsWith("wss://"), {
         message: "url 必须是 ws:// 或 wss:// 地址",
     }),
@@ -60,8 +60,8 @@ export const kurobotConfigSchema = z.object({
     serverStopTemplate: z.string().default(""),
 });
 
-/** kurobot 配置类型（由 schema 推导）。 */
-export type KurobotConfig = z.infer<typeof kurobotConfigSchema>;
+/** kurobridge 配置类型（由 schema 推导）。 */
+export type KurobridgeConfig = z.infer<typeof kurobridgeConfigSchema>;
 
 /**
  * ConfigBase 必填的 defaults 形参兜底值（url 必填 → 无法 `parse({})`）。
@@ -69,6 +69,6 @@ export type KurobotConfig = z.infer<typeof kurobotConfigSchema>;
  * 仅在「无 seed 且配置文件缺失」的直连场景被落盘——端口 0 地址连接会失败退避，
  * 不会静默假在线。
  */
-export function kurobotConfigDefaults(): KurobotConfig {
-    return kurobotConfigSchema.parse({ url: "ws://127.0.0.1:0" });
+export function kurobridgeConfigDefaults(): KurobridgeConfig {
+    return kurobridgeConfigSchema.parse({ url: "ws://127.0.0.1:0" });
 }

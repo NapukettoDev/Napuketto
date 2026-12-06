@@ -55,7 +55,7 @@ format = "single-line"   # pretty | single-line | json；缺省按 TTY 自动
 level = "info"           # trace / debug / info / warn / error / fatal / silent
 banner = true            # 启动字符画；supervisor 子进程自动关闭
 timestamp = "local"      # local | iso8601 | elapsed（json 格式恒为 ISO8601）
-unboundReceive = true    # false = 不打未绑定频道的接收行（kurobot 握手后生效）
+unboundReceive = true    # false = 不打未绑定频道的接收行（kurobridge 握手后生效）
 [log.levels]             # 按模块覆盖控制台级别：cli / kernel / loader / ob11
 # loader = "debug"
 [log.file]               # 可选独立文件 sink；路径相对数据根
@@ -85,7 +85,7 @@ enabled = true        # 可选，默认 true；supervisor 只拉起启用的账�
 |---|---|---|---|
 | OneBot 11 | 始终装配，缺段用默认值 | token、httpServers、wsServers | [onebot11.md](../protocols/onebot11.md) / [schema](../../packages/adapter/src/onebot11/helper/config.ts) |
 | Satori | 账号段非空 | token、httpServers、wsServers | [satori.md](../protocols/satori.md) / [schema](../../packages/adapter/src/satori/helper/config.ts) |
-| KuroBot | 账号段非空且含 url | url、token、commandPrefix | [kurobot.md](../protocols/kurobot.md) / [schema](../../packages/adapter/src/kurobot/config.ts) |
+| KuroBridge | 账号段非空且含 url | url、token、commandPrefix | [kurobridge.md](../protocols/kurobridge.md) / [schema](../../packages/adapter/src/kurobridge/config.ts) |
 | Milky | 账号段非空且 enabled=true | enabled、host、port、token | [milky.md](../protocols/milky.md) / [schema](../../packages/adapter/src/milky/config.ts) |
 
 ### 协议监听鉴权

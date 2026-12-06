@@ -218,9 +218,9 @@
                 ]
             },
             {
-                "name": "adapter-kurobot",
+                "name": "adapter-kurobridge",
                 "patterns": [
-                    "packages/adapter/src/kurobot/**"
+                    "packages/adapter/src/kurobridge/**"
                 ]
             },
             {
@@ -371,7 +371,7 @@
                 ]
             },
             {
-                "from": "adapter-kurobot",
+                "from": "adapter-kurobridge",
                 "allow": [
                     "kernel-entry",
                     "network",
@@ -388,7 +388,7 @@
                     "adapter-onebot11",
                     "adapter-satori",
                     "adapter-milky",
-                    "adapter-kurobot"
+                    "adapter-kurobridge"
                 ]
             },
             // CLI 内部单向向下：入口 -> 用例 -> 运行期/配置；配置与日志是运行期的下层。
@@ -435,7 +435,7 @@
                     "adapter-onebot11",
                     "adapter-satori",
                     "adapter-milky",
-                    "adapter-kurobot"
+                    "adapter-kurobridge"
                 ]
             },
             {
@@ -468,7 +468,7 @@
                     "adapter-onebot11",
                     "adapter-satori",
                     "adapter-milky",
-                    "adapter-kurobot",
+                    "adapter-kurobridge",
                     "adapter-entry",
                     "cli-entry",
                     "cli-logger",

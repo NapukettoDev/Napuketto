@@ -6,7 +6,7 @@
  * `kurobridge-ws.v1` 返回 false = 拒连）；hello 的应答行为由用例注入。
  */
 import { type WebSocket, WebSocketServer } from "ws";
-import { encodeFrame, WS_SUBPROTOCOL } from "../../src/kurobot/schema.js";
+import { encodeFrame, WS_SUBPROTOCOL } from "../../src/kurobridge/schema.js";
 
 /** 服务端视角收到的帧（已 JSON 解析）。 */
 export interface FakeServerFrame {
@@ -15,7 +15,7 @@ export interface FakeServerFrame {
 }
 
 /** 假 kurobridge-ws 服务端。 */
-export interface FakeKurobotServer {
+export interface FakeKurobridgeServer {
     port: number;
     /** 全部收到的客户端帧（跨连接累计）。 */
     frames: FakeServerFrame[];
@@ -36,8 +36,8 @@ export interface FakeKurobotServer {
 }
 
 /** 启动假服务端（listen(0) 动态端口）。 */
-export async function startFakeKurobotServer(): Promise<FakeKurobotServer> {
-    const server: FakeKurobotServer = {
+export async function startFakeKurobridgeServer(): Promise<FakeKurobridgeServer> {
+    const server: FakeKurobridgeServer = {
         port: 0,
         frames: [],
         handshakes: [],

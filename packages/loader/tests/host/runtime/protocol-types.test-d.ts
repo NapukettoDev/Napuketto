@@ -86,15 +86,15 @@ type AdapterCoreReal = typeof import("../../../../adapter/src/framework/index.ts
 type NetworkReal = typeof import("../../../../network/src/index.ts");
 type Ob11Real = typeof import("../../../../adapter/src/onebot11/index.ts");
 type SatoriReal = typeof import("../../../../adapter/src/satori/index.ts");
-type KurobotReal = typeof import("../../../../adapter/src/kurobot/index.ts");
+type KurobridgeReal = typeof import("../../../../adapter/src/kurobridge/index.ts");
 type MilkyReal = typeof import("../../../../adapter/src/milky/index.ts");
 
 /* ── loader 侧结构接口 ────────────────────────────────────────────────── */
 
 import type {
     AdapterCoreModuleLike,
-    KurobotAdapterOptionsLike,
-    KurobotModuleLike,
+    KurobridgeAdapterOptionsLike,
+    KurobridgeModuleLike,
     MilkyAdapterOptionsLike,
     MilkyModuleLike,
     NetworkModuleLike,
@@ -156,19 +156,19 @@ export type SatoriContract = [
     >,
 ];
 
-/** Kurobot：导出面 + 入参面 + 实例面。 */
-export type KurobotContract = [
-    Expect<SurfaceCheck<KurobotModuleLike, KurobotReal>>,
+/** Kurobridge：导出面 + 入参面 + 实例面。 */
+export type KurobridgeContract = [
+    Expect<SurfaceCheck<KurobridgeModuleLike, KurobridgeReal>>,
     Expect<
         OptionsCheck<
-            KurobotAdapterOptionsLike,
-            FirstCtorArg<KurobotReal["NapukettoKurobotAdapter"]>
+            KurobridgeAdapterOptionsLike,
+            FirstCtorArg<KurobridgeReal["NapukettoKurobridgeAdapter"]>
         >
     >,
     Expect<
         SurfaceCheck<
-            InstanceType<KurobotModuleLike["NapukettoKurobotAdapter"]>,
-            InstanceType<KurobotReal["NapukettoKurobotAdapter"]>
+            InstanceType<KurobridgeModuleLike["NapukettoKurobridgeAdapter"]>,
+            InstanceType<KurobridgeReal["NapukettoKurobridgeAdapter"]>
         >
     >,
 ];

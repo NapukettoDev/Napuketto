@@ -1,6 +1,6 @@
 # Milky 协议
 
-> 与 OB11 / Satori / KuroBot 并行的第四个协议适配器，对齐 Milky 1.3.0（`get_impl_info` 上报
+> 与 OB11 / Satori / KuroBridge 并行的第四个协议适配器，对齐 Milky 1.3.0（`get_impl_info` 上报
 > `milky_version = "1.3"`）。源码入口 `packages/adapter/src/milky/`，机制见
 > [adapter 协议实现](../../packages/adapter/docs/protocols-impl.md)。
 

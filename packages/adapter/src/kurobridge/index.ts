@@ -1,25 +1,25 @@
 /**
- * kurobot 协议适配器（KuroBot MVP-3）
- * 公共面：镜像协议 schema + 配置 schema + 连接层 + 适配器。
+ * kurobridge 协议适配器（kurobridge-ws 1.0.0）
+ * 公共面：协议 schema + 配置 schema + 连接层 + 适配器。
  */
 
 export type {
-    KurobotAdapterOptions,
-    KurobotConnFace,
-    KurobotMsgApi,
+    KurobridgeAdapterOptions,
+    KurobridgeConnFace,
+    KurobridgeMsgApi,
     ReceiveLogFilterHolder,
 } from "./adapter.js";
-export { NapukettoKurobotAdapter } from "./adapter.js";
-export type { KurobotConfig } from "./config.js";
-export { kurobotConfigDefaults, kurobotConfigSchema } from "./config.js";
+export { NapukettoKurobridgeAdapter } from "./adapter.js";
+export type { KurobridgeConfig } from "./config.js";
+export { kurobridgeConfigDefaults, kurobridgeConfigSchema } from "./config.js";
 export type {
     ConnectionEndedReason,
-    KurobotConnectionOptions,
-    KurobotHello,
-    KurobotLogger,
+    KurobridgeConnectionOptions,
+    KurobridgeHello,
+    KurobridgeLogger,
     ServerEventMessage,
 } from "./connection.js";
-export { KurobotConnection } from "./connection.js";
+export { KurobridgeConnection } from "./connection.js";
 export type {
     AdvancementBody,
     BanBody,

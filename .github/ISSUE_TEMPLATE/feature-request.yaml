@@ -17,7 +17,7 @@ body:
           label: 请求类型
           description: 选最接近的一类；跨类请在正文里分别说明。
           options:
-              - 新增协议（Milky / OneBot 11 / Satori / KuroBot 之外，或既有协议的补齐）
+              - 新增协议（Milky / OneBot 11 / Satori / KuroBridge 之外，或既有协议的补齐）
               - 内核与宿主能力（kernel / loader / network / media）
               - CLI、配置与运维体验
               - 文档与工具链（docs / tooling / CI）

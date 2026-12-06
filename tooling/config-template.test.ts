@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import {
-    kurobotConfigSchema,
+    kurobridgeConfigSchema,
     milkyConfigSchema,
     ob11ConfigSchema,
     satoriConfigSchema,
@@ -32,7 +32,7 @@ const repoRoot = new URL("../", import.meta.url);
 const protocolSchemas = {
     onebot11: ob11ConfigSchema,
     satori: satoriConfigSchema,
-    kurobot: kurobotConfigSchema,
+    kurobridge: kurobridgeConfigSchema,
     milky: milkyConfigSchema,
 } satisfies Record<ProtocolName, z.ZodType>;
 
@@ -58,7 +58,7 @@ const accountSchema = z.object({
     enabled: z.unknown().optional(),
     onebot11: protocolSchemas.onebot11.optional(),
     satori: protocolSchemas.satori.optional(),
-    kurobot: protocolSchemas.kurobot.optional(),
+    kurobridge: protocolSchemas.kurobridge.optional(),
     milky: protocolSchemas.milky.optional(),
 } satisfies ZodFields<CliAccountConfig>);
 
@@ -210,25 +210,25 @@ describe("模板语法与配置校验", () => {
         expect(Object.keys(account ?? {}).sort()).toEqual(["enabled", "qq", protocol].sort());
     });
 
-    it("仅替换 KuroBot 的 URL，并将入站 Token 留在监听协议", () => {
-        const kurobotUrl = 'wss://kurobot.example/ws?value="$&"';
+    it("仅替换 KuroBridge 的 URL，并将入站 Token 留在监听协议", () => {
+        const kurobridgeUrl = 'wss://kurobridge.example/ws?value="$&"';
         const text = renderConfig({
             preset: "custom",
             accounts: [
                 {
                     qq: "10001",
-                    protocols: ["onebot11", "milky", "kurobot"],
-                    kurobotUrl,
+                    protocols: ["onebot11", "milky", "kurobridge"],
+                    kurobridgeUrl,
                     listenerToken: "fixture-listener-token",
                 },
-                { qq: "10002", protocols: ["kurobot"], token: "fixture-server-token" },
+                { qq: "10002", protocols: ["kurobridge"], token: "fixture-server-token" },
             ],
         });
         const [first, second] = parseTemplate(text).accounts;
         expect(first?.onebot11).toMatchObject({ token: "fixture-listener-token" });
         expect(first?.milky).toMatchObject({ token: "fixture-listener-token" });
-        expect(first?.kurobot).toMatchObject({ url: kurobotUrl, token: "" });
-        expect(second?.kurobot).toMatchObject({
+        expect(first?.kurobridge).toMatchObject({ url: kurobridgeUrl, token: "" });
+        expect(second?.kurobridge).toMatchObject({
             url: "ws://127.0.0.1:25580",
             token: "fixture-server-token",
         });
@@ -243,7 +243,7 @@ describe("模板语法与配置校验", () => {
             uncommentOptional: true,
             accounts: [
                 { qq: "10001", protocols: ["onebot11", "satori"], host: "0.0.0.0", token },
-                { qq: "10002", enabled: false, protocols: ["milky", "kurobot"] },
+                { qq: "10002", enabled: false, protocols: ["milky", "kurobridge"] },
             ],
         });
         const config = parseTemplate(text);
@@ -255,7 +255,7 @@ describe("模板语法与配置校验", () => {
                 onebot11: { token, httpServers: [{ host: "0.0.0.0", token }] },
                 satori: { token, wsServers: [{ host: "0.0.0.0", token }] },
             },
-            { qq: "10002", enabled: false, milky: { host: "127.0.0.1" }, kurobot: {} },
+            { qq: "10002", enabled: false, milky: { host: "127.0.0.1" }, kurobridge: {} },
         ]);
     });
 });

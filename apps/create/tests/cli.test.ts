@@ -64,7 +64,7 @@ describe("create-napuketto 发布入口", () => {
         expect(result.stdout).not.toMatch(/部署文件夹名|配置方式|用系统编辑器|正在安装依赖/);
         const toml = readFileSync(join(cwd, "Napuketto", "napuketto.toml"), "utf8");
         expect(toml).toContain('qq = "123456"');
-        expect(toml).toContain("# [accounts.kurobot]");
+        expect(toml).toContain("# [accounts.kurobridge]");
     });
 
     it("非空目录需要 -f，-y 单独使用保留现有文件", () => {
@@ -91,7 +91,7 @@ describe("create-napuketto 发布入口", () => {
             "--qq",
             "10001",
             "--protocol",
-            "milky,kurobot",
+            "milky,kurobridge",
             "--host",
             "0.0.0.0",
         ]);
@@ -100,7 +100,7 @@ describe("create-napuketto 发布入口", () => {
         const token = /^token = "([A-Za-z0-9_-]{32})"/m.exec(toml)?.[1] ?? "";
         expect(token).toHaveLength(32);
         expect(toml).toContain('host = "0.0.0.0"');
-        expect(toml).toContain('[accounts.kurobot]\nurl = "ws://127.0.0.1:25580"');
+        expect(toml).toContain('[accounts.kurobridge]\nurl = "ws://127.0.0.1:25580"');
         expect(toml.match(/^token = /gm)).toHaveLength(1);
         expect(result.stdout).toContain(`Token ***${token.slice(-4)}`);
         expect(result.stdout + result.stderr).not.toContain(token);

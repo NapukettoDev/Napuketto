@@ -9,7 +9,7 @@ export const PROTOCOL_LABELS = {
     onebot11: "OneBot 11",
     milky: "Milky",
     satori: "Satori",
-    kurobot: "KuroBot",
+    kurobridge: "KuroBridge",
 } satisfies { [Protocol in ProtocolName]: string };
 
 export interface CliOptions {
@@ -43,7 +43,9 @@ function parseProtocols(list: string): ProtocolName[] {
     const names = list.split(",").map((name) => name.trim().toLowerCase());
     return [...new Set(names)].map((name) => {
         if (!isProtocolName(name)) {
-            throw new Error("--protocol 必须提供逗号分隔的 onebot11、milky、satori 或 kurobot。");
+            throw new Error(
+                "--protocol 必须提供逗号分隔的 onebot11、milky、satori 或 kurobridge。",
+            );
         }
         return name;
     });

@@ -1,7 +1,7 @@
 /**
  * NapukettoMilkyAdapter：Milky 协议适配器
  *
- * 第四个协议适配器（与 OB11/Satori/KuroBot 并行）：单端口 HTTP（/api + /event）
+ * 第四个协议适配器（与 OB11/Satori/KuroBridge 并行）：单端口 HTTP（/api + /event）
  * + WebHook。收链路三源（消息通道 / 群通知 / 好友申请，再加 sysmsg、
  * 私聊文件、精华 diff、置顶翻转、登录掉线），发链路 /api 动作 → kernel apis。
  *

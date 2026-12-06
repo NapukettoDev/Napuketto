@@ -1,6 +1,6 @@
 /**
  * assemble-ob11.ts：非 IPC 模式（cli）的 OB11 主装配与协议编排。
- * 协议段按 PROTOCOL_KEYS 表驱动提取，adapter 子路径统一走 importSubpathModule 校验；可选协议（satori/kurobot/milky）
+ * 协议段按 PROTOCOL_KEYS 表驱动提取，adapter 子路径统一走 importSubpathModule 校验；可选协议（satori/kurobridge/milky）
  * 仅在账号段非空时才 `import()` 对应子路径——未启用协议零加载、零实例化（构造见 optional.ts）。
  */
 import { join } from "node:path";
@@ -19,7 +19,7 @@ import {
 } from "../runtime/load-config.js";
 import {
     isAdapterCoreModule,
-    isKurobotModule,
+    isKurobridgeModule,
     isMilkyModule,
     isOb11Module,
     isSatoriModule,
@@ -40,10 +40,10 @@ import {
 } from "./optional.js";
 
 /**
- * 装配 OB11 + Satori（+ Kurobot / Milky）适配器（登录成功后，非 IPC 模式）。
+ * 装配 OB11 + Satori（+ Kurobridge / Milky）适配器（登录成功后，非 IPC 模式）。
  *
  * 协议隔离：每个协议一个 EventBroadcaster，事件只推给本协议的
- * 传输客户端；可选协议（satori/kurobot/milky）一律「账号段非空才 import + 装配」。
+ * 传输客户端；可选协议（satori/kurobridge/milky）一律「账号段非空才 import + 装配」。
  *
  * 返回停止函数（各适配器按装配顺序 stop：传输关闭 + 订阅清理；装配跳过时不入列）——
  * startProtocols 存入 services.stopAdapters，供未来非 IPC 软重登清理（当前软重登
@@ -87,11 +87,11 @@ export async function assembleOb11AndSatori(
                 sections.satori,
                 isSatoriModule,
             ),
-            kurobot: await importOptionalModule(
+            kurobridge: await importOptionalModule(
                 adapterEntry,
-                "kurobot",
-                sections.kurobot,
-                isKurobotModule,
+                "kurobridge",
+                sections.kurobridge,
+                isKurobridgeModule,
             ),
             milky: await importOptionalModule(adapterEntry, "milky", sections.milky, isMilkyModule),
         };
@@ -100,7 +100,7 @@ export async function assembleOb11AndSatori(
         // 协议隔离：一协议一广播器。broadcaster 是「adapter 事件 →
         // 传输客户端」的唯一出口；共用时任一协议 emit 都会推给所有协议的
         // 客户端（OB11 的 WS 收到 Satori 的 op/body 信封，事件流不可判型）。
-        // kurobot 是纯客户端出向协议（无第三方接入门面、不发协议事件），无广播器。
+        // kurobridge 是纯客户端出向协议（无第三方接入门面、不发协议事件），无广播器。
         const ob11Broadcaster = new network.EventBroadcaster();
         const ob11Config = new adapterCore.ProtocolConfig({
             path: cfgFile,
@@ -172,7 +172,7 @@ export async function assembleOb11AndSatori(
             { kernel, network, adapterCore, cfgFile, services, mediaBaseDir },
             {
                 satori: sections.satori,
-                kurobot: sections.kurobot,
+                kurobridge: sections.kurobridge,
                 milky: sections.milky,
             },
             optionalModules,

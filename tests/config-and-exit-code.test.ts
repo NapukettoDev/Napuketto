@@ -68,7 +68,7 @@ cliTest(
             onebot11: inlineAccount.onebot11,
             milky: inlineAccount.milky,
             satori: {},
-            kurobot: {},
+            kurobridge: {},
         });
         expect(
             loader.parseProtocolSeed("onebot11", schemas.onebot11, sections.onebot11),

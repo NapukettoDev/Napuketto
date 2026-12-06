@@ -191,7 +191,7 @@ export async function scaffoldProject(
         version: "0.0.1",
         private: true,
         type: "module",
-        description: "Napuketto 机器人项目（Milky / Satori / OneBot 11 / KuroBot）",
+        description: "Napuketto 机器人项目（Milky / Satori / OneBot 11 / KuroBridge）",
         scripts: { start: "napuketto" },
         dependencies: { "@napuketto/cli": await cliVersionRange() },
     };

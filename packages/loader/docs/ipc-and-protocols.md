@@ -24,5 +24,5 @@ login-race ──竞速 settle──→ assembling ──装配成功──→ r
 
 ## 协议装配与编译期守卫
 
-- **一协议一广播器**：`host/protocols/protocols.ts`（`startProtocols`）与 `assemble-ob11.ts` 为 OB11 / Satori / Milky 各自实例化 `EventBroadcaster`；KuroBot 无广播器。可选协议按 `PROTOCOL_KEYS` 提取配置，段为空时不 `import` 对应 adapter 子路径（兑现 ADR-014）。
+- **一协议一广播器**：`host/protocols/protocols.ts`（`startProtocols`）与 `assemble-ob11.ts` 为 OB11 / Satori / Milky 各自实例化 `EventBroadcaster`；KuroBridge 无广播器。可选协议按 `PROTOCOL_KEYS` 提取配置，段为空时不 `import` 对应 adapter 子路径（兑现 ADR-014）。
 - **编译期构造入参守卫（`tests/host/runtime/protocol-types.test-d.ts`）**：`runtime/protocol-types.ts` 中的 `*AdapterOptionsLike` 逐字段镜像 adapter 选项（不用 `Record<string, unknown>` 逃生舱，也不静态 `import type` 含 `private` 成员的 kernel/adapter 类型）。类型测试直接对齐 adapter 源码类型，随根 `pnpm check`（`tsc --noEmit`）四向校验导出键、选项键、必填项与原始类型兼容。

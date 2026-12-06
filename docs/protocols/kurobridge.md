@@ -1,17 +1,17 @@
-# KuroBot 协议
+# KuroBridge 协议
 
 > KuroBridge 群服互通适配器：纯出向 WS 客户端，把 QQ 群消息送到 Minecraft 服务端插件，
-> 并把游戏事件渲染回 QQ 群。源码入口 `packages/adapter/src/kurobot/`。
+> 并把游戏事件渲染回 QQ 群。源码入口 `packages/adapter/src/kurobridge/`。
 
 ## 定位
 
-KuroBot 是与 OB11 / Satori / Milky 并行的第四条协议，形态与其他三条不同：**纯出向 WS 客户端**，把 QQ 群消息送到
+KuroBridge 是与 OB11 / Satori / Milky 并行的第四条协议，形态与其他三条不同：**纯出向 WS 客户端**，把 QQ 群消息送到
 Minecraft 服务端的 KuroBridge 插件，并把游戏事件渲染回 QQ 群。没有 HTTP 服务、没有事件
 广播器、没有第三方接入门面。
 
-- 协议名：`kurobridge-ws`；子协议：`kurobridge-ws.v1`；协议版本：`0.5.0`。
-- 协议 schema 直接依赖 `@kuro-bridge/protocol`（SSOT），`schema.ts` 仅做 WS 侧符号再导出。
-- 代码：`packages/adapter/src/kurobot/`（含 `adapter.ts`、`connection.ts`、`config.ts`、`event-pipeline.ts`、`schema.ts`、`session.ts`、`translate.ts`、`types.ts`、`index.ts` 及 `inbound/{message,server-frames}.ts`）。
+- 协议名：`kurobridge-ws`；子协议：`kurobridge-ws.v1`；协议版本：`1.0.0`。
+- 协议 schema 在 `schema.ts` 内本地维护（上游 1.0.0 协议已冻结，不再依赖外部协议包）。
+- 代码：`packages/adapter/src/kurobridge/`（含 `adapter.ts`、`connection.ts`、`config.ts`、`event-pipeline.ts`、`schema.ts`、`session.ts`、`translate.ts`、`types.ts`、`index.ts` 及 `inbound/{message,server-frames}.ts`）。
 
 ## 线格式
 
@@ -31,7 +31,7 @@ Minecraft 服务端的 KuroBridge 插件，并把游戏事件渲染回 QQ 群。
 
 ## 连接
 
-`KurobotConnection` 自建，不复用 `network.WsClient`，原因是四个协议语义：子协议握手、
+`KurobridgeConnection` 自建，不复用 `network.WsClient`，原因是四个协议语义：子协议握手、
 应用层心跳、每次 open 重发 hello、close-code 感知退避。
 
 状态机：
@@ -44,7 +44,7 @@ connecting → establishing（hello 已发，等 hello_ack）
 
 - 连接时带 `Sec-WebSocket-Protocol: kurobridge-ws.v1`。
 - 每次 open 立即发 `hello`（新 UUID），内容：`peerId`（本账号 uin）、`platform: "qq"`、
-  `version`（adapter 包版本）、`protocolVersion: "0.5.0"`、`client`（缺省
+  `version`（adapter 包版本）、`protocolVersion: "1.0.0"`、`client`（缺省
   `napuketto/<adapter 版本>`）、非空 `token`。
 - `hello_ack ok:true` → 建立，记录 `channelBindings` 快照；`ok:false` → 永久停止。
 - established 后每 `pingIntervalMs` 发应用层 `ping`（默认 15s；服务端空闲阈值 30s，
@@ -95,11 +95,11 @@ connecting → establishing（hello 已发，等 hello_ack）
 
 ## 配置
 
-`[accounts.kurobot]` 段非空即启用，且必须含 `url`（`ws://` 或 `wss://`）。字段与默认值见
+`[accounts.kurobridge]` 段非空即启用，且必须含 `url`（`ws://` 或 `wss://`）。字段与默认值见
 [configuration.md](../guides/configuration.md)：
 
 ```toml
-[accounts.kurobot]
+[accounts.kurobridge]
 url = "ws://127.0.0.1:25580"
 # token = ""
 # client = "napuketto/<adapter 版本>"
@@ -119,7 +119,7 @@ url = "ws://127.0.0.1:25580"
 ```
 
 装载时只有段非空才装配；非空段必须含 `url`，否则 zod 校验失败导致装配失败。空段
-（`[accounts.kurobot]` 下没有任何键）等同未启用，不会报错。
+（`[accounts.kurobridge]` 下没有任何键）等同未启用，不会报错。
 
 ## 已知限制
 

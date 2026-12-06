@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from "node:util";
 import { milkyConfigSchema } from "@napuketto/adapter";
 import { parseToml, stringifyToml } from "@napuketto/kernel";
 import { describe, expect, test } from "vitest";
-import { validateKurobotUrl } from "../../src/commands/config/wizard-protocols.js";
+import { validateKurobridgeUrl } from "../../src/commands/config/wizard-protocols.js";
 import { parseCliConfig } from "../../src/config/schema.js";
 import {
     occupiedListenerPorts,
@@ -29,7 +29,7 @@ describe("向导监听配置", () => {
                         wsReverseUrls: [{ enabled: true, url: "ws://127.0.0.1:6000" }],
                     },
                     milky: { enabled: true },
-                    kurobot: { url: "ws://127.0.0.1:25580" },
+                    kurobridge: { url: "ws://127.0.0.1:25580" },
                 },
                 {
                     qq: "20003",
@@ -293,7 +293,7 @@ describe("向导配置预览", () => {
                             },
                         ],
                     },
-                    kurobot: {
+                    kurobridge: {
                         url: "wss://kuro:pw@kuro.example.invalid:25580/ws?token=fixture-kuro-tok",
                         token: "fixture-kuro-field",
                     },
@@ -322,7 +322,7 @@ describe("向导配置预览", () => {
                             },
                         ],
                     },
-                    kurobot: {
+                    kurobridge: {
                         url: "wss://***@kuro.example.invalid:25580/ws?token=***",
                         token: "***",
                     },
@@ -338,13 +338,13 @@ describe("向导配置预览", () => {
         expect(maskUrlSecrets("ws://127.0.0.1:25580")).toBe("ws://127.0.0.1:25580");
     });
 
-    test("KuroBot 地址校验拒绝 userinfo 与片段，允许正常 ws/wss 地址", () => {
-        expect(validateKurobotUrl("ws://127.0.0.1:25580")).toBeUndefined();
-        expect(validateKurobotUrl("wss://kuro.example.invalid:25580/ws")).toBeUndefined();
-        expect(validateKurobotUrl("wss://user:pass@kuro.example.invalid:25580")).toBeDefined();
-        expect(validateKurobotUrl("wss://user@kuro.example.invalid:25580")).toBeDefined();
-        expect(validateKurobotUrl("wss://:pass@kuro.example.invalid:25580")).toBeDefined();
-        expect(validateKurobotUrl("wss://kuro.example.invalid:25580/#frag")).toBeDefined();
-        expect(validateKurobotUrl("http://127.0.0.1:25580")).toBeDefined();
+    test("KuroBridge 地址校验拒绝 userinfo 与片段，允许正常 ws/wss 地址", () => {
+        expect(validateKurobridgeUrl("ws://127.0.0.1:25580")).toBeUndefined();
+        expect(validateKurobridgeUrl("wss://kuro.example.invalid:25580/ws")).toBeUndefined();
+        expect(validateKurobridgeUrl("wss://user:pass@kuro.example.invalid:25580")).toBeDefined();
+        expect(validateKurobridgeUrl("wss://user@kuro.example.invalid:25580")).toBeDefined();
+        expect(validateKurobridgeUrl("wss://:pass@kuro.example.invalid:25580")).toBeDefined();
+        expect(validateKurobridgeUrl("wss://kuro.example.invalid:25580/#frag")).toBeDefined();
+        expect(validateKurobridgeUrl("http://127.0.0.1:25580")).toBeDefined();
     });
 });

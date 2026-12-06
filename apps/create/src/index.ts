@@ -32,7 +32,7 @@ const HELP = `  用法：create-napuketto [name] [选项]
     -y, --yes, --no-interactive    无交互执行，默认使用 full 模板
     --preset <full|docker|custom>  指定配置预设
     --qq <uin>                     custom 的 QQ 号
-    --protocol <list>              custom 的协议，逗号分隔：onebot11,milky,satori,kurobot
+    --protocol <list>              custom 的协议，逗号分隔：onebot11,milky,satori,kurobridge
     --host <ip>                    custom 的监听 IP，默认 127.0.0.1
     --no-install                   仅生成文件，跳过依赖安装
     -h, --help                     显示本帮助

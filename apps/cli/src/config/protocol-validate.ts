@@ -16,18 +16,18 @@ type ProtocolSchemas = Record<ProtocolName, ProtocolSchema>;
 
 /** 懒加载四个协议的 zod schema（adapter 根入口已导出）。 */
 async function loadProtocolSchemas(): Promise<ProtocolSchemas> {
-    const { kurobotConfigSchema, milkyConfigSchema, ob11ConfigSchema, satoriConfigSchema } =
+    const { kurobridgeConfigSchema, milkyConfigSchema, ob11ConfigSchema, satoriConfigSchema } =
         await import("@napuketto/adapter");
     return {
         onebot11: ob11ConfigSchema,
         satori: satoriConfigSchema,
-        kurobot: kurobotConfigSchema,
+        kurobridge: kurobridgeConfigSchema,
         milky: milkyConfigSchema,
     };
 }
 
 /**
- * 单账号协议段校验（空段 `{}` = 不启用，与 loader 装配语义一致而跳过——kurobot 的 url
+ * 单账号协议段校验（空段 `{}` = 不启用，与 loader 装配语义一致而跳过——kurobridge 的 url
  * 必填只在段非空时生效；zod 错误压成单行，归 ConfigError 78 一族）。
  */
 function validateAccountSections(account: CliAccountConfig, schemas: ProtocolSchemas): void {

@@ -7,7 +7,7 @@
 import { hasCallableProp, hasMethodSurface, isRecord } from "../../shared/type-guards.js";
 import type {
     AdapterCoreModuleLike,
-    KurobotModuleLike,
+    KurobridgeModuleLike,
     MilkyModuleLike,
     NetworkModuleLike,
     Ob11ModuleLike,
@@ -55,13 +55,13 @@ export function isSatoriModule(val: unknown): val is SatoriModuleLike {
     return hasProtocolSurface(val, "NapukettoSatoriAdapter", "satoriConfigSchema");
 }
 
-/** adapter kurobot 子路径：适配器构造器 + 配置 schema/defaults。 */
-export function isKurobotModule(val: unknown): val is KurobotModuleLike {
+/** adapter kurobridge 子路径：适配器构造器 + 配置 schema/defaults。 */
+export function isKurobridgeModule(val: unknown): val is KurobridgeModuleLike {
     return hasProtocolSurface(
         val,
-        "NapukettoKurobotAdapter",
-        "kurobotConfigSchema",
-        "kurobotConfigDefaults",
+        "NapukettoKurobridgeAdapter",
+        "kurobridgeConfigSchema",
+        "kurobridgeConfigDefaults",
     );
 }
 

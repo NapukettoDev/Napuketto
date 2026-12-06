@@ -1,5 +1,5 @@
 /**
- * connection.test.ts：KurobotConnection 全链路单测（任务书 KUROBOT-PROMPT 阶段 2）。
+ * connection.test.ts：KurobridgeConnection 全链路单测。
  *
  * 用假 kurobridge-ws 服务端（ws 库真端口，握手校验复刻 KuroAdapter NodeWsServer）驱动：
  * 带子协议握手 / 不带被拒 / hello 0.3.1 + client + token / 应用层 ping / 断线指数退避
@@ -11,12 +11,12 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import type {
     ConnectionEndedReason,
-    KurobotConnectionOptions,
+    KurobridgeConnectionOptions,
     ServerEventMessage,
-} from "../../src/kurobot/connection.js";
-import { KurobotConnection } from "../../src/kurobot/connection.js";
-import { type HelloAckOkBody, WS_SUBPROTOCOL } from "../../src/kurobot/schema.js";
-import { type FakeKurobotServer, startFakeKurobotServer, waitFor } from "./test-support.js";
+} from "../../src/kurobridge/connection.js";
+import { KurobridgeConnection } from "../../src/kurobridge/connection.js";
+import { type HelloAckOkBody, WS_SUBPROTOCOL } from "../../src/kurobridge/schema.js";
+import { type FakeKurobridgeServer, startFakeKurobridgeServer, waitFor } from "./test-support.js";
 
 /** 测试快参数（重连/心跳/握手超时全部加速）。 */
 const FAST = {
@@ -29,9 +29,9 @@ const FAST = {
 /** 捕获回调的连接工厂。 */
 function makeConnection(
     url: string,
-    overrides?: Partial<KurobotConnectionOptions>,
+    overrides?: Partial<KurobridgeConnectionOptions>,
 ): {
-    conn: KurobotConnection;
+    conn: KurobridgeConnection;
     established: HelloAckOkBody[];
     frames: ServerEventMessage[];
     ended: ConnectionEndedReason[];
@@ -39,13 +39,13 @@ function makeConnection(
     const established: HelloAckOkBody[] = [];
     const frames: ServerEventMessage[] = [];
     const ended: ConnectionEndedReason[] = [];
-    const conn = new KurobotConnection({
+    const conn = new KurobridgeConnection({
         url,
         hello: {
             peerId: "10001",
             platform: "qq",
             version: "0.2.1",
-            protocolVersion: "0.4.0",
+            protocolVersion: "1.0.0",
             client: "napuketto/0.2.1",
         },
         ...FAST,
@@ -58,7 +58,7 @@ function makeConnection(
 }
 
 /** 服务端自动应答 hello（ok + 绑定快照）。 */
-function autoAck(server: FakeKurobotServer, bindings: string[], serverId = "fake-server"): void {
+function autoAck(server: FakeKurobridgeServer, bindings: string[], serverId = "fake-server"): void {
     server.onClientFrame = (frame, conn) => {
         if (frame.header.type === "hello" && frame.header.id !== undefined) {
             server.send(conn, {
@@ -68,7 +68,7 @@ function autoAck(server: FakeKurobotServer, bindings: string[], serverId = "fake
                     ok: true,
                     serverId,
                     version: "1.0.0",
-                    protocolVersion: "0.4.0",
+                    protocolVersion: "1.0.0",
                     channelBindings: bindings,
                 },
             });
@@ -76,11 +76,11 @@ function autoAck(server: FakeKurobotServer, bindings: string[], serverId = "fake
     };
 }
 
-let shared: FakeKurobotServer | null = null;
+let shared: FakeKurobridgeServer | null = null;
 
-async function server(): Promise<FakeKurobotServer> {
+async function server(): Promise<FakeKurobridgeServer> {
     if (shared === null) {
-        shared = await startFakeKurobotServer();
+        shared = await startFakeKurobridgeServer();
     }
     return shared;
 }
@@ -89,8 +89,8 @@ afterAll(async () => {
     await shared?.stop();
 }, 10_000);
 
-describe("KurobotConnection 握手", () => {
-    it("带子协议握手成功：hello 0.3.1 + client 到位，ack 后建立并拿到绑定快照", async () => {
+describe("KurobridgeConnection 握手", () => {
+    it("带子协议握手成功：hello 1.0.0 + client 到位，ack 后建立并拿到绑定快照", async () => {
         const s = await server();
         s.frames.length = 0;
         s.handshakes.length = 0;
@@ -109,7 +109,7 @@ describe("KurobotConnection 握手", () => {
             peerId: "10001",
             platform: "qq",
             version: "0.2.1",
-            protocolVersion: "0.4.0",
+            protocolVersion: "1.0.0",
             client: "napuketto/0.2.1",
         });
         // ack ok：绑定快照透出
@@ -128,7 +128,7 @@ describe("KurobotConnection 握手", () => {
                 peerId: "10001",
                 platform: "qq",
                 version: "0.2.1",
-                protocolVersion: "0.4.0",
+                protocolVersion: "1.0.0",
                 token: "secret-token",
             },
         });
@@ -172,7 +172,7 @@ describe("KurobotConnection 握手", () => {
     });
 });
 
-describe("KurobotConnection 心跳与出站", () => {
+describe("KurobridgeConnection 心跳与出站", () => {
     it("建立后按 pingIntervalMs 发应用层 ping 帧（服务端只认应用层入帧）", async () => {
         const s = await server();
         s.frames.length = 0;
@@ -251,7 +251,7 @@ describe("KurobotConnection 心跳与出站", () => {
     });
 });
 
-describe("KurobotConnection 重连与停止", () => {
+describe("KurobridgeConnection 重连与停止", () => {
     it("断线后指数退避重连且重发 hello（每次连接都重新握手）", async () => {
         const s = await server();
         s.frames.length = 0;
@@ -281,7 +281,7 @@ describe("KurobotConnection 重连与停止", () => {
                 s.send(conn, {
                     type: "hello_ack",
                     id: frame.header.id,
-                    body: { ok: false, reason: "auth failed" },
+                    body: { ok: false, error: "auth failed", code: "AUTH_FAILED" },
                 });
                 s.close(conn, 1008, "auth failed");
             }
@@ -363,7 +363,7 @@ describe("KurobotConnection 重连与停止", () => {
     });
 });
 
-describe("KurobotConnection 非法 URL（构造期异常）", () => {
+describe("KurobridgeConnection 非法 URL（构造期异常）", () => {
     it("WebSocket 构造失败的日志与终止原因不包含 URL 凭据", () => {
         // 回归：非法 URL 在 new WebSocket 同步抛 TypeError，未捕获会打断装配方启动链
         const error = vi.fn();

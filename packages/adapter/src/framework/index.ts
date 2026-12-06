@@ -4,7 +4,7 @@
  * 只承载可被第三方复用的适配器骨架：动作执行内核（runAction）、动作注册表、
  * 适配器生命周期与配置基类。QQ NT 共享原语（sysmsg 解码、grayTip、uid↔uin、
  * 媒体准备、RawMessage 规范化等）在包内 `src/internal/`，不对外导出；协议面
- * 一律走 ./onebot11 / ./satori / ./kurobot / ./milky 子路径。
+ * 一律走 ./onebot11 / ./satori / ./kurobridge / ./milky 子路径。
  *
  * 路径契约：本文件在 `package.json` 里以 tsdown 对象 entry `core/index` 构建为
  * `dist/core/index.mjs`——**产物路径沿用公开子路径名 `core`**（loader 按
