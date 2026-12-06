@@ -81,6 +81,9 @@ CI 顺序固定为 build → check → test；本地全绿而 CI 红时优先怀
   原生驱动对尚未模拟行为的方法会报错并指出方法名，用例可为这些方法设置拦截器。
   `waitFor` 在诊断事件到来后检查条件，用例可为自有事件调用 `recorder.record`。
   用例结束后调用 `dispose` 清理适配器、原生监听和临时目录。
+- 媒体集成测试通过 OB11 HTTP 发出真实 PNG 和 SILK，通过 QQNT 测试驱动核对发送元素及落盘字节。
+  下载策略和消息预算用回环 HTTP 源验证，动作返回后立即检查暂存目录。
+  入站测试通过 OB11 WebSocket 获取媒体标识，再通过 HTTP 按标识验证导出快照。
 - 单测不加载真实 `wrapper.node`：用最小化 stub/fixture 覆盖协议翻译、配置、连接状态机、日志、
   文件系统边界；平台相关逻辑用 `skipIf` 或纯函数注入平台参数。
 - `tooling/package-exports.test.ts` 守护发布包的 `exports` 形状与发布元数据：全仓
