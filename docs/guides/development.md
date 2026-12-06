@@ -27,7 +27,7 @@ git submodule update --init --recursive   # 有权限时
 | `pnpm fix` | `biome check --write . && tsc --noEmit` |
 | `pnpm test` | Vitest 单元测试与集成测试 |
 | `pnpm test:quiet` | `vitest run --reporter=agent --silent=true`（支持指定包或测试文件） |
-| `pnpm test:integration` | 只运行根 `tests/` 下的跨包集成测试 |
+| `pnpm test:integration` | 构建后单独运行根 `tests/` 下的跨包集成测试，整组耗时应在 10 秒以内 |
 | `pnpm test:coverage` | `vitest run --coverage` |
 | `pnpm test:health` | 覆盖率 + `fallow health` 代码健康度审计 |
 | `pnpm -r build` | 全量 tsdown 构建 |
@@ -92,6 +92,8 @@ CI 顺序固定为 build → check → test；本地全绿而 CI 红时优先怀
   群文件用例从 OB11 和 Milky 触发上传与查询，通过原生回执检查错误传播及目标目录确认。
 - 多协议传输用例在同一内核运行三个适配器，用回环 HTTP、WebSocket 和 SSE 检查鉴权及事件格式，
   并由独立的回环 WebSocket 服务端触发 OB11 重连和关停。
+- 生命周期用例用真实配置文件触发 OB11 和 Satori 的热重载，并检查旧端口、鉴权、事件次数和关停后的资源。
+  配置用例比较内联与磁盘配置来源，覆盖 CLI 和 loader 的协议校验及退出码 `78`。
 - 单测不加载真实 `wrapper.node`：用最小化 stub/fixture 覆盖协议翻译、配置、连接状态机、日志、
   文件系统边界；平台相关逻辑用 `skipIf` 或纯函数注入平台参数。
 - `tooling/package-exports.test.ts` 守护发布包的 `exports` 形状与发布元数据：全仓
@@ -102,6 +104,13 @@ CI 顺序固定为 build → check → test；本地全绿而 CI 红时优先怀
   小于 50 KB（防 tsdown 又把第三方库内联回产物）。
 - `pnpm-workspace.yaml` 开了 `engineStrict: true`：Node 版本不满足 `engines` 时
   `pnpm install` 直接 `ERR_PNPM_UNSUPPORTED_ENGINE`（默认只警告）。
+
+修复 Bug 时，满足任一条件就必须补跨包集成回归用例。
+
+1. 修复修改了两个或以上 workspace 包的 `src/`。
+2. 根因属于四类高风险跨层问题之一，包括原生事件、数据转换与缓存回退，媒体安全与资源预算，
+   协议传输鉴权与异步回执，以及配置优先级与运行时生命周期。
+3. 线上或 QA 能复现问题，而现有单测全部通过。
 
 ## 代码风格
 

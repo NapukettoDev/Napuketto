@@ -8,16 +8,22 @@ import { createIntegrationHarness } from "./harness/runtime-harness.js";
 
 const testRoot = fileURLToPath(new URL("./", import.meta.url));
 const internalMock =
-    /\bvi\s*\.\s*(?:mock|doMock)\s*\(\s*(?:import\s*\(\s*)?["'`](?:@napuketto\/|(?:\.\.\/)+packages\/)/;
+    /\bvi\s*\.\s*(?:mock|doMock)\s*\(\s*(?:import\s*\(\s*)?["'`](?:@napuketto\/|(?:\.\.\/)+(?:apps|packages)\/)/;
+const bareSkip = /\b(?:test|it|describe)\s*\.\s*skip\b/;
 
-test("integration tests use real workspace packages", async () => {
+test("integration tests use real workspace packages and do not silently skip tests", async () => {
     const violations: string[] = [];
     for await (const file of glob("**/*.ts", { cwd: testRoot })) {
         const source = await readFile(join(testRoot, file), "utf8");
-        const violation = internalMock.exec(source);
-        if (violation) {
-            const line = source.slice(0, violation.index).split("\n").length;
-            violations.push(`${file}:${line}`);
+        for (const [rule, pattern] of [
+            ["workspace mock", internalMock],
+            ["unconditional skip", bareSkip],
+        ] as const) {
+            const violation = pattern.exec(source);
+            if (violation) {
+                const line = source.slice(0, violation.index).split("\n").length;
+                violations.push(`${file}:${line}: ${rule}`);
+            }
         }
     }
     expect(violations).toEqual([]);

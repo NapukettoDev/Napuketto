@@ -5,9 +5,23 @@ import { Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type MilkyConfig, NapukettoMilkyAdapter } from "@napuketto/adapter/milky";
-import { NapukettoOneBot11Adapter, type OB11Config } from "@napuketto/adapter/onebot11";
-import { NapukettoSatoriAdapter, type SatoriConfig } from "@napuketto/adapter/satori";
-import { createKernelRuntime, isRecord, type KernelRuntime } from "@napuketto/kernel";
+import {
+    NapukettoOneBot11Adapter,
+    type OB11Config,
+    ob11ConfigSchema,
+} from "@napuketto/adapter/onebot11";
+import {
+    NapukettoSatoriAdapter,
+    type SatoriConfig,
+    satoriConfigSchema,
+} from "@napuketto/adapter/satori";
+import {
+    ConfigBase,
+    type ConfigSchema,
+    createKernelRuntime,
+    isRecord,
+    type KernelRuntime,
+} from "@napuketto/kernel";
 import { FakeNativeDriver, type FakeNativeOptions } from "./fake-native.js";
 import { FlightRecorder } from "./flight-recorder.js";
 
@@ -27,15 +41,18 @@ interface RunningAdapter<Adapter> {
     wsPort?: number;
     wsUrl?: string;
     request(path: string, init?: RequestInit): Promise<Response>;
+    reload(): Promise<RunningAdapter<Adapter>>;
 }
 
-type OneBotOptions = Partial<Omit<OB11Config, "httpServers" | "wsServers">> & {
+interface ServerOptions {
     webSocket?: boolean;
-};
+    configPath?: string;
+}
+
+type OneBotOptions = Partial<Omit<OB11Config, "httpServers" | "wsServers">> & ServerOptions;
 type MilkyOptions = Partial<Omit<MilkyConfig, "enabled" | "host" | "port" | "cacheDir">>;
-type SatoriOptions = Partial<Omit<SatoriConfig, "httpServers" | "wsServers" | "cacheDir">> & {
-    webSocket?: boolean;
-};
+type SatoriOptions = Partial<Omit<SatoriConfig, "httpServers" | "wsServers" | "cacheDir">> &
+    ServerOptions;
 
 interface IntegrationHarness {
     tmpDir: string;
@@ -53,10 +70,11 @@ interface IntegrationHarness {
 interface AdapterLifecycle {
     protocol: string;
     start(): Promise<void>;
+    reload(): Promise<void>;
     stop(): Promise<void>;
 }
 
-async function captureListeners(adapter: AdapterLifecycle): Promise<Server[]> {
+async function captureListeners(operation: () => Promise<void>): Promise<Server[]> {
     const servers: Server[] = [];
     const observe = (entry: unknown): void => {
         if (
@@ -67,13 +85,13 @@ async function captureListeners(adapter: AdapterLifecycle): Promise<Server[]> {
             servers.push(entry["server"]);
         }
     };
-    // Track the sockets opened by this start call even when other harnesses start concurrently.
+    // Attribute sockets to this lifecycle operation even when other adapters start concurrently.
     listenStart.subscribe(observe);
     try {
-        await startingServers.run(servers, () => adapter.start());
+        await startingServers.run(servers, operation);
         return servers;
     } catch (error) {
-        // Adapter start can fail after one transport has bound its port.
+        // A lifecycle operation can fail after one transport has bound its port.
         await Promise.all(
             servers.map(
                 (server) =>
@@ -86,6 +104,16 @@ async function captureListeners(adapter: AdapterLifecycle): Promise<Server[]> {
     } finally {
         listenStart.unsubscribe(observe);
     }
+}
+
+function configInput<Config>(
+    path: string | undefined,
+    schema: ConfigSchema<Config>,
+    initial: Partial<Config>,
+): Partial<Config> | ConfigBase<Config> {
+    return path === undefined
+        ? initial
+        : new ConfigBase({ path, schema, defaults: schema.parse(initial) });
 }
 
 function portOf(server: Server | undefined): number {
@@ -161,7 +189,17 @@ function assembleHarness(
     ): Promise<RunningAdapter<Adapter>> {
         lifecycle.signal.throwIfAborted();
         adapters.add(adapter);
-        const servers = await captureListeners(adapter);
+        return listen(adapter, () => adapter.start(), wsPath, sharedPort);
+    }
+
+    async function listen<Adapter extends AdapterLifecycle>(
+        adapter: Adapter,
+        operation: () => Promise<void>,
+        wsPath: string | undefined,
+        sharedPort: boolean,
+    ): Promise<RunningAdapter<Adapter>> {
+        lifecycle.signal.throwIfAborted();
+        const servers = await captureListeners(operation);
         lifecycle.signal.throwIfAborted();
         const port = portOf(servers[0]);
         const url = `http://${HOST}:${port}`;
@@ -172,6 +210,7 @@ function assembleHarness(
             port,
             url,
             ...(wsPort === undefined ? {} : { wsPort, wsUrl: `ws://${HOST}:${wsPort}${wsPath}` }),
+            reload: () => listen(adapter, () => adapter.reload(), wsPath, sharedPort),
             async request(path, init) {
                 const target = new URL(path, url);
                 if (target.origin !== url) throw new Error("Request must target the adapter");
@@ -264,7 +303,7 @@ function assembleHarness(
         driver,
         recorder,
         runtime,
-        startOneBot11({ webSocket = false, ...config } = {}) {
+        startOneBot11({ webSocket = false, configPath, ...config } = {}) {
             return start(
                 new NapukettoOneBot11Adapter({
                     ...common,
@@ -274,14 +313,14 @@ function assembleHarness(
                         cacheDir: join(tmpDir, "onebot11"),
                         mediaBaseDir: driver.qqDataDir,
                     },
-                    config: {
+                    config: configInput<OB11Config>(configPath, ob11ConfigSchema, {
                         heartbeatInterval: 0,
                         ...config,
                         httpServers: [LOOPBACK_LISTENER],
                         wsServers: webSocket
                             ? [{ ...LOOPBACK_LISTENER, heartbeatInterval: 0 }]
                             : [],
-                    },
+                    }),
                 }),
                 webSocket ? "/" : undefined,
             );
@@ -299,19 +338,19 @@ function assembleHarness(
                 true,
             );
         },
-        startSatori({ webSocket = false, ...config } = {}) {
+        startSatori({ webSocket = false, configPath, ...config } = {}) {
             const cacheDir = join(tmpDir, "satori");
             return start(
                 new NapukettoSatoriAdapter({
                     ...common,
                     cacheDir,
                     mediaBaseDir: driver.qqDataDir,
-                    config: {
+                    config: configInput<SatoriConfig>(configPath, satoriConfigSchema, {
                         ...config,
                         cacheDir,
                         httpServers: [LOOPBACK_LISTENER],
                         wsServers: webSocket ? [LOOPBACK_LISTENER] : [],
-                    },
+                    }),
                 }),
                 webSocket ? "/v1/events" : undefined,
             );
