@@ -21,12 +21,12 @@ import { createSatoriActionRegistry } from "../../src/satori/action/index.js";
 import { SatoriApi, type SatoriApiOptions } from "../../src/satori/api/satori-api.js";
 import { satoriConfigSchema, toLogin } from "../../src/satori/helper/index.js";
 import { assembleSatoriTransports } from "../../src/satori/transport.js";
+import { openLoopback } from "../internal/infra/loopback.js";
 import { stub } from "../internal/stub.js";
 
 const GROUP = "10010";
 const FRIEND = "10020";
 const SELF = { uin: "10001", nickname: "机器人" };
-let nextPort = 36260;
 const HISTORY: RawMessage = {
     msgId: "history-id",
     msgTime: "1760000000",
@@ -43,7 +43,7 @@ const HISTORY: RawMessage = {
 };
 
 function fixture(sendResult: "success" | "failed" | "hang" | "reject" = "success") {
-    const port = nextPort++;
+    let port: number | undefined;
     let detailReady = false;
     const entered = Promise.withResolvers<void>();
     const msgChannel = new NTEventChannel<MsgListener, "Msg">("Msg");
@@ -136,7 +136,7 @@ function fixture(sendResult: "success" | "failed" | "hang" | "reject" = "success
     const registry = createSatoriActionRegistry({ api });
     const set = assembleSatoriTransports({
         config: satoriConfigSchema.parse({
-            httpServers: [{ enabled: true, host: "127.0.0.1", port }],
+            httpServers: [{ enabled: true, host: "127.0.0.1", port: 0 }],
         }),
         broadcaster: new EventBroadcaster(),
         registry,
@@ -145,7 +145,13 @@ function fixture(sendResult: "success" | "failed" | "hang" | "reject" = "success
     return {
         set,
         api,
-        post: (action: string, payload: unknown) => post(port, action, payload),
+        open: async () => {
+            port = await openLoopback(set.adapters[0]);
+        },
+        post: (action: string, payload: unknown) => {
+            if (port === undefined) throw new Error("fixture not opened");
+            return post(port, action, payload);
+        },
         sendEntered: entered.promise,
         enableDetail: () => {
             detailReady = true;
@@ -178,7 +184,7 @@ const CHANNEL = { channel_id: GROUP };
 it("未知群详情异常返回错误，后续成功查询能恢复群频道、历史与发送", async () => {
     const f = fixture();
     try {
-        await Promise.all(f.set.adapters.map((adapter) => adapter.open()));
+        await f.open();
         expect(await f.post("channel.get", CHANNEL)).toMatchObject({ status: 500 });
         expect(await f.post("message.create", { ...CHANNEL, content: "hello" })).toMatchObject({
             status: 500,
@@ -205,7 +211,7 @@ it("群列表可以确认群聊，好友列表可以确认私聊并保留 UID", 
     const f = fixture();
     try {
         f.publishGroup();
-        await Promise.all(f.set.adapters.map((adapter) => adapter.open()));
+        await f.open();
         expect(await f.post("channel.get", CHANNEL)).toMatchObject({
             status: 200,
             data: { id: GROUP, type: 0, name: "群列表名称" },
@@ -230,7 +236,7 @@ it.each([
     const f = fixture(outcome);
     try {
         f.publishGroup();
-        await Promise.all(f.set.adapters.map((adapter) => adapter.open()));
+        await f.open();
         expect(await f.post("message.create", { ...CHANNEL, content: "hello" })).toMatchObject({
             status: 500,
             data: { error: expect.stringContaining(error) },
@@ -244,7 +250,7 @@ it("原生发送与确认都未返回时，HTTP 返回确认超时", async () =>
     const f = fixture("hang");
     try {
         f.publishGroup();
-        await Promise.all(f.set.adapters.map((adapter) => adapter.open()));
+        await f.open();
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         const response = f.post("message.create", { ...CHANNEL, content: "hello" });
         await f.sendEntered;
@@ -264,7 +270,7 @@ it.each(["private:10020", "group:10010", "", "0", "abc", " 10010"])(
     async (badId) => {
         const f = fixture();
         try {
-            await Promise.all(f.set.adapters.map((adapter) => adapter.open()));
+            await f.open();
             expect(
                 await f.post("message.create", { channel_id: badId, content: "hello" }),
             ).toMatchObject({
@@ -290,7 +296,7 @@ it.each([
     async (action, payload) => {
         const f = fixture();
         try {
-            await Promise.all(f.set.adapters.map((adapter) => adapter.open()));
+            await f.open();
             expect(await f.post(action, payload)).toMatchObject({ status: 400 });
         } finally {
             await f.close();
@@ -301,7 +307,7 @@ it.each([
 it("数字 channel_id 遇底层的 INVALID_PARAM 保留 400，遇运行期异常保留 500", async () => {
     const f = fixture();
     try {
-        await Promise.all(f.set.adapters.map((adapter) => adapter.open()));
+        await f.open();
         if (f.api.groupCache === undefined) {
             throw new Error("expected groupCache");
         }
