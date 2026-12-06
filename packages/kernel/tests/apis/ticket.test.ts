@@ -84,6 +84,35 @@ describe("TicketApi 输入校验与 Set-Cookie 解析", () => {
         expect(cookies["toString"]).toBe("bad");
         expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
     });
+
+    it("parseSetCookieHeaders 禁止同跳空值清空占位覆盖已解析的非空票据", () => {
+        const cookies = parseSetCookieHeaders([
+            "p_uin=o10001; Path=/; Domain=qun.qq.com",
+            "pt4_token=real-pt4-token; Path=/; Domain=qun.qq.com",
+            "p_skey=real-p-skey; Path=/; Domain=qun.qq.com",
+            "p_uin=; Path=/; Domain=qq.com; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+            "p_skey=; Path=/; Domain=qq.com; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+            "pt4_token=; Path=/; Domain=qq.com; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+        ]);
+        expect(cookies).toEqual({
+            p_uin: "o10001",
+            pt4_token: "real-pt4-token",
+            p_skey: "real-p-skey",
+        });
+    });
+
+    it("parseSetCookieHeaders 允许非空值覆盖同跳前序空占位，且全空时保留空串键", () => {
+        const cookies = parseSetCookieHeaders([
+            "p_skey=; Path=/; Domain=qq.com",
+            "p_skey=real-p-skey; Path=/; Domain=qun.qq.com",
+            "empty_only=; Path=/; Domain=qq.com",
+            "empty_only=; Path=/; Domain=qun.qq.com",
+        ]);
+        expect(cookies).toEqual({
+            p_skey: "real-p-skey",
+            empty_only: "",
+        });
+    });
 });
 
 describe("fetchJumpCookies 3xx 重定向与跨跳 Cookie 累积", () => {
@@ -137,6 +166,47 @@ describe("fetchJumpCookies 3xx 重定向与跨跳 Cookie 累积", () => {
             p_uin: "o10001",
             p_skey: "real-qun-pskey",
             extra: "v1",
+        });
+    });
+
+    it("单跳 check_sig 先下发子域非空票据、末尾清空根域旧值时仍保留非空票据", async () => {
+        const seenCookies: Array<string | undefined> = [];
+        const baseUrl = await startHttpServer((req, res) => {
+            seenCookies.push(req.headers.cookie);
+            if (req.url === "/check_sig") {
+                res.writeHead(302, {
+                    Location: "/10001/infocenter",
+                    "Set-Cookie": [
+                        "p_uin=o10001; Path=/; Domain=qun.qq.com",
+                        "pt4_token=real-pt4-token; Path=/; Domain=qun.qq.com",
+                        "p_skey=real-qun-pskey; Path=/; Domain=qun.qq.com",
+                        "p_uin=; Path=/; Domain=qq.com",
+                        "p_skey=; Path=/; Domain=qq.com",
+                        "pt4_token=; Path=/; Domain=qq.com",
+                        "cleared_only=; Path=/; Domain=qq.com",
+                    ],
+                });
+                res.end();
+                return;
+            }
+            res.writeHead(200);
+            res.end("ok");
+        });
+
+        const cookies = await fetchJumpCookies(`${baseUrl}/check_sig`, {
+            requester: httpGet,
+            validateRedirectUrl: (u) => u.hostname === "127.0.0.1",
+        });
+
+        expect(seenCookies).toEqual([
+            undefined,
+            "p_uin=o10001; pt4_token=real-pt4-token; p_skey=real-qun-pskey",
+        ]);
+        expect(cookies).toEqual({
+            p_uin: "o10001",
+            pt4_token: "real-pt4-token",
+            p_skey: "real-qun-pskey",
+            cleared_only: "",
         });
     });
 

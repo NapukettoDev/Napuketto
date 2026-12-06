@@ -101,12 +101,17 @@ function isAllowedRedirectUrl(url: URL): boolean {
     return url.protocol === "https:" && ALLOWED_COOKIE_DOMAIN_RE.test(url.hostname);
 }
 
+/** 写入单条 cookie：空值清空占位不覆盖已取得的非空票据。 */
+function setCookieValue(target: Record<string, string>, name: string, value: string): void {
+    if (value !== "" || !(name in target)) {
+        target[name] = value;
+    }
+}
+
 /** 合并本跳 set-cookie；后续跳清空占位值不覆盖已取得的非空票据。 */
 function mergeCookies(target: Record<string, string>, incoming: Record<string, string>): void {
     for (const [name, value] of Object.entries(incoming)) {
-        if (value !== "" || !(name in target)) {
-            target[name] = value;
-        }
+        setCookieValue(target, name, value);
     }
 }
 
@@ -225,7 +230,10 @@ export async function fetchJumpCookies(
     return jar;
 }
 
-/** 解析 set-cookie 头数组 → { name: value } dict（null 原型防原型键碰撞）。 */
+/**
+ * 解析 set-cookie 头数组 → { name: value } dict（null 原型防原型键碰撞）。
+ * 同一跳可能先下发子域真实票据、后附带根域空值清空占位，禁止空值覆盖同跳内已解析的非空值。
+ */
 export function parseSetCookieHeaders(raw: string[] | undefined): Record<string, string> {
     const cookies: Record<string, string> = Object.create(null);
     if (raw === undefined) {
@@ -239,7 +247,7 @@ export function parseSetCookieHeaders(raw: string[] | undefined): Record<string,
                 const name = pair.slice(0, eq).trim();
                 const value = pair.slice(eq + 1);
                 if (name !== "") {
-                    cookies[name] = value;
+                    setCookieValue(cookies, name, value);
                 }
             }
         }
