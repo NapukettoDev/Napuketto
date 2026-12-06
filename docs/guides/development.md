@@ -25,8 +25,9 @@ git submodule update --init --recursive   # 有权限时
 | `pnpm install` | 装依赖；`prepare` 配 hooks 并静默构建 |
 | `pnpm check` | `biome check . && tsc --noEmit && pnpm test:quiet`，提交前必跑 |
 | `pnpm fix` | `biome check --write . && tsc --noEmit` |
-| `pnpm test` | vitest 全量单测 |
+| `pnpm test` | Vitest 单元测试与集成测试 |
 | `pnpm test:quiet` | `vitest run --reporter=agent --silent=true`（支持指定包或测试文件） |
+| `pnpm test:integration` | 只运行根 `tests/` 下的跨包集成测试 |
 | `pnpm test:coverage` | `vitest run --coverage` |
 | `pnpm test:health` | 覆盖率 + `fallow health` 代码健康度审计 |
 | `pnpm -r build` | 全量 tsdown 构建 |
@@ -73,6 +74,13 @@ CI 顺序固定为 build → check → test；本地全绿而 CI 红时优先怀
 
 - 单测统一放在包内 `tests/` 目录，根 `vitest.config.ts` 发现 `packages/*/tests/**/*.test.ts`、
   `apps/*/tests/**/*.test.ts` 与 `tooling/**/*.test.ts`。
+- 集成测试从根 `tests/` 使用各包的公开导出。先执行 `pnpm build:quiet`，再运行集成测试。
+  每个用例独立装配 QQNT 测试驱动和内核，适配器使用系统分配的回环端口。
+  用 `seed` 预置原生状态。群和群文件先按群号索引，成员、好友和资料按 UID 索引，消息按原生消息 ID 索引。
+  用 `driver.intercept("msg.sendMsg", handler)` 替换单个原生方法，返回的函数用于撤销拦截。
+  原生驱动对尚未模拟行为的方法会报错并指出方法名，用例可为这些方法设置拦截器。
+  `waitFor` 在诊断事件到来后检查条件，用例可为自有事件调用 `recorder.record`。
+  用例结束后调用 `dispose` 清理适配器、原生监听和临时目录。
 - 单测不加载真实 `wrapper.node`：用最小化 stub/fixture 覆盖协议翻译、配置、连接状态机、日志、
   文件系统边界；平台相关逻辑用 `skipIf` 或纯函数注入平台参数。
 - `tooling/package-exports.test.ts` 守护发布包的 `exports` 形状与发布元数据：全仓

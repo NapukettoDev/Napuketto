@@ -1,26 +1,27 @@
-/**
- * Vitest 配置（2026-08-08 fallow 重构引入）
- *
- * fallow 的 refactoring targets 标注「untested risk · add tests before
- * modifying」——先建测试设施写基线，再在测试保护下重构。
- *
- * 测试文件统一放各包根 `tests/`（镜像 `src/` 子目录结构，由 biome + 根 tsc
- * 纳入检查），只测包内纯函数（相对路径导入，不依赖跨包构建产物）。
- */
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
     test: {
-        include: [
-            "packages/*/tests/**/*.test.ts",
-            "apps/*/tests/**/*.test.ts",
-            // 发布工具链（koishi 适配器依赖同步等）与产物契约测试（package-exports /
-            // embedded-dx）也纳入单测。后者只走裸 specifier 并断言 dist 产物，前置
-            // `pnpm -r build`（CI 已保证）；放进 packages/ 会让「包内测试不依赖构建产物」
-            // 这条约束失真。
-            "tooling/**/*.test.ts",
+        projects: [
+            {
+                test: {
+                    name: "unit",
+                    environment: "node",
+                    include: [
+                        "packages/*/tests/**/*.test.ts",
+                        "apps/*/tests/**/*.test.ts",
+                        "tooling/**/*.test.ts",
+                    ],
+                },
+            },
+            {
+                test: {
+                    name: "integration",
+                    environment: "node",
+                    include: ["tests/**/*.test.ts"],
+                },
+            },
         ],
-        environment: "node",
         coverage: {
             provider: "v8",
             // lcov（lcov.info）供 CI 上传 Codecov；json 供 fallow health 消费
@@ -46,6 +47,7 @@ export default defineConfig({
                 "**/dist/**",
                 "packages/*/test?(s)/**",
                 "apps/*/tests/**",
+                "tests/**",
                 // tooling/release/__tests__/ 仍使用该目录名（packages/apps 已统一 tests/）。
                 "**/__tests__/**",
                 "**/*.test.ts",

@@ -11,6 +11,7 @@
             "**/src/**/*.{ts,tsx,mts,cts,js,mjs,cjs,jsx}",
             "packages/*/tests/**/*.{ts,tsx,mts,cts,js,mjs,cjs,jsx}",
             "apps/*/tests/**/*.{ts,tsx,mts,cts,js,mjs,cjs,jsx}",
+            "tests/**/*.ts",
             "tooling/**/*.{ts,js,mjs}"
         ]
     },
