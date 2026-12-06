@@ -3,19 +3,21 @@
  */
 import { z } from "zod";
 import type { SatoriApi } from "../api/satori-api.js";
-import { toChannelById, toUser } from "../helper/index.js";
+import { isValidChannelId, toChannelById, toUser } from "../helper/index.js";
 import type { Channel, User } from "../types/index.js";
 import { defineSatoriAction, type SatoriActionHandler } from "./base-action.js";
 
 /** 动作依赖（Pick<SatoriApi> 视图）。 */
 export type UserActionDeps = Pick<SatoriApi, "profileApi" | "groupApi" | "groupCache">;
 
+const userUinSchema = z.string().refine(isValidChannelId, "无效的用户 ID");
+
 /** 用户动作工厂（user.get / user.channel.create）。 */
 export function createUserActions(deps: UserActionDeps): SatoriActionHandler[] {
     return [
         defineSatoriAction({
             name: "user.get",
-            schema: z.object({ user_id: z.string() }),
+            schema: z.object({ user_id: userUinSchema }),
             // QQ 平台 user.id = uin；尝试陌生人信息补昵称（失败退化为基础 User）
             handle: async (payload): Promise<User> => {
                 const { user_id: userId } = payload;
@@ -32,8 +34,8 @@ export function createUserActions(deps: UserActionDeps): SatoriActionHandler[] {
         defineSatoriAction({
             name: "user.channel.create",
             schema: z.object({
-                user_id: z.string(),
-                guild_id: z.string().optional(),
+                user_id: userUinSchema,
+                guild_id: z.string().refine(isValidChannelId, "无效的群组 ID").optional(),
             }),
             // 创建私聊频道（QQ：私聊频道 id = 对端 uin，无需实际创建）
             handle: async (payload): Promise<Channel> => {

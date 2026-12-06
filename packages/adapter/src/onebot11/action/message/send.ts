@@ -19,6 +19,7 @@ import {
     parseOB11MessageSegments,
     segmentsToCanonical,
 } from "../../helper/index.js";
+import type { OB11MessageSegment } from "../../types/index.js";
 import { defineOb11Action, type Ob11Action, resolveTargetPeer } from "../base-action.js";
 import { MAX_MESSAGE_SEGMENTS } from "../limits.js";
 import { prepareOb11MessageMedia } from "./media-preparation.js";
@@ -61,15 +62,22 @@ export type SendMsgDeps = Pick<
 /** NT UID 前缀（`u_...`：调用方直接给 uid，发送方向直通，不再走 uinToUid）。 */
 const UID_PREFIX = "u_";
 
+function parseSendMessage({ message, auto_escape }: SendMsgPayload): OB11MessageSegment[] {
+    if (typeof message !== "string") {
+        return parseOB11MessageSegments(message);
+    }
+    if (auto_escape === true) {
+        return [{ type: "text", data: { text: message } }];
+    }
+    return cqMessageToSegments(message, MAX_MESSAGE_SEGMENTS);
+}
+
 /** 共享发送核心：解析 Peer → canonical 翻译（含 auto_escape）→ sendMessage → 映射 message_id。 */
 async function sendOb11Message(
     payload: SendMsgPayload,
     deps: SendMsgDeps,
 ): Promise<{ message_id: number }> {
-    const segments =
-        typeof payload.message === "string"
-            ? cqMessageToSegments(payload.message, MAX_MESSAGE_SEGMENTS)
-            : parseOB11MessageSegments(payload.message);
+    const segments = parseSendMessage(payload);
     const peer = await resolveTargetPeer(payload, deps, "send_msg 需要 group_id 或 user_id");
     let canonical = segmentsToCanonical(segments);
     const prepared = await prepareOb11MessageMedia(canonical, deps, deps.getMessageMediaBudget?.());
@@ -108,15 +116,6 @@ async function sendOb11Message(
     // 群聊 at 段补显示名（uid → 群名片/昵称）：kernel 用它作 TEXT content，
     // 缺失时聊天框只剩「@」（fail-soft，查不到不影响发送）
     canonical = await fillAtDisplays(canonical, peer, deps);
-    // auto_escape：文本段转义 CQ 特殊字符
-    if (payload.auto_escape === true) {
-        canonical = canonical.map((el) => {
-            if (el.type === "text") {
-                return { ...el, text: escapeText(el.text) };
-            }
-            return el;
-        });
-    }
     const { msgId } = await deps.msgApi.sendMessage(peer, canonical);
     return { message_id: deps.messageUnique.alloc(msgId, peer) };
 }
@@ -177,15 +176,6 @@ async function memberDisplayName(
         );
         return undefined;
     }
-}
-
-/** CQ 特殊字符转义（auto_escape，&、[、]、, 前置 &amp;）。 */
-function escapeText(text: string): string {
-    return text
-        .replaceAll("&", "&amp;")
-        .replaceAll("[", "&#91;")
-        .replaceAll("]", "&#93;")
-        .replaceAll(",", "&#44;");
 }
 
 /** 消息发送域动作工厂（send_msg / send_private_msg / send_group_msg）。 */

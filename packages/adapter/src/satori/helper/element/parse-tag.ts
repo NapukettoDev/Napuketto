@@ -1,7 +1,7 @@
 /**
  * Satori 标签读取（元素名 / 属性解析，从 element.ts 拆分，FTA 优化）
  *
- * - decodeEntity/decodeEntities：命名/十进制/十六进制实体解码（属性值用）
+ * - decodeEntity/decodeEntities：文本和属性值的命名/十进制/十六进制实体解码
  * - readTagName：读取元素名（小写字母/数字/连字符，以字母开头）
  * - readTagAttrs / readAttr / skipSpaces：标签属性区解析（无值属性 / 引号值 / 无引号值）
  * - readTag：完整标签（名 + 属性 + 自闭合指示）
@@ -38,7 +38,7 @@ function decodeEntity(body: string): string {
 const ENTITY_RE = /&([^;&\s]{1,32});/g;
 
 /** 解码字符串中的全部实体。 */
-function decodeEntities(input: string): string {
+export function decodeEntities(input: string): string {
     return input.replace(ENTITY_RE, (_full, body: string) => decodeEntity(body));
 }
 

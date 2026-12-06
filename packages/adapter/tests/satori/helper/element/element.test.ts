@@ -73,6 +73,40 @@ it("限制每个标签及全文的属性数，重复属性仍计数", () => {
 });
 
 describe("parseElements 基础", () => {
+    it("只解码一层文本实体，保留未知或越界的实体", () => {
+        expect(
+            parseElements("&lt;&gt;&amp;&quot;&apos;&#65;&#x1F600; &amp;lt; &nope; &#x110000;"),
+        ).toEqual([{ type: "text", text: `<>&"'A😀 &lt; &nope; &#x110000;` }]);
+    });
+
+    it("混排转义标签和真实 at、quote 时保持文本与动作的顺序", async () => {
+        const source =
+            '&lt;at id=&quot;2&quot;/&gt;<at id="&#49;" name="A&amp;lt;"/>' +
+            '&lt;quote id="98"/&gt;<quote id="&#57;"/>';
+        const parsed = parseElements(source);
+        const rendered = renderElements(parsed);
+        expect(parseElements(rendered)).toEqual(parsed);
+        await expect(
+            parseContentToCanonical(rendered, {
+                cacheDir: "",
+                uinToUid: async () => new Map([["1", "u1"]]),
+            }),
+        ).resolves.toEqual([
+            { type: "text", text: '<at id="2"/>' },
+            { type: "at", target: "u1", display: "A&lt;" },
+            { type: "text", text: '<quote id="98"/>' },
+            { type: "reply", messageId: "9" },
+        ]);
+    });
+
+    it("往返保留用数字实体写入的首尾换行", () => {
+        const parsed = parseElements("\n  &#10; A\nB &#13;  \n");
+        expect(parsed).toEqual([{ type: "text", text: "\n A\nB \r" }]);
+        const rendered = renderElements(parsed);
+        expect(rendered).toBe("&#10; A\nB &#13;");
+        expect(parseElements(rendered)).toEqual(parsed);
+    });
+
     it("纯文本 → 单个 text 元素", () => {
         expect(parseElements("你好")).toEqual([{ type: "text", text: "你好" }]);
     });

@@ -13,7 +13,7 @@ import {
 import { z } from "zod";
 import { resolveGroupMemberByUin } from "../../internal/domain/group-member.js";
 import type { SatoriApi } from "../api/satori-api.js";
-import { toGuild, toUser } from "../helper/index.js";
+import { isValidChannelId, toGuild, toUser } from "../helper/index.js";
 import type { Guild, GuildMember, List } from "../types/index.js";
 import { defineSatoriAction, type SatoriActionHandler } from "./base-action.js";
 
@@ -25,6 +25,9 @@ export type GuildActionDeps = Pick<
 
 /** 成员列表默认条数。 */
 const DEFAULT_MEMBER_LIMIT = 100;
+
+const groupCodeSchema = z.string().refine(isValidChannelId, "无效的群组 ID");
+const memberUinSchema = z.string().refine(isValidChannelId, "无效的用户 ID");
 
 /** guild.approve / guild.member.approve 共入参（处理群邀请与加群申请）。 */
 const groupApproveSchema = z.object({
@@ -39,7 +42,7 @@ export function createGuildActions(deps: GuildActionDeps): SatoriActionHandler[]
     return [
         defineSatoriAction({
             name: "guild.get",
-            schema: z.object({ guild_id: z.string() }),
+            schema: z.object({ guild_id: groupCodeSchema }),
             handle: async (payload): Promise<Guild> => {
                 const { guild_id: guildId } = payload;
                 const detail = await deps.groupApi.getGroupInfo(guildId);
@@ -79,8 +82,8 @@ export function createGuildActions(deps: GuildActionDeps): SatoriActionHandler[]
         defineSatoriAction({
             name: "guild.member.get",
             schema: z.object({
-                guild_id: z.string(),
-                user_id: z.string(),
+                guild_id: groupCodeSchema,
+                user_id: memberUinSchema,
             }),
             handle: async (payload): Promise<GuildMember> => {
                 const { guild_id: guildId, user_id: userId } = payload;
@@ -104,7 +107,7 @@ export function createGuildActions(deps: GuildActionDeps): SatoriActionHandler[]
         defineSatoriAction({
             name: "guild.member.list",
             schema: z.object({
-                guild_id: z.string(),
+                guild_id: groupCodeSchema,
                 next: z.string().optional(),
             }),
             handle: async (payload): Promise<List<GuildMember>> => {
@@ -133,8 +136,8 @@ export function createGuildActions(deps: GuildActionDeps): SatoriActionHandler[]
         defineSatoriAction({
             name: "guild.member.kick",
             schema: z.object({
-                guild_id: z.string(),
-                user_id: z.string(),
+                guild_id: groupCodeSchema,
+                user_id: memberUinSchema,
                 /** 是否永久踢出（无法再次加入）。 */
                 permanent: z.boolean().optional(),
             }),
@@ -148,8 +151,8 @@ export function createGuildActions(deps: GuildActionDeps): SatoriActionHandler[]
         defineSatoriAction({
             name: "guild.member.mute",
             schema: z.object({
-                guild_id: z.string(),
-                user_id: z.string(),
+                guild_id: groupCodeSchema,
+                user_id: memberUinSchema,
                 /** 禁言时长（毫秒，Satori 规范）；0 解除禁言。 */
                 duration: z.int().nonnegative(),
             }),

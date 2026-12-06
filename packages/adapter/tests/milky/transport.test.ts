@@ -14,9 +14,14 @@
  */
 
 import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, Server } from "node:http";
 import { createConnection } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { NodeIQQNTWrapperSession } from "@napuketto/kernel";
 import {
+    FlashTransferApi,
     type FriendApi,
     type GroupApi,
     type MsgApi,
@@ -146,6 +151,90 @@ async function openOnLoopback(set: ReturnType<typeof assemble>): Promise<number>
 }
 
 describe("Milky HTTP API", () => {
+    it("私聊文件上传不回显闪传原生错误中的路径", async () => {
+        const root = await mkdtemp(join(tmpdir(), "milky-upload-245678901-"));
+        const session = stub<NodeIQQNTWrapperSession>({
+            getFlashTransferService: () =>
+                stub<NonNullable<ReturnType<NodeIQQNTWrapperSession["getFlashTransferService"]>>>({
+                    addFileSetUploadListener: () => undefined,
+                    removeFileSetUploadListener: () => undefined,
+                    sendFlashTransferMsg: async () => ({ result: 0, errMsg: "" }),
+                    createFlashTransferUploadTask: (_, task) => {
+                        throw new Error(`闪传拒绝访问 ${task.paths[0]}`);
+                    },
+                }),
+        });
+        const api = new MilkyApi(
+            stub<ConstructorParameters<typeof MilkyApi>[0]>({
+                flashTransferApi: new FlashTransferApi(session),
+                self: { uin: "10001", uid: "self", nickname: "机器人" },
+            }),
+            new MessageSeqIndex(),
+            undefined,
+            () => [root],
+        );
+        const upload = assemble({ port: 0, registry: createMilkyActionRegistry({ api }) });
+        try {
+            await writeFile(join(root, "secret.txt"), "sample");
+            const port = await openOnLoopback(upload);
+            const res = await post(
+                port,
+                "upload_private_file",
+                JSON_HEADERS,
+                JSON.stringify({ user_id: 10001, file_uri: "secret.txt", file_name: "secret.txt" }),
+            );
+            expect(res.status).toBe(200);
+            expect(await res.json()).toEqual({
+                status: "failed",
+                retcode: -500,
+                data: null,
+                message: "私聊文件上传失败",
+            });
+        } finally {
+            await upload.close();
+            await rm(root, { recursive: true, force: true });
+        }
+    });
+
+    it.each([
+        "C:\\Users\\bot-runner\\QQ\\245678901\\nt_qq\\media\\image.jpg",
+        "/home/bot-runner/.config/QQ/245678901/nt_qq/media/image.jpg",
+    ])("资源临时链接查询不在错误信封中回显路径 %s", async (resourceId) => {
+        await set.adapters[0]?.open();
+        const res = await post(
+            PORT,
+            "get_resource_temp_url",
+            { ...JSON_HEADERS, authorization: `Bearer ${TOKEN}` },
+            JSON.stringify({ resource_id: resourceId }),
+        );
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({
+            status: "failed",
+            retcode: -404,
+            data: null,
+            message: "资源无临时链接（resource_id 非链接形态）",
+        });
+    });
+
+    it.each(["http://example.test/media", "https://example.test/media", "base64://YQ=="])(
+        "资源临时链接查询原样返回链接 %s",
+        async (resourceId) => {
+            await set.adapters[0]?.open();
+            const res = await post(
+                PORT,
+                "get_resource_temp_url",
+                { ...JSON_HEADERS, authorization: `Bearer ${TOKEN}` },
+                JSON.stringify({ resource_id: resourceId }),
+            );
+            expect(res.status).toBe(200);
+            expect(await res.json()).toEqual({
+                status: "ok",
+                retcode: 0,
+                data: { url: resourceId },
+            });
+        },
+    );
+
     it("POST /api/get_impl_info：200 信封 {status,retcode,data}", async () => {
         await set.adapters[0]?.open();
         const res = await fetch(`http://127.0.0.1:${PORT}/api/get_impl_info`, {

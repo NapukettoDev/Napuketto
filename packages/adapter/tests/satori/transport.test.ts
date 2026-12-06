@@ -226,6 +226,26 @@ describe("HTTP RPC 分发", () => {
         expect(json).toEqual({ error: "参数校验失败" });
     });
 
+    it.each([
+        { action: "guild.get", payload: { guild_id: "10001x" } },
+        { action: "guild.get", payload: { guild_id: "" } },
+        { action: "user.get", payload: { user_id: "0" } },
+        { action: "user.get", payload: { user_id: "010001" } },
+        { action: "guild.member.get", payload: { guild_id: "10001", user_id: "u_test" } },
+        { action: "guild.member.list", payload: { guild_id: " 10001" } },
+        { action: "guild.member.kick", payload: { guild_id: "10001", user_id: "-1" } },
+        {
+            action: "guild.member.mute",
+            payload: { guild_id: "10001x", user_id: "10002", duration: 0 },
+        },
+        { action: "user.channel.create", payload: { user_id: "1.5" } },
+        { action: "user.channel.create", payload: { user_id: "10002", guild_id: "10001x" } },
+    ])("$action 拒绝非法群号或 UIN（$payload）", async ({ action, payload }) => {
+        const { status, json } = await postRpc(setA.ports.http, action, payload);
+        expect(status).toBe(400);
+        expect(json).toEqual({ error: "参数校验失败" });
+    });
+
     it("501 动作（channel.create）→ 501 + 平台不支持文案", async () => {
         const { status, json } = await postRpc(setA.ports.http, "channel.create");
         expect(status).toBe(501);
@@ -257,6 +277,13 @@ describe("HTTP RPC 分发", () => {
         const { status, json } = await postRpc(setA.ports.http, "guild.get", { guild_id: "10001" });
         expect(status).toBe(200);
         expect(json).toEqual({ id: "10001", name: "测试群" });
+    });
+
+    it("user.get 返回未经数值转换的合法数字 ID", async () => {
+        const userId = "9007199254740993";
+        const { status, json } = await postRpc(setA.ports.http, "user.get", { user_id: userId });
+        expect(status).toBe(200);
+        expect(json).toEqual({ id: userId, name: "陌生人" });
     });
 });
 

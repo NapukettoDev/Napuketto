@@ -5,7 +5,7 @@
  * get/recall 入口是 message_seq（Milky ID 模型），经 seqIndex 反查 msgId。
  */
 import type { Peer } from "@napuketto/kernel";
-import { kernelError } from "@napuketto/kernel";
+import { isKernelError, kernelError } from "@napuketto/kernel";
 import { z } from "zod";
 import type { MilkyApi } from "../api.js";
 import { resolveUriToPath } from "../helper/message/media-uri.js";
@@ -75,7 +75,7 @@ export function createMessageOpsActions(api: MilkyApi): MilkyAction[] {
                 ) {
                     return { url: id };
                 }
-                throw kernelError(`资源 ${id} 无临时链接（resource_id 非链接形态）`, "NOT_FOUND");
+                throw kernelError("资源无临时链接（resource_id 非链接形态）", "NOT_FOUND");
             },
         }),
         defineMilkyAction({
@@ -96,11 +96,25 @@ export function createMessageOpsActions(api: MilkyApi): MilkyAction[] {
                     api.mediaDir,
                     api.getMediaOutboundPolicy?.(),
                     api.getLocalMediaRoots?.(),
-                );
-                const peer = await api.resolvePeer("friend", payload.user_id);
-                const uploaded = await api.flashTransferApi.sendFile(peer, [path], {
-                    name: payload.file_name,
+                ).catch((err: unknown) => {
+                    // 媒体解析主动抛出的参数错误不包含物理路径，保留调用方可修正的原因。
+                    if (isKernelError(err) && err.code === "INVALID_PARAM") throw err;
+                    throw kernelError(
+                        "私聊上传文件读取失败",
+                        isKernelError(err) ? err.code : "UNKNOWN",
+                        { cause: err },
+                    );
                 });
+                const peer = await api.resolvePeer("friend", payload.user_id);
+                const uploaded = await api.flashTransferApi
+                    .sendFile(peer, [path], { name: payload.file_name })
+                    .catch((err: unknown) => {
+                        throw kernelError(
+                            "私聊文件上传失败",
+                            isKernelError(err) ? err.code : "UNKNOWN",
+                            { cause: err },
+                        );
+                    });
                 return { file_id: uploaded.fileSetId };
             },
         }),

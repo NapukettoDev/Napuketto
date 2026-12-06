@@ -7,7 +7,13 @@
  *   msg_content 映射 text/image 段
  * - get_group_honor_info：qun.qq.com honorlist web 接口；type 缺省 all
  */
-import { ChatType, type GroupHonorWebInfo, kernelError, WebHonorType } from "@napuketto/kernel";
+import {
+    ChatType,
+    type GroupHonorWebInfo,
+    kernelError,
+    type Peer,
+    WebHonorType,
+} from "@napuketto/kernel";
 import { z } from "zod";
 import type { OneBotApi } from "../../api/onebot-api.js";
 import { resolveMsgIdAndPeer } from "../../helper/message-unique.js";
@@ -101,7 +107,8 @@ export function createGroupEssenceActions(api: OneBotApi): Ob11Action[] {
             name: "get_essence_msg_list",
             schema: z.object({ group_id: z.number() }),
             handle: async (payload): Promise<EssenceMsgInfo[]> => {
-                const list = await api.webApi.getEssenceMsgList(String(payload.group_id));
+                const peer: Peer = { chatType: ChatType.GROUP, peerUid: String(payload.group_id) };
+                const list = await api.webApi.getEssenceMsgList(peer.peerUid);
                 const out: EssenceMsgInfo[] = [];
                 for (const item of list) {
                     const content: OB11MessageSegment[] = [];
@@ -111,15 +118,19 @@ export function createGroupEssenceActions(api: OneBotApi): Ob11Action[] {
                             content.push(seg);
                         }
                     }
+                    const seq = item.msg_seq ?? 0;
+                    const msgId = api.messageUnique.getMsgIdBySeq(peer, String(seq));
+                    const messageId =
+                        msgId === undefined ? undefined : api.messageUnique.getMessageId(msgId);
                     out.push({
-                        msg_seq: item.msg_seq ?? 0,
+                        msg_seq: seq,
                         msg_random: item.msg_random ?? 0,
                         sender_id: Number(item.sender_uin),
                         sender_nick: item.sender_nick ?? "",
                         operator_id: Number(item.add_digest_uin),
                         operator_nick: item.add_digest_nick ?? "",
                         operator_time: item.add_digest_time ?? 0,
-                        message_id: 0,
+                        message_id: messageId ?? 0,
                         content,
                     });
                 }

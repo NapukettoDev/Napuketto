@@ -45,7 +45,7 @@ export function createFriendQueryActions(api: OneBotApi): Ob11Action[] {
         }),
         defineOb11Action({
             name: "get_stranger_info",
-            schema: z.object({ user_id: z.number(), no_cache: z.boolean().optional() }),
+            schema: z.object({ user_id: z.int().positive(), no_cache: z.boolean().optional() }),
             handle: async (payload) => {
                 const info = await api.profileApi.getStrangerInfo(String(payload.user_id));
                 return {

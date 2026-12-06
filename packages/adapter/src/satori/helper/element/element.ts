@@ -15,7 +15,7 @@
  * - 文本内容前后包含换行符的连续空白会被忽略
  */
 import { kernelError } from "@napuketto/kernel";
-import { readTag, readTagName } from "./parse-tag.js";
+import { decodeEntities, readTag, readTagName } from "./parse-tag.js";
 
 /** Satori 消息元素（与规范 satori-parse 形状一致；type="text" 为文本节点）。 */
 export interface SatoriElement {
@@ -25,19 +25,27 @@ export interface SatoriElement {
     text?: string;
 }
 
-/** 文本转义映射（& < >）。 */
+/** 文本转义映射。 */
 const TEXT_ESCAPES: Record<string, string> = {
     "&": "&amp;",
     "<": "&lt;",
     ">": "&gt;",
+    "\r": "&#13;",
+    "\n": "&#10;",
 };
 
-/** 文本转义正则（& < >）。 */
-const TEXT_ESCAPE_RE = /[&<>]/g;
+const TEXT_ESCAPE_RE = /[&<>\r\n]/g;
 
-/** 文本转义（& < >）。 */
 function encodeText(input: string): string {
-    return input.replace(TEXT_ESCAPE_RE, (ch) => TEXT_ESCAPES[ch] ?? ch);
+    const leadingEnd = input.length - input.trimStart().length;
+    const trailingStart = input.trimEnd().length;
+    return input.replace(TEXT_ESCAPE_RE, (ch: string, offset: number) => {
+        // 首尾空白中的换行以实体保留，避免下次解析时被规范化裁掉。
+        if (NEWLINE_RE.test(ch) && leadingEnd <= offset && offset < trailingStart) {
+            return ch;
+        }
+        return TEXT_ESCAPES[ch] ?? ch;
+    });
 }
 
 /** 属性值转义映射（& " < >）。 */
@@ -109,7 +117,7 @@ function pushText(state: ParseState): void {
     const normalized = normalizeText(state.text);
     state.text = "";
     if (normalized !== "") {
-        pushNode(state, { type: "text", text: normalized });
+        pushNode(state, { type: "text", text: decodeEntities(normalized) });
     }
 }
 
