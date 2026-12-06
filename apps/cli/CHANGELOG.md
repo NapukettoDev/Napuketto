@@ -1,5 +1,13 @@
 # @napuketto/cli
 
+## 0.15.18
+
+### Patch Changes
+
+- Updated dependencies [c7c4705]
+  - @napuketto/network@0.7.3
+  - @napuketto/adapter@0.27.16
+
 ## 0.15.17
 
 ### Patch Changes
