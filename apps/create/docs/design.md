@@ -100,7 +100,8 @@ create-napuketto my-bot --no-interactive --preset custom --qq 10001 --protocol o
 - 用户自行运行 `start`。首次启动时，本机未安装 QQ NT 且没有缓存时会自动下载并缓存所需组件。
 - 打开文件尽力而为。Windows 直接启动系统 Windows PowerShell，固定脚本通过环境变量获取完整路径，
   用系统文件关联打开。macOS 调用 `open`，其他平台调用 `xdg-open`，路径各自作为一个参数。
-  Windows 等待短时启动器返回，其他平台等待进程启动后解除引用。打开失败时保留生成的配置与手动编辑指引。
+  Windows 等待启动器返回，最多等待 10 秒。其他平台等待进程启动后解除引用。
+  Windows 真启动器的失败用例等待完整的启动器时限。打开失败时保留生成的配置与手动编辑指引。
 
 ## 跨包契约
 

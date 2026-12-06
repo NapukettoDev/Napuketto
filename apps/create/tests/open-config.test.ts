@@ -39,14 +39,18 @@ it("保留 Windows 配置文件完整路径，并等待关联启动器结果", a
     }
 });
 
-it.skipIf(process.platform !== "win32")("系统 Windows 启动器找不到文件时返回失败", async () => {
-    const temp = await mkdtemp(join(tmpdir(), "napuketto-create-"));
-    try {
-        expect(await openConfig(join(temp, "with space %PATH% &.toml"))).toBe(false);
-    } finally {
-        await rm(temp, { recursive: true, force: true });
-    }
-});
+it.skipIf(process.platform !== "win32")(
+    "系统 Windows 启动器找不到文件时返回失败",
+    { timeout: 15_000 },
+    async () => {
+        const temp = await mkdtemp(join(tmpdir(), "napuketto-create-"));
+        try {
+            expect(await openConfig(join(temp, "with space %PATH% &.toml"))).toBe(false);
+        } finally {
+            await rm(temp, { recursive: true, force: true });
+        }
+    },
+);
 
 it.each([
     ["darwin", "open"],
