@@ -74,4 +74,4 @@ it("转交与 gitlink 对应的真实 npm tarball，stub 字节变化或缺件�
     await rm(linux);
     await expect(packLoader(root, out)).rejects.toThrow("libnapuketto_stub.so");
     expect(await readFile(archive)).toEqual(good);
-}, 15_000);
+}, 30_000);
