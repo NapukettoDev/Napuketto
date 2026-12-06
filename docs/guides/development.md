@@ -88,6 +88,10 @@ CI 顺序固定为 build → check → test；本地全绿而 CI 红时优先怀
   好友用例可单独注入原生好友快照读取结果，保持内核 `BuddyCache` 冷启动。
 - 入站用例通过 OB11 WebSocket、Milky SSE、Satori WebSocket 检查引用解析和畸形消息后的连续广播。
   不符合静态 `RawMessage` 形状的夹具用 `emitRawRecvMsg` 送入同一个原生监听回调。
+- 异步发送用例固定墙钟时间并并发请求 OB11，检查原生确认关联 ID 及查询、撤回使用的服务端消息 ID。
+  群文件用例从 OB11 和 Milky 触发上传与查询，通过原生回执检查错误传播及目标目录确认。
+- 多协议传输用例在同一内核运行三个适配器，用回环 HTTP、WebSocket 和 SSE 检查鉴权及事件格式，
+  并由独立的回环 WebSocket 服务端触发 OB11 重连和关停。
 - 单测不加载真实 `wrapper.node`：用最小化 stub/fixture 覆盖协议翻译、配置、连接状态机、日志、
   文件系统边界；平台相关逻辑用 `skipIf` 或纯函数注入平台参数。
 - `tooling/package-exports.test.ts` 守护发布包的 `exports` 形状与发布元数据：全仓
