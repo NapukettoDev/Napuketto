@@ -78,7 +78,7 @@ export class WebApi {
         this.getCookies = opts.getCookies;
     }
 
-    /** 拉取单页精华消息（失败/retcode 非 0 返回 null）。 */
+    /** 拉取单页精华消息（page === 0 遇非 2xx 或非 0 retcode 抛 KernelError；后续分页降级为 null 保留已拉取项）。 */
     private async fetchEssencePage(
         groupCode: string,
         request: QunRequest,
@@ -94,7 +94,20 @@ export class WebApi {
                 group_code: groupCode,
             }).toString();
         const ret = await fetchQunJson(url, request);
-        if (ret === null || ret.retcode !== 0) {
+        if (!ret.ok) {
+            if (page === 0) {
+                throw kernelError(`qun.qq.com 获取精华消息失败: HTTP ${ret.status}`, "UNKNOWN");
+            }
+            return null;
+        }
+        if (ret.retcode !== 0) {
+            if (page === 0) {
+                const detail =
+                    ret.retmsg !== ""
+                        ? `retcode=${ret.retcode} (${ret.retmsg})`
+                        : `retcode=${ret.retcode}`;
+                throw kernelError(`qun.qq.com 获取精华消息失败: ${detail}`, "UNKNOWN");
+            }
             return null;
         }
         return { items: extractEssenceItems(ret.msgList), isEnd: ret.isEnd };
@@ -103,7 +116,7 @@ export class WebApi {
     /** 获取群精华消息列表（get_essence_msg_list；分页拉取至 is_end）。 */
     async getEssenceMsgList(groupCode: string, signal?: AbortSignal): Promise<EssenceMsgItem[]> {
         const request = await this.createRequest(signal);
-        const bkn = TicketApi.getBkn(request.cookie["skey"] ?? "");
+        const bkn = TicketApi.getBkn(request.cookie["skey"] || request.cookie["p_skey"] || "");
         const out: EssenceMsgItem[] = [];
         for (let page = 0; page < ESSENCE_MAX_PAGES; page += 1) {
             const result = await this.fetchEssencePage(groupCode, request, bkn, page);
@@ -174,11 +187,11 @@ export class WebApi {
         const url =
             "https://qun.qq.com/interactive/honorlist?" +
             new URLSearchParams({ gc: groupCode, type: String(type) }).toString();
-        const text = await fetchQunText(url, request);
-        if (text === null) {
+        const res = await fetchQunText(url, request);
+        if (!res.ok) {
             return [];
         }
-        return parseHonorList(text, type);
+        return parseHonorList(res.text, type);
     }
 }
 
@@ -239,23 +252,24 @@ function extractEssenceItems(list: unknown): EssenceMsgItem[] {
     return Array.isArray(list) ? list.filter(isEssenceMsgItem) : [];
 }
 
+/** qun.qq.com 文本响应（非 2xx 保留状态码供首屏报错或分页降级判定）。 */
+type QunTextResult = { ok: true; text: string } | { ok: false; status: number };
+
 /** qun.qq.com JSON 响应（收窄后的形状；msgList / isEnd 已经过对象校验）。 */
-interface QunJsonResponse {
-    retcode: number;
-    msgList: unknown;
-    isEnd: boolean;
-}
+type QunJsonResult =
+    | { ok: true; retcode: number; retmsg: string; msgList: unknown; isEnd: boolean }
+    | { ok: false; status: number };
 
 /**
- * 请求 qun.qq.com JSON 接口（带 Cookie；失败返回 null）。
+ * 请求 qun.qq.com JSON 接口（带 Cookie；非 2xx 透传状态码）。
  * 响应体先过 `isRecord` 收窄再取字段——非对象 JSON（数组 / 标量）按 INVALID_PARAM 抛出。
  */
-async function fetchQunJson(url: string, request: QunRequest): Promise<QunJsonResponse | null> {
-    const text = await fetchQunText(url, request);
-    if (text === null) return null;
+async function fetchQunJson(url: string, request: QunRequest): Promise<QunJsonResult> {
+    const res = await fetchQunText(url, request);
+    if (!res.ok) return res;
     let json: unknown;
     try {
-        json = JSON.parse(text);
+        json = JSON.parse(res.text);
     } catch (err) {
         throw kernelError(`qun.qq.com 请求失败: ${errorMessage(err)}`, "UNKNOWN");
     }
@@ -264,7 +278,9 @@ async function fetchQunJson(url: string, request: QunRequest): Promise<QunJsonRe
     }
     const data = json["data"];
     return {
+        ok: true,
         retcode: typeof json["retcode"] === "number" ? json["retcode"] : -1,
+        retmsg: typeof json["retmsg"] === "string" ? json["retmsg"] : "",
         msgList: isRecord(data) ? data["msg_list"] : undefined,
         isEnd: isRecord(data) && data["is_end"] === true,
     };
@@ -278,8 +294,8 @@ function checkQunCancellation(signal: AbortSignal | undefined): void {
     throw kernelError("qun.qq.com 请求已取消", "UNKNOWN");
 }
 
-/** 群空间的非成功响应仍按空页处理。 */
-async function fetchQunText(url: string, { cookie, signal }: QunRequest): Promise<string | null> {
+/** 请求 qun.qq.com 文本响应（非 2xx 取消正文并返回状态码）。 */
+async function fetchQunText(url: string, { cookie, signal }: QunRequest): Promise<QunTextResult> {
     try {
         checkQunCancellation(signal);
         const res = await fetch(url, {
@@ -288,11 +304,11 @@ async function fetchQunText(url: string, { cookie, signal }: QunRequest): Promis
             redirect: "error",
         });
         if (!res.ok) {
-            // 正文可能已被中止或失效，HTTP 状态仍足以决定降级行为。
+            // 正文可能已被中止或失效，HTTP 状态仍足以决定报错或降级行为。
             await res.body?.cancel().catch(() => checkQunCancellation(signal));
-            return null;
+            return { ok: false, status: res.status };
         }
-        return await readQunText(res.body);
+        return { ok: true, text: await readQunText(res.body) };
     } catch (err) {
         checkQunCancellation(signal);
         if (isKernelError(err)) throw err;

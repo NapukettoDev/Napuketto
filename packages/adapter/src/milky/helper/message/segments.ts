@@ -1,11 +1,11 @@
 /**
  * Milky 消息段 ↔ canonical 元素转换（纯函数）
  *
- * 接收方向：canonical → IncomingSegment（规范 14 种中映射 12 种；market_face /
- * markdown 无 canonical 对应（MFACE/MARKDOWN 原始元素形状未探测），unknown 一律
- * 跳过——规范兼容性要求「数组中未知项跳过」）。forward 接收段不经 canonical：
- * kernel 无 MULTI_FORWARD 分支，由 rawMessageToIncomingSegments 从 RawMessage
- * 提取 multiForwardMsgElement 后经 incomingForwardSegment 注入。
+ * 接收方向：canonical → IncomingSegment（规范 14 种中映射 13 种，含 forward；
+ * market_face / markdown 无 canonical 对应，unknown 一律跳过——规范兼容性要求
+ * 「数组中未知项跳过」）。合并转发由 kernel 统一映射为 canonical forward
+ * （兼容 multiForwardMsgElement 与 com.tencent.multimsg ARK 卡片），并由
+ * rawMessageToIncomingSegments 补充 multiForwardMsgElement.fileName 标题及去重。
  * 发送方向：OutgoingSegment → canonical（10 种全映射；forward 顶层段不走本转换器，
  * 由 sendMilkyMessage 分流到组装链——本转换器内 forward 报错只拦截混发/嵌套）。
  *
@@ -113,7 +113,7 @@ function videoToIncoming(el: Extract<CanonicalElement, { type: "video" }>): Inco
 
 /**
  * canonical → IncomingSegment 单元素分发（可辨识联合 switch）。
- * 未映射类型（unknown / forward / 规范无对应）→ null（规范兼容性要求跳过）。
+ * 未映射类型（unknown / 规范无对应）→ null（规范兼容性要求跳过）。
  */
 function canonicalToIncomingSegment(
     el: CanonicalElement,
@@ -136,6 +136,8 @@ function canonicalToIncomingSegment(
             return voiceToIncoming(el);
         case "video":
             return videoToIncoming(el);
+        case "forward":
+            return forwardToIncoming(el);
         case "json":
             return {
                 type: "light_app",
@@ -144,7 +146,6 @@ function canonicalToIncomingSegment(
         case "xml":
             return { type: "xml", data: { service_id: 0, xml_payload: rawToPayload(el.raw) } };
         default:
-            // unknown / forward：canonical 不承载，跳过（规范兼容性要求）
             return null;
     }
 }
@@ -206,12 +207,18 @@ function fileToIncoming(el: Extract<CanonicalElement, { type: "file" }>): Incomi
     };
 }
 
-/**
- * 合并转发 → forward 段。
- * 接收方向 canonical 不承载 MULTI_FORWARD（kernel toCanonicalElement 无此分支），
- * 由 rawMessageToIncomingSegments 从 RawMessage.multiForwardMsgElement 提取 resId 后构造。
- * title 取 NT fileName（转发卡片标题语义）。
- */
+/** canonical forward → forward 段（缺失有效 forward_id 时跳过）。 */
+function forwardToIncoming(
+    el: Extract<CanonicalElement, { type: "forward" }>,
+): IncomingSegment | null {
+    const forwardId = el.messageIds[0]?.trim();
+    if (forwardId === undefined || forwardId === "") {
+        return null;
+    }
+    return incomingForwardSegment(forwardId, "");
+}
+
+/** 合并转发 → forward 段；title 取 NT fileName（ARK 卡片无 fileName 时为空串）。 */
 export function incomingForwardSegment(resId: string, title: string): IncomingSegment {
     return {
         type: "forward",
@@ -229,41 +236,147 @@ export type MultiForwardElement = NonNullable<
     RawMessage["elements"][number]["multiForwardMsgElement"]
 >;
 
-/** 从 RawMessage 查找首个合并转发元素。 */
-export function findMultiForwardElement(msg: RawMessage): MultiForwardElement | undefined {
-    if (!Array.isArray(msg.elements)) {
-        return undefined;
-    }
-    const hit = msg.elements.find((el) => el.multiForwardMsgElement != null);
-    return hit?.multiForwardMsgElement ?? undefined;
+/** 提取出的合并转发元信息（已按 resId 去重，优先保留 multiForwardMsgElement 标题）。 */
+interface ForwardEntryMeta {
+    resId: string;
+    title: string;
+    xmlContent: string;
 }
 
-/** 从 RawMessage 提取合并转发接收段（无则返回空数组）。 */
-export function extractForwardSegments(msg: RawMessage): IncomingSegment[] {
-    const fwd = findMultiForwardElement(msg);
-    if (fwd === undefined) {
+/** 解析 com.tencent.multimsg ARK 卡片中的非空 resid（与 kernel arkToCanonical 判定一致）。 */
+function parseMultimsgArkResId(bytes: string | null | undefined): string | undefined {
+    if (typeof bytes !== "string" || !bytes.includes("com.tencent.multimsg")) {
+        return undefined;
+    }
+    try {
+        const parsed: unknown = JSON.parse(bytes);
+        if (!isRecord(parsed) || parsed["app"] !== "com.tencent.multimsg") {
+            return undefined;
+        }
+        const meta = parsed["meta"];
+        const detail = isRecord(meta) ? meta["detail"] : undefined;
+        const resid = isRecord(detail) ? detail["resid"] : undefined;
+        if (typeof resid === "string" && resid.trim() !== "") {
+            return resid.trim();
+        }
+        return undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * 从 RawMessage 提取合并转发元信息（兼容 multiForwardMsgElement 与
+ * com.tencent.multimsg ARK 卡片，按 resId 去重并保留 fileName 标题）。
+ */
+function extractForwardEntries(msg: RawMessage): ForwardEntryMeta[] {
+    if (!Array.isArray(msg.elements)) {
         return [];
     }
-    return [incomingForwardSegment(fwd.resId ?? "", fwd.fileName ?? "")];
+    const byResId = new Map<string, ForwardEntryMeta>();
+    for (const el of msg.elements) {
+        const multi = el.multiForwardMsgElement;
+        if (multi != null) {
+            const resId = multi.resId?.trim() ?? "";
+            if (resId !== "") {
+                byResId.set(resId, {
+                    resId,
+                    title: multi.fileName ?? "",
+                    xmlContent: multi.xmlContent ?? "",
+                });
+            }
+        }
+        const arkResId = parseMultimsgArkResId(el.arkElement?.bytesData);
+        if (arkResId !== undefined && !byResId.has(arkResId)) {
+            byResId.set(arkResId, {
+                resId: arkResId,
+                title: "",
+                xmlContent: "",
+            });
+        }
+    }
+    return Array.from(byResId.values());
+}
+
+/** 从 RawMessage 查找首个合并转发元素（兼容 com.tencent.multimsg ARK 卡片）。 */
+export function findMultiForwardElement(msg: RawMessage): MultiForwardElement | undefined {
+    const first = extractForwardEntries(msg)[0];
+    if (first === undefined) {
+        return undefined;
+    }
+    return {
+        resId: first.resId,
+        fileName: first.title,
+        xmlContent: first.xmlContent,
+    };
+}
+
+/** 从 RawMessage 提取合并转发 resId 列表（已去重，供索引登记使用）。 */
+export function extractForwardResIds(msg: RawMessage): string[] {
+    return extractForwardEntries(msg).map((entry) => entry.resId);
+}
+
+/** 从 RawMessage 提取合并转发接收段（已去重；无则返回空数组）。 */
+export function extractForwardSegments(msg: RawMessage): IncomingSegment[] {
+    return extractForwardEntries(msg).map((entry) =>
+        incomingForwardSegment(entry.resId, entry.title),
+    );
+}
+
+/** 对 canonical 产出的 forward 段按 forward_id 去重，并回填 multiForwardMsgElement 标题。 */
+function finalizeForwardSegments(
+    segments: IncomingSegment[],
+    titlesByResId: Map<string, string>,
+): IncomingSegment[] {
+    const seen = new Set<string>();
+    const out: IncomingSegment[] = [];
+    for (const seg of segments) {
+        if (seg.type !== "forward") {
+            out.push(seg);
+            continue;
+        }
+        const forwardId = seg.data.forward_id;
+        if (seen.has(forwardId)) {
+            continue;
+        }
+        seen.add(forwardId);
+        const title = titlesByResId.get(forwardId) ?? seg.data.title;
+        out.push(title === seg.data.title ? seg : incomingForwardSegment(forwardId, title));
+    }
+    return out;
 }
 
 /** RawMessage → 接收段转换上下文（支持预构建 forward 段覆写）。 */
 export interface RawReceiveSegmentContext extends ReceiveSegmentContext {
-    /** 合并转发段覆写：缺省时从 RawMessage.multiForwardMsgElement 自动提取。 */
+    /** 合并转发段覆写：缺省时由 canonical 转换并补全 multiForwardMsgElement 标题。 */
     forwardSegments?: IncomingSegment[];
 }
 
-/** RawMessage → IncomingSegment 列表（canonical 映射 + multiForwardMsgElement 提取）。 */
+/** RawMessage → IncomingSegment 列表（canonical 映射 + forward 标题补全与去重）。 */
 export function rawMessageToIncomingSegments(
     msg: RawMessage,
     ctx: RawReceiveSegmentContext = {},
 ): IncomingSegment[] {
-    const segments = canonicalToIncomingSegments(toCanonicalElements(msg), {
+    const receiveCtx: ReceiveSegmentContext = {
         ...(ctx.uidToUin !== undefined ? { uidToUin: ctx.uidToUin } : {}),
         ...(ctx.replyMeta !== undefined ? { replyMeta: ctx.replyMeta } : {}),
-    });
-    segments.push(...(ctx.forwardSegments ?? extractForwardSegments(msg)));
-    return segments;
+    };
+    const canonical = toCanonicalElements(msg);
+    if (ctx.forwardSegments !== undefined) {
+        const segments = canonicalToIncomingSegments(
+            canonical.filter((el) => el.type !== "forward"),
+            receiveCtx,
+        );
+        segments.push(...ctx.forwardSegments);
+        return segments;
+    }
+    const titlesByResId = new Map(
+        extractForwardEntries(msg).map((entry) => [entry.resId, entry.title]),
+    );
+    return finalizeForwardSegments(
+        canonicalToIncomingSegments(canonical, receiveCtx),
+        titlesByResId,
+    );
 }
 
 /** json 载荷 → 小程序名（spec app_name：JSON 顶层 app 字段，取不到空串）。 */

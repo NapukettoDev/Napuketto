@@ -60,6 +60,12 @@ function getOwnCookies(
     return api.ticketApi.getCookies(domain, api.selfUin);
 }
 
+function serializeCookies(cookies: Record<string, string>): string {
+    return Object.entries(cookies)
+        .map(([key, value]) => `${key}=${value}`)
+        .join("; ");
+}
+
 /** URL 头像下载到缓存目录（cacheDir 缺省抛错）。 */
 async function downloadAvatarToCache(url: string, api: OneBotApi): Promise<string> {
     const { cacheDir } = api;
@@ -97,11 +103,7 @@ export function createSystemAccountActions(api: OneBotApi): Ob11Action[] {
             handle: async (payload): Promise<{ cookies: string }> => {
                 const domain = payload.domain ?? DEFAULT_DOMAIN;
                 const cookies = await getOwnCookies(api, domain, payload.user_id);
-                return {
-                    cookies: Object.entries(cookies)
-                        .map(([key, value]) => `${key}=${value}`)
-                        .join("; "),
-                };
+                return { cookies: serializeCookies(cookies) };
             },
         }),
         defineOb11Action({
@@ -116,11 +118,11 @@ export function createSystemAccountActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "get_credentials",
             schema: ticketParamsSchema,
-            handle: async (payload) => {
+            handle: async (payload): Promise<{ cookies: string; csrf_token: number }> => {
                 const domain = payload.domain ?? BKN_DOMAIN;
                 const cookies = await getOwnCookies(api, domain, payload.user_id);
                 return {
-                    cookies,
+                    cookies: serializeCookies(cookies),
                     csrf_token: Number(TicketApi.getBkn(cookies["skey"] ?? "")),
                 };
             },

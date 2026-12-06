@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import {
     canonicalToIncomingSegments,
     extractForwardSegments,
+    findMultiForwardElement,
     incomingForwardSegment,
     outgoingSegmentsToCanonical,
     type RawOutgoingSegment,
@@ -204,13 +205,21 @@ describe("canonicalToIncomingSegments：json / xml / 未知", () => {
         expect(out[1]?.data).toEqual({ service_id: 0, xml_payload: '{"svc":1}' });
     });
 
-    it("未知/未映射类型（unknown、forward）→ 跳过", () => {
+    it("未知类型与空 forward_id 跳过；有效 canonical forward 映射为 forward 段", () => {
         const out = canonicalToIncomingSegments([
             stub<CanonicalElement>({ type: "unknown", raw: {} }),
+            stub<CanonicalElement>({ type: "forward", messageIds: [] }),
+            stub<CanonicalElement>({ type: "forward", messageIds: ["  "] }),
             stub<CanonicalElement>({ type: "forward", messageIds: ["a"] }),
             { type: "text", text: "keep" },
         ]);
-        expect(out).toEqual([{ type: "text", data: { text: "keep" } }]);
+        expect(out).toEqual([
+            {
+                type: "forward",
+                data: { forward_id: "a", title: "", preview: [], summary: "" },
+            },
+            { type: "text", data: { text: "keep" } },
+        ]);
     });
 });
 
@@ -284,6 +293,102 @@ describe("extractForwardSegments / rawMessageToIncomingSegments", () => {
         expect(extractForwardSegments(msg)).toEqual([]);
         expect(rawMessageToIncomingSegments(msg)).toEqual([
             { type: "text", data: { text: "plain" } },
+        ]);
+    });
+
+    it("从 com.tencent.multimsg ARK 卡片提取 forward 段（无 multiForwardMsgElement）", () => {
+        const arkBytes = JSON.stringify({
+            app: "com.tencent.multimsg",
+            meta: { detail: { resid: "res-ark-456" } },
+        });
+        const msg = makeRawForwardMessage({
+            elements: [{ elementType: 10, arkElement: { bytesData: arkBytes } }],
+        });
+        expect(findMultiForwardElement(msg)).toEqual({
+            resId: "res-ark-456",
+            fileName: "",
+            xmlContent: "",
+        });
+        expect(extractForwardSegments(msg)).toEqual([
+            {
+                type: "forward",
+                data: {
+                    forward_id: "res-ark-456",
+                    title: "",
+                    preview: [],
+                    summary: "",
+                },
+            },
+        ]);
+        expect(rawMessageToIncomingSegments(msg)).toEqual([
+            {
+                type: "forward",
+                data: {
+                    forward_id: "res-ark-456",
+                    title: "",
+                    preview: [],
+                    summary: "",
+                },
+            },
+        ]);
+    });
+
+    it("同时存在 multiForwardMsgElement 与 com.tencent.multimsg ARK 时去重并保留 fileName 标题", () => {
+        const arkBytes = JSON.stringify({
+            app: "com.tencent.multimsg",
+            meta: { detail: { resid: "res-123" } },
+        });
+        const msg = makeRawForwardMessage({
+            elements: [
+                { elementType: 10, arkElement: { bytesData: arkBytes } },
+                {
+                    elementType: 16,
+                    multiForwardMsgElement: {
+                        resId: "res-123",
+                        fileName: "群聊的聊天记录",
+                        xmlContent: "<msg/>",
+                    },
+                },
+            ],
+        });
+        const expected = [
+            {
+                type: "forward",
+                data: {
+                    forward_id: "res-123",
+                    title: "群聊的聊天记录",
+                    preview: [],
+                    summary: "",
+                },
+            },
+        ];
+        expect(extractForwardSegments(msg)).toEqual(expected);
+        expect(rawMessageToIncomingSegments(msg)).toEqual(expected);
+    });
+
+    it("普通 ARK 卡片或空 resid 的 multimsg ARK 仍按 light_app 映射且不误提取 forward", () => {
+        const emptyResIdArk = JSON.stringify({
+            app: "com.tencent.multimsg",
+            meta: { detail: { resid: "   " } },
+        });
+        const normalArk = JSON.stringify({ app: "com.tencent.miniapp", meta: {} });
+        const msg = makeRawForwardMessage({
+            elements: [
+                { elementType: 10, arkElement: { bytesData: emptyResIdArk } },
+                { elementType: 10, arkElement: { bytesData: normalArk } },
+            ],
+        });
+        expect(findMultiForwardElement(msg)).toBeUndefined();
+        expect(extractForwardSegments(msg)).toEqual([]);
+        expect(rawMessageToIncomingSegments(msg)).toEqual([
+            {
+                type: "light_app",
+                data: { app_name: "com.tencent.multimsg", json_payload: emptyResIdArk },
+            },
+            {
+                type: "light_app",
+                data: { app_name: "com.tencent.miniapp", json_payload: normalArk },
+            },
         ]);
     });
 

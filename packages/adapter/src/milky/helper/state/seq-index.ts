@@ -10,7 +10,7 @@
  */
 import type { ChatType, RawMessage } from "@napuketto/kernel";
 import { toUnixSeconds } from "../../../internal/domain/raw-message.js";
-import { findMultiForwardElement } from "../message/segments.js";
+import { extractForwardResIds } from "../message/segments.js";
 
 /** 单方向最大条目数（测试用例引用容量语义）。 */
 export const MAX_ENTRIES = 4096;
@@ -53,16 +53,13 @@ export class MessageSeqIndex {
         this.evict();
     }
 
-    /** 从 RawMessage 提取 multiForwardMsgElement 并登记转发定位（无有效 resId/msgId 忽略）。 */
+    /** 从 RawMessage 提取合并转发 resId（multiForwardMsgElement 与 com.tencent.multimsg ARK）并登记定位。 */
     recordForwardFromMessage(msg: RawMessage): void {
-        const forward = findMultiForwardElement(msg);
-        if (
-            forward !== undefined &&
-            typeof forward.resId === "string" &&
-            forward.resId !== "" &&
-            msg.msgId !== ""
-        ) {
-            this.recordForward(forward.resId, {
+        if (msg.msgId === "") {
+            return;
+        }
+        for (const resId of extractForwardResIds(msg)) {
+            this.recordForward(resId, {
                 chatType: msg.chatType,
                 peerUid: msg.peerUid,
                 msgId: msg.msgId,
@@ -102,7 +99,7 @@ export class MessageSeqIndex {
     }
 
     /**
-     * 登记合并转发（接收链路：消息含 multiForwardMsgElement 时调用）。
+     * 登记合并转发（接收/查询链路：消息含合并转发元素时调用）。
      * resId 是 Milky forward_id 的来源；同一 resId 重复覆盖。
      */
     recordForward(resId: string, entry: ForwardEntry): void {

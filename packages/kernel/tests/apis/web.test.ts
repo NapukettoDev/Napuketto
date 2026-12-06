@@ -153,4 +153,53 @@ describe("群空间 WebApi HTTP 生命周期", () => {
         await expect(api.getEssenceMsgList("123")).rejects.toMatchObject({ code: "UNKNOWN" });
         expect(fetch.mock.calls[0]?.[1]?.redirect).toBe("error");
     });
+
+    it("首页精华接口返回非 0 retcode 时抛出附带错误详情的 KernelError", async () => {
+        const { api } = await serve((_req, res) => {
+            res.end(
+                JSON.stringify({
+                    retcode: 41,
+                    retmsg: "ptlogin verify fail[filter].",
+                }),
+            );
+        });
+        await expect(api.getEssenceMsgList("123")).rejects.toMatchObject({
+            code: "UNKNOWN",
+            message: expect.stringContaining("retcode=41 (ptlogin verify fail[filter].)"),
+        });
+    });
+
+    it("首页精华接口返回非 2xx 时取消正文并抛出附带 HTTP 状态的 KernelError", async () => {
+        const closed = Promise.withResolvers<void>();
+        const { api } = await serve((_req, res) => {
+            res.once("close", closed.resolve);
+            res.writeHead(503).write("service unavailable");
+        });
+        await expect(api.getEssenceMsgList("123")).rejects.toMatchObject({
+            code: "UNKNOWN",
+            message: expect.stringContaining("HTTP 503"),
+        });
+        await closed.promise;
+    });
+
+    it("缺少 skey 时使用 p_skey 计算精华列表 bkn", async () => {
+        const server = createServer((req, res) => {
+            const url = new URL(req.url ?? "/", "http://localhost");
+            expect(url.searchParams.get("bkn")).toBe(TicketApi.getBkn("only-p-skey"));
+            res.end(JSON.stringify({ retcode: 0, data: { msg_list: [], is_end: true } }));
+        });
+        servers.push(server);
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        const addr = server.address();
+        if (!addr || typeof addr === "string") throw new Error("未取得环回端口");
+        vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+            const url = new URL(String(input));
+            return nativeFetch(`http://127.0.0.1:${addr.port}${url.pathname}${url.search}`, init);
+        });
+        const api = new WebApi({
+            getCookies: async () => ({ p_skey: "only-p-skey" }),
+        });
+        expect(await api.getEssenceMsgList("123")).toEqual([]);
+    });
 });

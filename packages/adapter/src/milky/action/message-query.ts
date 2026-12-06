@@ -3,20 +3,27 @@
  * 入口是 message_seq（Milky ID 模型），经 seqIndex 反查 msgId；
  * get_forwarded_messages 经 seqIndex 转发索引（resId → peer）定位。
  */
-import type { GroupMember, Peer, RawMessage } from "@napuketto/kernel";
+import type { Friend, GroupMember, Peer, RawMessage } from "@napuketto/kernel";
 import { ChatType, errorMessage, kernelError, toCanonicalElements } from "@napuketto/kernel";
 import { z } from "zod";
 import { hasGrayTip } from "../../internal/domain/gray-tip.js";
 import { toUnixSeconds } from "../../internal/domain/raw-message.js";
+import { firstNonEmptyString } from "../../internal/domain/text.js";
 import type { MilkyApi } from "../api.js";
-import { type ReceiveTranslateContext, toMessageReceiveEvent } from "../helper/event/translate.js";
+import {
+    friendFallbackNickname,
+    type ReceiveTranslateContext,
+    toMessageReceiveEvent,
+} from "../helper/event/translate.js";
 import {
     groupListToEntity,
+    toFriendEntity,
     toGroupEntity,
     toGroupMemberEntity,
 } from "../helper/message/entities.js";
 import { rawMessageToIncomingSegments } from "../helper/message/segments.js";
 import type {
+    FriendEntity,
     GetForwardedMessagesOutput,
     GetHistoryMessagesOutput,
     GetMessageOutput,
@@ -65,7 +72,13 @@ export function createMessageQueryActions(api: MilkyApi): MilkyAction[] {
                 }
                 api.seqIndex.record(msg);
                 return {
-                    message: await translateWithEntities(api, payload.message_scene, peer, msg),
+                    message: await translateWithEntities(
+                        api,
+                        payload.message_scene,
+                        peer,
+                        payload.peer_id,
+                        msg,
+                    ),
                 };
             },
         }),
@@ -96,10 +109,21 @@ export function createMessageQueryActions(api: MilkyApi): MilkyAction[] {
                     delivered.length > 0 && payload.message_scene === "group"
                         ? await loadGroupData(api, peer.peerUid)
                         : null;
+                const friendData =
+                    delivered.length > 0 && payload.message_scene === "friend"
+                        ? await loadFriend(api, peer.peerUid, String(payload.peer_id), delivered[0])
+                        : undefined;
                 delivered.sort((a, b) => Number(a.msgSeq) - Number(b.msgSeq));
                 return {
                     messages: delivered.map((msg) =>
-                        translateHistoryMessage(api, msg, peer.peerUid, groupData),
+                        translateHistoryMessage(
+                            api,
+                            msg,
+                            peer.peerUid,
+                            String(payload.peer_id),
+                            groupData,
+                            friendData,
+                        ),
                     ),
                     next_message_seq: next === undefined ? null : Number(next.msgSeq),
                 };
@@ -145,11 +169,12 @@ export function createMessageQueryActions(api: MilkyApi): MilkyAction[] {
 
 /** ---------- 内部辅助 ---------- */
 
-/** 实体回填（group 场景 schema 要求完整实体）→ IncomingMessage。 */
+/** 实体回填（group/friend 场景补全实体）→ IncomingMessage。 */
 async function translateWithEntities(
     api: MilkyApi,
     scene: MessageScene,
     peer: Peer,
+    peerId: number,
     msg: RawMessage,
 ): Promise<IncomingMessage> {
     const ctx: ReceiveTranslateContext = { selfUin: api.self.uin };
@@ -170,6 +195,12 @@ async function translateWithEntities(
         ]);
         ctx.groupEntity = group;
         ctx.groupMemberEntity = toGroupMemberEntity(member, peer.peerUid, msg.senderUin);
+    } else if (scene === "friend") {
+        const peerUin = String(peerId);
+        const friend = await loadFriend(api, peer.peerUid, peerUin, msg);
+        if (friend !== undefined) {
+            ctx.friendEntity = buildFriendEntity(friend, msg, api.self.uin, peerUin);
+        }
     }
     return toMessageReceiveEvent(msg, ctx).data;
 }
@@ -281,12 +312,68 @@ async function loadGroupData(api: MilkyApi, groupCode: string): Promise<HistoryG
     return { group, members: new Map(members.map((member) => [member.uid, member])) };
 }
 
-/** 单条历史消息 → IncomingMessage（群场景注入实体，fail-soft）。 */
+async function loadFriend(
+    api: MilkyApi,
+    peerUid: string,
+    peerUin: string,
+    msg?: RawMessage,
+): Promise<Friend | undefined> {
+    if (typeof api.friendApi?.getFriendList !== "function") {
+        return undefined;
+    }
+    try {
+        const friends = await api.friendApi.getFriendList();
+        const uidSet = new Set([peerUid, msg?.peerUid ?? ""].filter((v) => v !== ""));
+        if (uidSet.size > 0) {
+            const byUid = friends.find((friend) => friend.uid !== "" && uidSet.has(friend.uid));
+            if (byUid !== undefined) {
+                return byUid;
+            }
+        }
+        const uinSet = new Set([msg?.peerUin ?? "", peerUin].filter((v) => v !== ""));
+        if (uinSet.size > 0) {
+            return friends.find(
+                (friend) => friend.uin !== null && friend.uin !== "" && uinSet.has(friend.uin),
+            );
+        }
+        return undefined;
+    } catch (err) {
+        api.logger?.debug(
+            { peerUid, peerUin, error: errorMessage(err) },
+            "milky: 好友列表读取失败，实体回填退化",
+        );
+        return undefined;
+    }
+}
+
+function buildFriendEntity(
+    friend: Friend,
+    msg: RawMessage,
+    selfUin: string,
+    peerUin: string,
+): FriendEntity {
+    const fallbackNick = friendFallbackNickname(msg, selfUin);
+    const uin = firstNonEmptyString(friend.uin, msg.peerUin, peerUin) ?? "0";
+    // toFriendEntity 直接读 friend.nickname 与 friend.uin；空串或 null 需先归一避免覆盖兜底值。
+    return toFriendEntity(
+        {
+            ...friend,
+            uin,
+            nickname: firstNonEmptyString(friend.nickname, fallbackNick) ?? "",
+        },
+        uin,
+        fallbackNick,
+    );
+}
+
+/** 单条历史消息 → IncomingMessage（群/好友场景注入实体，fail-soft）。 */
 function translateHistoryMessage(
     api: MilkyApi,
     msg: RawMessage,
     peerUid: string,
+    peerUin: string,
     groupData: HistoryGroupData | null,
+    friendData: Friend | undefined,
 ): IncomingMessage {
     const ctx: ReceiveTranslateContext = { selfUin: api.self.uin };
     if (groupData !== null) {
@@ -295,6 +382,8 @@ function translateHistoryMessage(
         if (member !== undefined) {
             ctx.groupMemberEntity = toGroupMemberEntity(member, peerUid, msg.senderUin);
         }
+    } else if (friendData !== undefined) {
+        ctx.friendEntity = buildFriendEntity(friendData, msg, api.self.uin, peerUin);
     }
     return toMessageReceiveEvent(msg, ctx).data;
 }

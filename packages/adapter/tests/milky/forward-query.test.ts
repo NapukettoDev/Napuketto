@@ -59,6 +59,33 @@ function forwardRawMessage(options: {
     };
 }
 
+function arkForwardRawMessage(options: {
+    chatType?: ChatType;
+    peerUid?: string;
+    peerUin?: string;
+    msgId: string;
+    msgSeq: number;
+    resId: string;
+    senderUid?: string;
+    senderUin?: string;
+}): RawMessage {
+    const base = forwardRawMessage({ ...options, title: "" });
+    return {
+        ...base,
+        elements: [
+            {
+                elementType: 10,
+                arkElement: {
+                    bytesData: JSON.stringify({
+                        app: "com.tencent.multimsg",
+                        meta: { detail: { resid: options.resId } },
+                    }),
+                },
+            },
+        ],
+    };
+}
+
 function textRawMessage(options: {
     chatType?: ChatType;
     peerUid?: string;
@@ -482,6 +509,196 @@ describe("Milky 合并转发查询与转发索引登记", () => {
                         segments: [{ type: "text", data: { text: "实时子消息" } }],
                     },
                 ],
+            },
+        });
+    });
+
+    it("仅含 com.tencent.multimsg ARK 卡片时，get_message / get_history_messages / 入站均可解码并解析 get_forwarded_messages", async () => {
+        const getMsg = arkForwardRawMessage({
+            msgId: "msg-ark-get-1",
+            msgSeq: 201,
+            resId: "res-ark-201",
+        });
+        const histMsg = arkForwardRawMessage({
+            msgId: "msg-ark-hist-1",
+            msgSeq: 202,
+            resId: "res-ark-202",
+        });
+        const inboundMsg = arkForwardRawMessage({
+            msgId: "msg-ark-in-1",
+            msgSeq: 203,
+            resId: "res-ark-203",
+        });
+        const { inbound, events, run, seqIndex } = createHarness({
+            historyMessages: [getMsg, histMsg],
+            storedMessages: [getMsg, histMsg, inboundMsg],
+            multiMsgMap: new Map([
+                [
+                    "msg-ark-get-1",
+                    [textRawMessage({ msgId: "c-201", msgSeq: 1, text: "get子消息" })],
+                ],
+                [
+                    "msg-ark-hist-1",
+                    [textRawMessage({ msgId: "c-202", msgSeq: 1, text: "hist子消息" })],
+                ],
+                [
+                    "msg-ark-in-1",
+                    [textRawMessage({ msgId: "c-203", msgSeq: 1, text: "inbound子消息" })],
+                ],
+            ]),
+        });
+
+        seqIndex.record({ ...getMsg, elements: [] });
+        const getRes = await run("get_message", {
+            message_scene: "group",
+            peer_id: Number(GROUP),
+            message_seq: 201,
+        });
+        expect(getRes).toMatchObject({
+            status: "ok",
+            data: {
+                message: {
+                    message_seq: 201,
+                    segments: [
+                        {
+                            type: "forward",
+                            data: {
+                                forward_id: "res-ark-201",
+                                title: "",
+                                preview: [],
+                                summary: "",
+                            },
+                        },
+                    ],
+                },
+            },
+        });
+        expect(await run("get_forwarded_messages", { forward_id: "res-ark-201" })).toMatchObject({
+            status: "ok",
+            data: {
+                messages: [{ segments: [{ type: "text", data: { text: "get子消息" } }] }],
+            },
+        });
+
+        const histRes = await run("get_history_messages", {
+            message_scene: "group",
+            peer_id: Number(GROUP),
+            limit: 10,
+        });
+        expect(histRes).toMatchObject({
+            status: "ok",
+            data: {
+                messages: [
+                    { message_seq: 201 },
+                    {
+                        message_seq: 202,
+                        segments: [
+                            {
+                                type: "forward",
+                                data: { forward_id: "res-ark-202", title: "" },
+                            },
+                        ],
+                    },
+                ],
+            },
+        });
+        expect(await run("get_forwarded_messages", { forward_id: "res-ark-202" })).toMatchObject({
+            status: "ok",
+            data: {
+                messages: [{ segments: [{ type: "text", data: { text: "hist子消息" } }] }],
+            },
+        });
+
+        await inbound.handle(inboundMsg);
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({
+            event_type: "message_receive",
+            data: {
+                message_seq: 203,
+                segments: [
+                    {
+                        type: "forward",
+                        data: { forward_id: "res-ark-203", title: "" },
+                    },
+                ],
+            },
+        });
+        expect(await run("get_forwarded_messages", { forward_id: "res-ark-203" })).toMatchObject({
+            status: "ok",
+            data: {
+                messages: [{ segments: [{ type: "text", data: { text: "inbound子消息" } }] }],
+            },
+        });
+    });
+
+    it("同一消息同时包含 multiForwardMsgElement 与 com.tencent.multimsg ARK 时不产生重复段且保留标题", async () => {
+        const dualMsg: RawMessage = {
+            ...forwardRawMessage({
+                msgId: "msg-dual-1",
+                msgSeq: 301,
+                resId: "res-dual-301",
+                title: "双元素聊天记录",
+            }),
+            elements: [
+                {
+                    elementType: 10,
+                    arkElement: {
+                        bytesData: JSON.stringify({
+                            app: "com.tencent.multimsg",
+                            meta: { detail: { resid: "res-dual-301" } },
+                        }),
+                    },
+                },
+                {
+                    elementType: 16,
+                    multiForwardMsgElement: {
+                        resId: "res-dual-301",
+                        fileName: "双元素聊天记录",
+                        xmlContent: "<msg/>",
+                    },
+                },
+            ],
+        };
+        const { run } = createHarness({
+            historyMessages: [dualMsg],
+            multiMsgMap: new Map([
+                [
+                    "msg-dual-1",
+                    [textRawMessage({ msgId: "c-301", msgSeq: 1, text: "双元素子消息" })],
+                ],
+            ]),
+        });
+
+        const res = await run("get_history_messages", {
+            message_scene: "group",
+            peer_id: Number(GROUP),
+            limit: 10,
+        });
+        expect(res).toMatchObject({
+            status: "ok",
+            data: {
+                messages: [
+                    {
+                        message_seq: 301,
+                        segments: [
+                            {
+                                type: "forward",
+                                data: {
+                                    forward_id: "res-dual-301",
+                                    title: "双元素聊天记录",
+                                    preview: [],
+                                    summary: "",
+                                },
+                            },
+                        ],
+                    },
+                ],
+            },
+        });
+        expect(await run("get_forwarded_messages", { forward_id: "res-dual-301" })).toMatchObject({
+            status: "ok",
+            data: {
+                messages: [{ segments: [{ type: "text", data: { text: "双元素子消息" } }] }],
             },
         });
     });

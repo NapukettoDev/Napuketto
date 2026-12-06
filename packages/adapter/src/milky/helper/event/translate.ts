@@ -51,6 +51,14 @@ function peerIdOf(msg: RawMessage, scene: "friend" | "group" | "temp"): number {
     return Number(raw);
 }
 
+/** 好友兜底昵称：自发消息禁止退回发送者昵称（bot 自身），仅取 peerName 或空串。 */
+export function friendFallbackNickname(msg: RawMessage, selfUin: string): string {
+    if (selfUin !== "" && msg.senderUin === selfUin) {
+        return firstNonEmptyString(msg.peerName) ?? "";
+    }
+    return firstNonEmptyString(msg.peerName, senderNickname(msg)) ?? "";
+}
+
 /** RawMessage → message_receive 事件（实体缺省最小合法值，schema 形状完整）。 */
 export function toMessageReceiveEvent(
     msg: RawMessage,
@@ -85,7 +93,7 @@ export function toMessageReceiveEvent(
                 toFriendEntity(
                     undefined,
                     msg.peerUin !== "" ? msg.peerUin : msg.senderUin,
-                    firstNonEmptyString(msg.peerName, senderNickname(msg)) ?? "",
+                    friendFallbackNickname(msg, ctx.selfUin),
                 ),
         };
     } else {

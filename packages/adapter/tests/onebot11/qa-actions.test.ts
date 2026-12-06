@@ -11,7 +11,7 @@ import {
     type Peer,
     type RawElement,
     type RawMessage,
-    type TicketApi,
+    TicketApi,
 } from "@napuketto/kernel";
 import { encodePcmToSilk } from "@napuketto/media";
 import { EventBroadcaster } from "@napuketto/network";
@@ -242,12 +242,19 @@ it("get_msg 使用数字 UIN、反查和占位 UID 的数字后缀，无法还�
     expect(JSON.stringify(response)).not.toContain("u_");
 });
 
-it("Cookies 返回规范信封，emoji_id 与 set/like 操作真实表态状态", async () => {
+it("Cookies 与 Credentials 返回规范信封，emoji_id 与 set/like 操作真实表态状态", async () => {
     const message = raw(9);
     const { api, call, state } = fixture([message]);
     expect(await call("get_cookies", { domain: "qun.qq.com" })).toMatchObject({
         retcode: 0,
         data: { cookies: "uin=o10001; skey=fixture" },
+    });
+    expect(await call("get_credentials", { domain: "qun.qq.com" })).toMatchObject({
+        retcode: 0,
+        data: {
+            cookies: "uin=o10001; skey=fixture",
+            csrf_token: Number(TicketApi.getBkn("fixture")),
+        },
     });
     const message_id = api.messageUnique.alloc(message.msgId, peer);
     for (const [params, expected] of [
