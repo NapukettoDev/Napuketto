@@ -1,5 +1,11 @@
 # @napuketto/kernel
 
+## 0.20.7
+
+### Patch Changes
+
+- 98001eb: 容忍入站引用消息中的数值零占位，保留按序号查找被引用消息的回退路径。
+
 ## 0.20.6
 
 ### Patch Changes
