@@ -150,7 +150,8 @@ export function createForwardActions(api: OneBotApi): Ob11Action[] {
                 if (id === undefined) {
                     throw kernelError("get_forward_msg 需要 message_id 或 id", "INVALID_PARAM");
                 }
-                const { msgId, peer } = resolveMsgIdAndPeer(id, api.messageUnique);
+                const byResId = api.messageUnique.resolveForward(String(id));
+                const { msgId, peer } = byResId ?? resolveMsgIdAndPeer(id, api.messageUnique);
                 const msgs = await api.msgApi.fetchForwardMessage(peer, msgId);
                 return {
                     messages: msgs.map((msg) => toOb11MessageInfo(msg, api.messageUnique)),

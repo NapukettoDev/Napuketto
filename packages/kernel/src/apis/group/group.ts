@@ -6,7 +6,6 @@ import { NTEventChannel } from "../../infra/event-channel.js";
 import {
     errorMessage,
     hasBooleanProp,
-    hasNumberProp,
     isKernelError,
     isRecord,
     kernelError,
@@ -382,17 +381,19 @@ export class GroupApi {
         if (!isRecord(atInfo)) {
             throw kernelError("getGroupRemainAtTimes 未返回 atInfo", "INVALID_PARAM");
         }
+        const uinCount = atInfo["RemainAtAllCountForUin"] ?? atInfo["remainAtAllCountForUin"];
+        const groupCount = atInfo["RemainAtAllCountForGroup"] ?? atInfo["remainAtAllCountForGroup"];
         if (
             !hasBooleanProp(atInfo, "canAtAll") ||
-            !hasNumberProp(atInfo, "remainAtAllCountForUin") ||
-            !hasNumberProp(atInfo, "remainAtAllCountForGroup")
+            typeof uinCount !== "number" ||
+            typeof groupCount !== "number"
         ) {
             throw kernelError("getGroupRemainAtTimes 的 atInfo 字段不完整", "INVALID_PARAM");
         }
         return {
             canAtAll: atInfo["canAtAll"],
-            remainAtAllCountForUin: atInfo["remainAtAllCountForUin"],
-            remainAtAllCountForGroup: atInfo["remainAtAllCountForGroup"],
+            remainAtAllCountForUin: uinCount,
+            remainAtAllCountForGroup: groupCount,
         };
     }
 }

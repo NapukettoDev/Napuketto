@@ -32,11 +32,13 @@ export interface KickMemberV2Req {
     kickMsg: string;
 }
 
-/** @all 剩余次数（getGroupRemainAtTimes 返回）。 */
+/** @all 剩余次数（getGroupRemainAtTimes 原生 atInfo 形状；9.9.37-54395 实测计数键首字母大写）。 */
 export interface GroupRemainAtTimes {
     canAtAll: boolean;
-    remainAtAllCountForUin: number;
-    remainAtAllCountForGroup: number;
+    RemainAtAllCountForUin?: number;
+    RemainAtAllCountForGroup?: number;
+    remainAtAllCountForUin?: number;
+    remainAtAllCountForGroup?: number;
     atTimesMsg: string;
     canNotAtAllMsg: string;
 }

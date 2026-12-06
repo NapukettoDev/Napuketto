@@ -30,7 +30,8 @@ export function unwrap(label: string, result: number, errMsg?: string): void {
     if (result === 0) {
         return;
     }
-    throw kernelError(`${label} 失败: ${errMsg ?? "无错误详情"}`, "UNKNOWN");
+    const detail = errMsg && errMsg !== "" ? errMsg : `无错误详情 (result=${result})`;
+    throw kernelError(`${label} 失败: ${detail}`, "UNKNOWN");
 }
 
 /**
@@ -47,7 +48,9 @@ export function checkLooseResult(label: string, res: unknown): void {
     if (typeof result !== "number" || result === 0) {
         return;
     }
-    throw kernelError(`${label} 失败: ${String(res["errMsg"] ?? "")}`, "UNKNOWN");
+    const rawMsg = typeof res["errMsg"] === "string" ? res["errMsg"] : "";
+    const detail = rawMsg !== "" ? rawMsg : `无错误详情 (result=${result})`;
+    throw kernelError(`${label} 失败: ${detail}`, "UNKNOWN");
 }
 
 /** 原生结果解包：result !== 0 抛 KernelError（errMsg 语义映射错误码）。 */
@@ -55,7 +58,7 @@ export function unwrapResult<T extends GeneralCallResult>(label: string, raw: T)
     if (raw.result === 0) {
         return;
     }
-    const msg = raw.errMsg || "无错误详情";
+    const msg = raw.errMsg || `无错误详情 (result=${raw.result})`;
     // 语义码优先（未登录/无权限/不存在），未命中且为 sendMsg 时兜底 SEND_FAILED
     let code = mapResultCode(msg);
     if (code === "UNKNOWN" && label === "sendMsg") {

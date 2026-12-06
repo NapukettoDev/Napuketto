@@ -38,7 +38,10 @@ function page(
     };
 }
 
-function fileApi(rich: Partial<NodeIKernelRichMediaService>) {
+function fileApi(
+    rich: Partial<NodeIKernelRichMediaService>,
+    msgExtra: Partial<NodeIKernelMsgService> = {},
+) {
     const listeners = new Map<number, unknown>();
     let nextListener = 0;
     const msg = nativeStub<NodeIKernelMsgService>({
@@ -50,6 +53,7 @@ function fileApi(rich: Partial<NodeIKernelRichMediaService>) {
         removeKernelMsgListener: (id) => {
             listeners.delete(id);
         },
+        ...msgExtra,
     });
     const session = nativeStub<NodeIQQNTWrapperSession>({
         getMsgService: () => msg,
@@ -149,38 +153,62 @@ it("群文件查询超时后注销监听并忽略迟到回调", async () => {
 });
 
 function uploadFixture(visible: boolean, failed = false) {
-    const fixture = fileApi({
-        onlyUploadFile(peer, files) {
-            const file = files[0];
-            if (
-                peer.chatType !== ChatType.GROUP ||
-                peer.peerUid !== "100" ||
-                file?.filePath !== regularFile ||
-                file.fileName !== fileInfo.fileName
-            ) {
-                throw Error("群文件目标或路径无效");
-            }
-            const event = {
-                fileId: fileInfo.fileId,
-                fileModelId: file.fileModelId,
-                chatType: peer.chatType,
-                peerUid: peer.peerUid,
-                trasferStatus: failed ? 5 : 4,
-                fileErrCode: failed ? "2006020" : "0",
-                fileErrMsg: failed ? "非群成员" : "",
-            };
-            fixture.emitTransfer({ ...event, chatType: 0, peerUid: "", fileId: "assistant-id" });
-            fixture.emitTransfer({ ...event, fileModelId: "0", fileId: "unrelated-id" });
-            fixture.emitTransfer(event);
+    const fixture = fileApi(
+        {
+            getGroupFileList(group, query) {
+                if (failed || group !== "100" || query.folderId !== "/") {
+                    throw Error("不应查询此群目录");
+                }
+                fixture.emitPage(page(3, visible ? [{ fileInfo, folderInfo: null }] : []));
+                return 3;
+            },
         },
-        getGroupFileList(group, query) {
-            if (failed || group !== "100" || query.folderId !== "/") {
-                throw Error("不应查询此群目录");
-            }
-            fixture.emitPage(page(3, visible ? [{ fileInfo, folderInfo: null }] : []));
-            return 3;
+        {
+            async sendMsg(msgId, peer, elements) {
+                const fileElem = elements[0]?.fileElement;
+                if (
+                    msgId !== "0" ||
+                    peer.chatType !== ChatType.GROUP ||
+                    peer.peerUid !== "100" ||
+                    fileElem?.filePath !== regularFile ||
+                    fileElem.fileName !== fileInfo.fileName ||
+                    fileElem.fileBizId !== 102 ||
+                    typeof fileElem.fileMd5 !== "string" ||
+                    fileElem.fileMd5.length !== 32
+                ) {
+                    throw Error("群文件发送元素无效");
+                }
+                const event: RichMediaUploadUpdate = {
+                    fileId: fileInfo.fileId,
+                    fileModelId: "7716053698957107992",
+                    chatType: peer.chatType,
+                    peerUid: peer.peerUid,
+                    trasferStatus: failed ? 5 : 4,
+                    fileErrCode: failed ? "2006020" : "0",
+                    fileErrMsg: failed ? "非群成员" : "",
+                    filePath: regularFile,
+                    commonFileInfo: {
+                        fileName: fileInfo.fileName,
+                        peerUid: peer.peerUid,
+                        chatType: peer.chatType,
+                    },
+                };
+                fixture.emitTransfer({
+                    ...event,
+                    chatType: 0,
+                    peerUid: "",
+                    fileId: "assistant-id",
+                });
+                fixture.emitTransfer({
+                    ...event,
+                    commonFileInfo: { fileName: "other.txt" },
+                    fileId: "unrelated-id",
+                });
+                fixture.emitTransfer(event);
+                return { result: 0, errMsg: "" };
+            },
         },
-    });
+    );
     return fixture;
 }
 

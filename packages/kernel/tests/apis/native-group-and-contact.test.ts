@@ -168,25 +168,99 @@ it("用无参刷新回执与 relation 数据筛选置顶好友和群", async () 
     ]);
 });
 
-it("戳一戳保留目标会话并传播原生的位置参数错误", async () => {
+it("戳一戳按群聊/私聊实测签名传 UIN 并校验必填参数", async () => {
+    const calls: [unknown, string, string][] = [];
     const service = nativeStub<NodeIKernelMsgService>({
         sendMsg: notUsed,
         recallMsg: notUsed,
         getMsgs: notUsed,
-        sendNudge: async (peer, receiver, caller) =>
-            peer.chatType === ChatType.GROUP &&
-            peer.peerUid === "123" &&
-            receiver === "u_member" &&
-            caller === "u_bot"
-                ? success
-                : { result: -1, errMsg: "invalid nudge target" },
+        sendNudge: async (peer, arg2, arg3) => {
+            calls.push([peer, arg2, arg3]);
+            if (
+                peer.chatType === ChatType.GROUP &&
+                peer.peerUid === "123" &&
+                arg2 === "300" &&
+                arg3 === "123"
+            ) {
+                return success;
+            }
+            if (
+                peer.chatType === ChatType.C2C &&
+                peer.peerUid === "u_friend" &&
+                arg2 === "100" &&
+                arg3 === "300"
+            ) {
+                return success;
+            }
+            return { result: -200, errMsg: "" };
+        },
     });
     const api = new MsgApi(nativeStub<NodeIQQNTWrapperSession>({ getMsgService: () => service }));
-    const peer = { chatType: ChatType.GROUP, peerUid: "123" };
     await expect(
-        api.sendNudge(peer, { receiverUid: "u_member", callerUid: "u_bot" }),
+        api.sendNudge({ chatType: ChatType.GROUP, peerUid: "123" }, { targetUin: "300" }),
     ).resolves.toBeUndefined();
-    await expect(api.sendNudge(peer, { receiverUid: "", callerUid: "u_bot" })).rejects.toThrow(
-        "invalid nudge target",
+    await expect(
+        api.sendNudge(
+            { chatType: ChatType.C2C, peerUid: "u_friend" },
+            { targetUin: "300", callerUin: "100" },
+        ),
+    ).resolves.toBeUndefined();
+    await expect(
+        api.sendNudge({ chatType: ChatType.GROUP, peerUid: "123" }, { targetUin: "" }),
+    ).rejects.toMatchObject({ code: "INVALID_PARAM" });
+    await expect(
+        api.sendNudge({ chatType: ChatType.C2C, peerUid: "u_friend" }, { targetUin: "300" }),
+    ).rejects.toMatchObject({ code: "INVALID_PARAM" });
+    await expect(
+        api.sendNudge({ chatType: ChatType.GROUP, peerUid: "123" }, { targetUin: "999" }),
+    ).rejects.toThrow("result=-200");
+    expect(calls).toHaveLength(3);
+});
+
+it("getGroupRemainAtTimes 兼容 QQNT 9.9.37 大写计数键与小写键", async () => {
+    const groupService = nativeStub<NodeIKernelGroupService>({
+        getGroupList: notUsed,
+        getGroupDetailInfo: notUsed,
+        getAllMemberList: notUsed,
+        getGroupRemainAtTimes: async (groupCode) =>
+            groupCode === "123"
+                ? {
+                      errCode: 0,
+                      errMsg: "",
+                      atInfo: {
+                          canAtAll: true,
+                          RemainAtAllCountForUin: 10,
+                          RemainAtAllCountForGroup: 20,
+                          atTimesMsg: "剩余10次",
+                          canNotAtAllMsg: "",
+                      },
+                  }
+                : {
+                      errCode: 0,
+                      errMsg: "",
+                      atInfo: {
+                          canAtAll: false,
+                          remainAtAllCountForUin: 0,
+                          remainAtAllCountForGroup: 5,
+                          atTimesMsg: "",
+                          canNotAtAllMsg: "次数已用完",
+                      },
+                  },
+    });
+    const api = new GroupApi(
+        nativeStub<NodeIQQNTWrapperSession>({
+            getGroupService: () => groupService,
+            getMsgService: () => nativeStub<NodeIKernelMsgService>({ getMsgsByMsgId: notUsed }),
+        }),
     );
+    await expect(api.getGroupRemainAtTimes("123")).resolves.toEqual({
+        canAtAll: true,
+        remainAtAllCountForUin: 10,
+        remainAtAllCountForGroup: 20,
+    });
+    await expect(api.getGroupRemainAtTimes("456")).resolves.toEqual({
+        canAtAll: false,
+        remainAtAllCountForUin: 0,
+        remainAtAllCountForGroup: 5,
+    });
 });

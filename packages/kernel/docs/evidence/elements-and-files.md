@@ -7,7 +7,7 @@
 
 ### downloadRichMedia 族
 
-`NodeIKernelMsgService` 有 `downloadRichMedia` / `getRichMediaElement` / `getLatestDbMsgs` / `getMsgsByMsgId`（`getMsgs` 需 4 参：peer, msgId, count, false）。`NodeIKernelRichMediaService` 无裸 `downloadRichMedia`，只有 `downloadRichMediaInVisit` + downloadFile 族（`downloadFileForFileUuid` / `downloadFileByUrl` / `downloadFileForFileInfo` / `downloadFile` / `onlyDownloadFile`）。
+`NodeIKernelMsgService` 有 `downloadRichMedia` / `getRichMediaElement` / `getLatestDbMsgs` / `getMsgsByMsgId` / `getSingleMsg(peer, msgSeq)` / `getMsgsBySeqAndCount(peer, msgSeq, count, queryOrder, includeSelf)`。`getMsgs(peer, msgId, count, queryOrder)` 需 4 参：QQNT `9.9.37-54395` 实测 `queryOrder=true` 为向历史方向拉取且返回 `msgSeq` **升序**（旧→新，传入 `msgId` 时不含锚点本身），`queryOrder=false` 为向更新方向拉取（`msgId=""` 时仅返最新 1 条）。`NodeIKernelRichMediaService` 无裸 `downloadRichMedia`，只有 `downloadRichMediaInVisit` + downloadFile 族（`downloadFileForFileUuid` / `downloadFileByUrl` / `downloadFileForFileInfo` / `downloadFile` / `onlyDownloadFile`）。
 
 - `downloadRichMedia` 是单对象参数（`downloadRichMediaInVisit` 多一个必填 `elem`，缺它抛 `Cannot convert undefined or null to object`）；参数残缺内部静默 no-op。
 - `pttElement.filePath` 收向是绝对路径（`<数据根>/nt_qq/<uid>/nt_data/Ptt/<月>/Ori/<md5>.ogg`）。
@@ -73,8 +73,8 @@ ElementType: 0 UNKNOWN, 1 TEXT, 2 PIC, 3 FILE, 4 PTT, 5 VIDEO, 6 FACE, 7 REPLY,
 | BatchTransfer | `getBatchTransferService().batchTransferUpload` | 命令命中，同样 `170019002`（`errStep=203`） |
 | FlashTransfer | `getFlashTransferService()` | 上传 + 发卡片全通 |
 
-- **群文件列表，QQNT 9.9.37-54395**：`getGroupFileList(groupCode, params)` 同步返回数字 `reqId`。根目录使用 `folderId: "/"`；空字符串在同一群返回空条目。两个并发查询的回调观察到逆序。消息服务回调 `onGroupFileInfoUpdate` 包含 `reqId`、`retCode`、`item`、`allFileCount`、`nextIndex` 和 `isEnd`。文件条目中的 `folderInfo` 为 `null`。`getGroupSpace` 独立返回字符串字节数。
-- **群文件传输，QQNT 9.9.37-54395**：`onlyUploadFile(peer, [{fileName, filePath, fileModelId}])` 接受群会话和十进制字符串模型 ID。`onRichMediaUploadComplete` 回传相同的模型 ID 与群号。一次有效目标群调用报告 `trasferStatus: 4`、`fileErrCode: "0"` 和非空 `fileId`，随后六次根目录查询的文件数均保持为 1，均未找到该文件。无效群号调用回传状态 5 和非零错误码。当前尚无经实机确认的群文件入库通道。
+- **群文件列表与下载链接，QQNT 9.9.37-54395**：`getGroupFileList(groupCode, params)` 同步返回数字 `reqId`。根目录使用 `folderId: "/"`；空字符串在同一群返回空条目。两个并发查询的回调观察到逆序。消息服务回调 `onGroupFileInfoUpdate` 包含 `reqId`、`retCode`、`item`、`allFileCount`、`nextIndex` 和 `isEnd`。文件条目中的 `folderInfo` 为 `null`；`fileInfo` 实测 22 字段（`fileModelId`/`fileId`/`fileName`/`fileSize`/`busId`/`uploadedSize`/`uploadTime`/`deadTime`/`modifyTime`/`downloadTimes`/`sha`/`sha3`/`md5`/`uploaderLocalPath`/`uploaderName`/`uploaderUin`/`parentFolderId`/`localPath`/`transStatus`/`transType`/`elementId`/`isFolder`），**无 `url` 字段**。全量反射 `NodeIKernelRichMediaService`（50 个方法）与 `NodeIKernelMsgService` 均无群文件直链 URL 查询接口，`getGroupFileInfo(groupCode, fileId)` 在自建宿主下调用后不返回（超时）。`getGroupSpace` 独立返回字符串字节数。
+- **群文件上传入库，QQNT 9.9.37-54395**：`onlyUploadFile` 虽触发 `onRichMediaUploadComplete`（`trasferStatus: 4`），但不会将文件提交进群目录；改用 `msgService.sendMsg("0", groupPeer, [fileElem], new Map())`（补齐 `elementType: 3`、`fileName`、`filePath`、`fileSize`、`fileMd5`、`fileBizId: 102` 等字段）后，实测 `sendMsg` 返回 `result: 0`、`onRichMediaUploadComplete` 回传 `fileId: "/<UUID>"`、`onMsgInfoListUpdate` 推进至 `sendStatus: 3 / transferStatus: 4`，且后续 `getGroupFileList` 根目录立即可查到该文件。
 - **BDH**：`uploadFile(req)` 只读 8 个属性（`commandId, filePath, bizInfo, priority, uploadTimeout, uuid, extInfo, upKey`），回调名为 `onBdhComplete`。
 - **BatchUpload**：19 个 service 方法，`getBatchUploadManager(config, delegate)` 返回管理器对象；缺嵌套对象抛 `Cannot convert undefined or null to object`。
 - **BatchTransfer**：`batchTransferUpload(req)` 逐字段读取 35 个字段（`fileInfo` 内 4 个字段为蛇形 `file_name` / `file_path` / `is_original` / `cumulate_sha1s`）；遍历 `cmdType`、`appType`、`agentType`、`klass`、`businessType`、`strategy` 与群号变体均返回 `170019002`。

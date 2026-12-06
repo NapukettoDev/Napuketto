@@ -6,7 +6,7 @@
 import type { Peer } from "@napuketto/kernel";
 import { errorMessage } from "@napuketto/kernel";
 import { z } from "zod";
-import { findBuddyReq, type MilkyApi, requireSelfUid } from "../api.js";
+import { findBuddyReq, type MilkyApi } from "../api.js";
 import { groupListToEntity, toFriendEntity } from "../helper/message/entities.js";
 import type {
     FriendRequestEntity,
@@ -134,15 +134,12 @@ export function createSocialActions(api: MilkyApi): MilkyAction[] {
         defineMilkyAction({
             name: "send_friend_nudge",
             schema: z.object({ user_id: z.number().int().min(10001), is_self: optBool }),
-            // is_self=true 戳自己
             handle: async (payload: { user_id: number; is_self?: boolean | null | undefined }) => {
-                const callerUid = requireSelfUid(api);
-                const receiverUid =
-                    payload.is_self === true
-                        ? callerUid
-                        : await api.resolveUidFromUin(payload.user_id);
                 const peer = await api.resolvePeer("friend", payload.user_id);
-                await api.msgApi.sendNudge(peer, { receiverUid, callerUid });
+                await api.msgApi.sendNudge(peer, {
+                    targetUin: String(payload.user_id),
+                    callerUin: api.self.uin,
+                });
                 return {};
             },
         }),

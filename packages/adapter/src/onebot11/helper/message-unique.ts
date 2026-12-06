@@ -8,7 +8,7 @@
  * 溢出（>2^31-1）后从头分配：优先复用已 release 的槽位（先检查释放池，再线性扫描）。
  */
 import type { Peer, RawMessage } from "@napuketto/kernel";
-import { kernelError } from "@napuketto/kernel";
+import { kernelError, toCanonicalElements } from "@napuketto/kernel";
 import { Ob11MediaIndex } from "./media-index.js";
 
 /** OB11 message_id 上限（int32 max = 0x7FFF_FFFF）。 */
@@ -21,6 +21,8 @@ export class MessageUnique {
     readonly mediaIndex = new Ob11MediaIndex();
     private readonly seqToMsgId = new Map<string, string>();
     private readonly msgIdToSeqKey = new Map<string, string>();
+    /** 合并转发 resId → { msgId, peer }（供 get_forward_msg 直接按 resId 反查）。 */
+    private readonly forwardResIdToEntry = new Map<string, { msgId: string; peer: Peer }>();
 
     allocMessage(msg: RawMessage): number {
         const { chatType, peerUid, msgId, msgSeq } = msg;
@@ -30,8 +32,28 @@ export class MessageUnique {
             this.seqToMsgId.set(key, msgId);
             this.msgIdToSeqKey.set(msgId, key);
         }
+        for (const el of toCanonicalElements(msg)) {
+            if (el.type === "forward") {
+                const resId = el.messageIds[0];
+                if (resId !== undefined && resId !== "") {
+                    this.recordForward(resId, msgId, peer);
+                }
+            }
+        }
         this.mediaIndex.record(msg);
         return this.alloc(msgId, peer);
+    }
+
+    /** 记录合并转发 resId → { msgId, peer } 映射。 */
+    recordForward(resId: string, msgId: string, peer: Peer): void {
+        if (resId !== "" && msgId !== "") {
+            this.forwardResIdToEntry.set(resId, { msgId, peer });
+        }
+    }
+
+    /** 按合并转发 resId 反查 { msgId, peer }。 */
+    resolveForward(resId: string): { msgId: string; peer: Peer } | undefined {
+        return this.forwardResIdToEntry.get(resId);
     }
 
     getMsgIdBySeq(peer: Peer, seq: string): string | undefined {

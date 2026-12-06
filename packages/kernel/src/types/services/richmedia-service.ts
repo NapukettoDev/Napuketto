@@ -81,6 +81,13 @@ export interface RichMediaUploadUpdate {
     trasferStatus: number;
     fileErrCode: string;
     fileErrMsg: string;
+    filePath?: string;
+    commonFileInfo?: {
+        fileName?: string;
+        filePath?: string | null;
+        peerUid?: string;
+        chatType?: number;
+    };
 }
 
 /** 富媒体服务。

@@ -216,11 +216,26 @@ export class MilkyApi {
             return [];
         });
         const hit = msgs.find((m: RawMessage) => Number(m.msgSeq) === seq);
-        if (hit === undefined) {
+        if (hit !== undefined) {
+            this.seqIndex.record(hit);
+            return hit.msgId;
+        }
+        const single = await this.msgApi.fetchSingleMsg?.(peer, String(seq)).catch((err) => {
+            this.logger?.debug(
+                {
+                    peer: peer.peerUid,
+                    seq,
+                    error: errorMessage(err),
+                },
+                "milky: msgSeq 单条直查失败",
+            );
+            return undefined;
+        });
+        if (single === undefined || single.msgId === "") {
             return undefined;
         }
-        this.seqIndex.record(hit);
-        return hit.msgId;
+        this.seqIndex.record(single);
+        return single.msgId;
     }
 
     /** 发送结果回查：msgId → {message_seq, time}（sendMessage 只回 msgId）。 */

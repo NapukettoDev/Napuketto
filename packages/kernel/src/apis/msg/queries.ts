@@ -19,13 +19,39 @@ export async function fetchMsgsByMsgId(
     return raw.msgList ?? [];
 }
 
-/** 拉取历史消息（msgId 为空从最新拉；count 条，时间倒序）。 */
+/** 按 msgSeq 直查单条消息（超近段历史反查兜底；服务无此方法时返回 undefined）。 */
+export async function fetchSingleMsg(
+    service: NodeIKernelMsgService,
+    target: Peer,
+    msgSeq: string,
+): Promise<RawMessage | undefined> {
+    if (service.getSingleMsg === undefined) {
+        return undefined;
+    }
+    const raw = await service.getSingleMsg(target, msgSeq);
+    unwrapResult("getSingleMsg", raw);
+    return raw.msgList?.[0];
+}
+
+/**
+ * 拉取历史消息（msgId 为空从最新拉；count 条，统一归一化为新→旧降序）。
+ * QQNT 9.9.37-54395 中 getMsgs 第 4 参 queryOrder=true 为向历史方向拉取且返回 msgSeq 升序。
+ */
 export async function fetchMessages(
     service: NodeIKernelMsgService,
     target: Peer,
     opts: { count: number; msgId?: string },
 ): Promise<RawMessage[]> {
-    const raw = await service.getMsgs(target, opts.msgId ?? "", opts.count, false);
+    const raw = await service.getMsgs(target, opts.msgId ?? "", opts.count, true);
     unwrapResult("getMsgs", raw);
-    return raw.msgList ?? [];
+    const list = raw.msgList ?? [];
+    if (list.length <= 1) {
+        return list;
+    }
+    const firstSeq = Number(list[0]?.msgSeq);
+    const lastSeq = Number(list.at(-1)?.msgSeq);
+    if (Number.isFinite(firstSeq) && Number.isFinite(lastSeq) && firstSeq < lastSeq) {
+        return [...list].reverse();
+    }
+    return list;
 }

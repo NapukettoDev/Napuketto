@@ -17,7 +17,10 @@ describe("unwrap", () => {
             expect.unreachable("应抛出");
         } catch (e) {
             expect(isKernelError(e)).toBe(true);
-            expect(e).toMatchObject({ code: "UNKNOWN", message: "sendMsg 失败: 无错误详情" });
+            expect(e).toMatchObject({
+                code: "UNKNOWN",
+                message: "sendMsg 失败: 无错误详情 (result=1)",
+            });
         }
     });
 
@@ -49,12 +52,12 @@ describe("checkLooseResult", () => {
         }
     });
 
-    it("errMsg 缺失时文案为空串", () => {
+    it("errMsg 缺失时文案包含 result 码", () => {
         try {
             checkLooseResult("getGroupInfo", { result: 2 });
             expect.unreachable("应抛出");
         } catch (e) {
-            expect(e).toMatchObject({ message: "getGroupInfo 失败: " });
+            expect(e).toMatchObject({ message: "getGroupInfo 失败: 无错误详情 (result=2)" });
         }
     });
 });
@@ -69,7 +72,10 @@ describe("unwrapResult", () => {
             unwrapResult("sendMsg", { result: 1, errMsg: "" });
             expect.unreachable("应抛出");
         } catch (e) {
-            expect(e).toMatchObject({ code: "SEND_FAILED", message: "sendMsg 失败: 无错误详情" });
+            expect(e).toMatchObject({
+                code: "SEND_FAILED",
+                message: "sendMsg 失败: 无错误详情 (result=1)",
+            });
         }
     });
 

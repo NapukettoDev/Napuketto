@@ -11,20 +11,21 @@ import {
     requireKernelService,
 } from "../../infra/index.js";
 import type { MsgEventChannel } from "../../native/bridge/index.js";
-import type {
-    CanonicalElement,
-    NodeIKernelMsgService,
-    NodeIQQNTWrapperSession,
-    NudgeParam,
-    Peer,
-    PttElement,
-    RawMessage,
+import {
+    type CanonicalElement,
+    ChatType,
+    type NodeIKernelMsgService,
+    type NodeIQQNTWrapperSession,
+    type NudgeParam,
+    type Peer,
+    type PttElement,
+    type RawMessage,
 } from "../../types/index.js";
 import { checkLooseResult, unwrapResult } from "../result.js";
 import { fetchForwardMessage, forwardSingleMessage, sendForwardMessage } from "./forward.js";
 import { MediaPreparer } from "./media-prep.js";
 import { downloadPtt, fetchPttText } from "./ptt.js";
-import { fetchMessages, fetchMsgsByMsgId } from "./queries.js";
+import { fetchMessages, fetchMsgsByMsgId, fetchSingleMsg } from "./queries.js";
 import { confirmSend, MsgIdSequencer, SEND_CONFIRM_TIMEOUT_MS } from "./send-confirm.js";
 
 const QQ_EMOJI_ID_PATTERN = /^\d+$/;
@@ -152,6 +153,11 @@ export class MsgApi {
         return fetchMsgsByMsgId(this.service, target, ids);
     }
 
+    /** 按 msgSeq 直查单条消息（历史超近段反查兜底）。 */
+    async fetchSingleMsg(target: Peer, msgSeq: string): Promise<RawMessage | undefined> {
+        return fetchSingleMsg(this.service, target, msgSeq);
+    }
+
     /** 消息表情表态（set_msg_emoji_like；like=true 点赞，false 取消）。 */
     async setMsgEmojiLike(
         target: Peer,
@@ -218,11 +224,33 @@ export class MsgApi {
         await this.service.sendShowInputStatusReq(target.chatType, eventType, target.peerUid);
     }
 
-    /** 戳一戳发送（send_friend/group_nudge）。 */
+    /**
+     * 戳一戳发送（send_friend/group_nudge）。
+     * QQNT 9.9.37-54395 实测：
+     * - 群聊：(groupPeer, targetUin, groupCode)
+     * - 私聊：(friendPeer, callerUin, targetUin)
+     */
     async sendNudge(target: Peer, opts: NudgeParam): Promise<void> {
+        const targetUin = opts.targetUin.trim();
+        if (targetUin === "") {
+            throw kernelError("sendNudge 需要非空的 targetUin", "INVALID_PARAM");
+        }
+        const peer = { ...target, guildId: target.guildId ?? "" };
+        let arg2: string;
+        let arg3: string;
+        if (target.chatType === ChatType.GROUP) {
+            arg2 = targetUin;
+            arg3 = target.peerUid;
+        } else {
+            const callerUin = opts.callerUin?.trim() ?? "";
+            if (callerUin === "") {
+                throw kernelError("私聊 sendNudge 需要非空的 callerUin", "INVALID_PARAM");
+            }
+            arg2 = callerUin;
+            arg3 = targetUin;
+        }
         try {
-            const peer = { ...target, guildId: target.guildId ?? "" };
-            const raw = await this.service.sendNudge(peer, opts.receiverUid, opts.callerUid);
+            const raw = await this.service.sendNudge(peer, arg2, arg3);
             unwrapResult("sendNudge", raw);
         } catch (e) {
             if (isKernelError(e)) {
@@ -272,7 +300,7 @@ export class MsgApi {
         sourcePeer: Peer,
         srcMsgIds: string[],
     ): Promise<{ msgId: string }> {
-        return sendForwardMessage(this.service, target, sourcePeer, srcMsgIds);
+        return sendForwardMessage(this.service, target, sourcePeer, srcMsgIds, this.channel);
     }
 
     /** 获取合并转发内容（get_forward_msg；resId 取自 multiForwardMsgElement）。 */

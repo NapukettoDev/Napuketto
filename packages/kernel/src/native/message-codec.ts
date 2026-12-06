@@ -4,7 +4,7 @@
  * kernel 只做一次 NT ↔ canonical 转换，各协议只写薄映射 canonical ↔ 协议格式。
  */
 import { existsSync } from "node:fs";
-import { errorMessage, kernelError } from "../infra/index.js";
+import { errorMessage, isRecord, kernelError } from "../infra/index.js";
 // 运行时枚举走叶子模块/子域 barrel（不经 types/index.js）：types/index 反向
 // re-export 本文件的转换函数，值依赖须避免 codec ↔ types/index 环。
 import { VIDEO_THUMB_KEY } from "../types/entities.js";
@@ -326,12 +326,33 @@ function replyToCanonical(
     };
 }
 
+/** 判断 ARK 卡片 JSON 是否为合并转发（com.tencent.multimsg）并提取非空 resid。 */
+function parseMultimsgArk(bytes: string): { isMultimsg: boolean; resId?: string } {
+    if (!bytes.includes("com.tencent.multimsg")) {
+        return { isMultimsg: false };
+    }
+    try {
+        const parsed: unknown = JSON.parse(bytes);
+        if (!isRecord(parsed) || parsed["app"] !== "com.tencent.multimsg") {
+            return { isMultimsg: false };
+        }
+        const meta = parsed["meta"];
+        const detail = isRecord(meta) ? meta["detail"] : undefined;
+        const resid = isRecord(detail) ? detail["resid"] : undefined;
+        if (typeof resid === "string" && resid.trim() !== "") {
+            return { isMultimsg: true, resId: resid.trim() };
+        }
+        return { isMultimsg: true };
+    } catch {
+        return { isMultimsg: false };
+    }
+}
+
 /**
- * ARK 元素 → canonical json（小程序/分享卡片）。
+ * ARK 元素 → canonical json（小程序/分享卡片）或 canonical forward（com.tencent.multimsg）。
  *
- * bytesData 是卡片 JSON 字符串，原样透传不解析重组——OB11 json 段 data.data
- * 保持原始载荷（go-cqhttp/NapCat 生态一致），title/url 由下游自行 parse。
- * bytesData 缺失/为空时维持 unknown 兜底：空 json 段无信息量，保留 raw 供探测。
+ * QQNT 9.9.37-54395 的合并转发消息只含 ARK 元素（multiForwardMsgElement 为 null），
+ * resid 落在 `meta.detail.resid`；含非空 resid 时升级为 canonical forward。
  */
 function arkToCanonical(
     ark: { bytesData: string } | null | undefined,
@@ -341,7 +362,23 @@ function arkToCanonical(
     if (bytes == null || bytes === "") {
         return { type: "unknown", raw: el };
     }
+    const multimsg = parseMultimsgArk(bytes);
+    if (multimsg.resId !== undefined) {
+        return { type: "forward", messageIds: [multimsg.resId] };
+    }
     return { type: "json", raw: bytes };
+}
+
+/** MULTI_FORWARD 元素 → canonical forward（携带非空 resId）。 */
+function multiForwardToCanonical(
+    fwd: { resId: string; fileName: string; xmlContent: string } | null | undefined,
+    el: RawElement,
+): CanonicalElement {
+    const resId = emptyToUndefined(fwd?.resId)?.trim();
+    if (resId === undefined || resId === "") {
+        return { type: "unknown", raw: el };
+    }
+    return { type: "forward", messageIds: [resId] };
 }
 
 /** 单个 NT 元素 → canonical（接收方向，宽容：无法表达回 unknown，不抛错）。 */
@@ -363,6 +400,8 @@ function toCanonicalElement(el: RawElement, records?: RawMessage[] | null): Cano
             return replyToCanonical(el.replyElement, records);
         case ElementType.ARK:
             return arkToCanonical(el.arkElement, el);
+        case ElementType.MULTI_FORWARD:
+            return multiForwardToCanonical(el.multiForwardMsgElement, el);
         default:
             return { type: "unknown", raw: el };
     }
@@ -370,7 +409,20 @@ function toCanonicalElement(el: RawElement, records?: RawMessage[] | null): Cano
 
 /** NT RawMessage → canonical 元素（与 toSendElements 对称，接收方向）。 */
 export function toCanonicalElements(msg: RawMessage): CanonicalElement[] {
-    return msg.elements.map((el) => toCanonicalElement(el, msg.records));
+    const elements = msg.elements.map((el) => toCanonicalElement(el, msg.records));
+    const hasForward = elements.some((el) => el.type === "forward");
+    if (!hasForward) {
+        return elements;
+    }
+    // 若同时存在 forward 与冗余的 com.tencent.multimsg 卡片（空 resid），抑制冗余 json 段。
+    return elements.filter(
+        (el) =>
+            !(
+                el.type === "json" &&
+                typeof el.raw === "string" &&
+                parseMultimsgArk(el.raw).isMultimsg
+            ),
+    );
 }
 
 /**

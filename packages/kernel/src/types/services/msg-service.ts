@@ -64,10 +64,10 @@ export interface SendMessageElement {
 
 /** 语义 API 的戳一戳选项，会话由 Peer 单独指定。 */
 export interface NudgeParam {
-    /** 被戳者 uid。 */
-    receiverUid: string;
-    /** 发起者 uid（机器人自己）。 */
-    callerUid: string;
+    /** 被戳者 QQ 号（数字 uin；群聊为目标成员 uin，私聊为好友 uin）。 */
+    targetUin: string;
+    /** 发起者 QQ 号（机器人自身 uin；私聊必填，群聊可省略）。 */
+    callerUin?: string;
 }
 
 /** 消息服务：apis/msg 用到的核心方法面。 */
@@ -92,6 +92,11 @@ export interface NodeIKernelMsgService {
     getMsgsByMsgId(
         peer: Peer,
         ids: string[],
+    ): Promise<GeneralCallResult & { msgList?: RawMessage[] }>;
+    /** 按 msgSeq 直查单条消息（QQNT 9.9.37-54395 实测 2 参，历史超 60 条反查兜底）。 */
+    getSingleMsg?(
+        peer: Peer,
+        msgSeq: string,
     ): Promise<GeneralCallResult & { msgList?: RawMessage[] }>;
     /**
      * 富媒体主动下载（get_record 语音下载，实测：单参数对象，resolve undefined
@@ -132,16 +137,24 @@ export interface NodeIKernelMsgService {
         downloadType: number;
         file_uuid: string;
     }): string;
-    /** 合并转发组装（send_group/private_forward_msg；返回 MULTI_FORWARD 元素）。 */
+    /** 合并转发组装（buildMultiForwardMsg；部分版本需配合 multiForwardMsgWithComment 上传）。 */
     buildMultiForwardMsg(req: {
         srcMsgIds: string[];
         srcContact: Peer;
     }): Promise<GeneralCallResult & { rspInfo?: { elements?: SendMessageElement[] } }>;
-    /** 获取合并转发内容（get_forward_msg；resId 取自 multiForwardMsgElement）。 */
+    /** 发送合并转发（QQNT 9.9.37-54395 实测 5 参，由服务端回填 arkElement.bytesData 的 resid）。 */
+    multiForwardMsgWithComment?(
+        msgInfos: Array<{ msgId: string; senderShowName: string }>,
+        srcContact: Peer,
+        dstContact: Peer,
+        commentElements: SendMessageElement[],
+        msgAttrs: Map<number, unknown>,
+    ): Promise<GeneralCallResult>;
+    /** 获取合并转发内容（get_forward_msg；顶层合并转发第三参传 rootMsgId 本身）。 */
     getMultiMsg(
         peer: Peer,
-        msgId: string,
-        resId: string,
+        rootMsgId: string,
+        parentMsgId: string,
     ): Promise<GeneralCallResult & { msgList?: RawMessage[] }>;
     /** 单条转发（forward_group/friend_single_msg；msgIds 源、dstPeers 目标）。 */
     forwardMsg(
@@ -161,8 +174,12 @@ export interface NodeIKernelMsgService {
             faceType: string;
         };
     }): Promise<GeneralCallResult>;
-    /** 戳一戳发送（send_friend/group_nudge；参数形状待探测校准）。 */
-    sendNudge(peer: Peer, receiverUid: string, callerUid: string): Promise<GeneralCallResult>;
+    /**
+     * 戳一戳发送（QQNT 9.9.37-54395 实测 3 参，第二、三参为数字 QQ 号/群号字符串）：
+     * - 私聊（chatType=1）：(friendPeer, selfUin, friendUin)
+     * - 群聊（chatType=2）：(groupPeer, targetUin, groupCode)
+     */
+    sendNudge(peer: Peer, actorOrTargetUin: string, peerUin: string): Promise<GeneralCallResult>;
     /** 会话置顶（set_peer_pin；参数待探测校准）。 */
     setContactLocalTop(peer: Peer, isTop: boolean): Promise<unknown>;
     /** 收藏表情查询（get_custom_face_url_list；desc 空串 = 全量，形状待校准）。 */

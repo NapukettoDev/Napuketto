@@ -40,4 +40,16 @@ NAPUKETTO_DIAG=1
 `probeRuntime(ctx)`（`src/native/probe/probe.ts`，`NAPUKETTO_PROBE=1` 时 loader 调用）输出 `NAPUKETTO_CFG_DIR/napuketto-probe.json`：包含 session 枚举、各 `get*Service` 方法面、engine 调用、`loginService` 形状；`types/services/` 以该产物为权威来源。
 ### 原生戳一戳参数
 
-QQNT `9.9.37-54395` 的 `sendNudge` 校验三个位置参数。反射调用观察到第一项读取 `chatType`、`peerUid`、`guildId`，第二、三项按字符串转换。无效目标返回 `result: -1`，尚未观察到成功投递来确认两个 UID 的顺序。`setContactLocalTop` 与 `sendShowInputStatusReq` 的实测参数数分别为 2 和 3。
+QQNT `9.9.37-54395` 的 `sendNudge` 校验三个位置参数 `(peer, arg2, arg3)`，第二、三项为数字 QQ 号/群号字符串（传 `u_...` UID 返回 `result: -1`）：
+- 私聊（`chatType: 1`）：`(friendPeer, selfUin, friendUin)` 返回 `{ result: 0, errMsg: "success" }`（顺序对调返回 `-2`）。
+- 群聊（`chatType: 2`）：`(groupPeer, targetUin, groupCode)` 返回 `{ result: 0, errMsg: "success" }`（传 `(groupPeer, selfUin, targetUin)` 返回 `-200`）。
+
+`setContactLocalTop` 与 `sendShowInputStatusReq` 的实测参数数分别为 2 和 3。
+
+### 群 @全体剩余次数（`getGroupRemainAtTimes`）
+
+QQNT `9.9.37-54395` 的 `groupService.getGroupRemainAtTimes(groupCode)` 返回 `{ errCode: 0, errMsg: "", atInfo }`，其中 `atInfo` 字段名为 `canAtAll`（boolean）、`RemainAtAllCountForUin`（number，首字母大写）、`RemainAtAllCountForGroup`（number，首字母大写）、`atTimesMsg`（string）、`canNotAtAllMsg`（string）。
+
+### 合并转发发送与回查（`multiForwardMsgWithComment` / `getMultiMsg`）
+
+QQNT `9.9.37-54395` 下 `buildMultiForwardMsg` + `sendMsg` 不会向服务端上传合并包，回查 `arkElement.bytesData` 中 `meta.detail.resid` 为空串；改用 `multiForwardMsgWithComment(msgInfos, srcContact, dstContact, commentElements, msgAttrs)`（5 参）后返回 `{ result: 0, errMsg: "success" }`，`onMsgInfoListUpdate` 推送 `sendStatus: 2` 且 `elementType: 10`（`arkElement.bytesData` 含 `app: "com.tencent.multimsg"` 与非空 `meta.detail.resid`，`multiForwardMsgElement` 为 `null`）。回查内容需调用 `getMultiMsg(peer, rootMsgId, parentMsgId)`（顶层合并转发第三参传 `msgId` 本身，传 `resId` 返回 `result: 5`）。

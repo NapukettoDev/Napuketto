@@ -177,16 +177,22 @@ function groupFileReceipts(driver: FakeNativeDriver, resources: AsyncDisposableS
         });
         return reqId;
     });
-    driver.intercept("richMedia.onlyUploadFile", (peer, files) => {
+    driver.intercept("msg.sendMsg", async (msgId, peer, elements) => {
+        expect(msgId).toBe("0");
         expect(peer).toMatchObject(groupPeer);
-        expect(files).toHaveLength(1);
-        const upload = files[0];
-        assert.ok(upload?.fileModelId);
-        resources.defer(() => rm(upload.filePath, { force: true }));
-        expect(readFileSync(upload.filePath, "utf8")).toBe(contents);
-        const receipt = { ...groupPeer, fileModelId: upload.fileModelId, fileId: file.fileId };
+        expect(elements).toHaveLength(1);
+        const upload = elements[0]?.fileElement;
+        assert.ok(upload?.filePath);
+        assert.ok(upload?.fileName);
+        expect(upload.fileBizId).toBe(102);
+        expect(upload.fileMd5).toMatch(/^[a-f0-9]{32}$/);
+        const uploadPath = upload.filePath;
+        const uploadName = upload.fileName;
+        resources.defer(() => rm(uploadPath, { force: true }));
+        expect(readFileSync(uploadPath, "utf8")).toBe(contents);
+        const receipt = { ...groupPeer, fileModelId: "7716053698957107992", fileId: file.fileId };
         setImmediate(() => {
-            if (upload.fileName === file.fileName) directory.set(file.fileId, file);
+            if (uploadName === file.fileName) directory.set(file.fileId, file);
             driver.emitRichMediaUploadComplete({
                 ...receipt,
                 fileModelId: "0",
@@ -194,16 +200,20 @@ function groupFileReceipts(driver: FakeNativeDriver, resources: AsyncDisposableS
                 trasferStatus: 4,
                 fileErrCode: "0",
                 fileErrMsg: "",
+                commonFileInfo: { fileName: "other.txt", peerUid: groupPeer.peerUid, chatType: 2 },
             });
-            const rejected = upload.fileName === "rejected.txt";
+            const rejected = uploadName === "rejected.txt";
             driver.emitRichMediaUploadComplete({
                 ...receipt,
-                fileId: upload.fileName === "missing.txt" ? "missing-file" : receipt.fileId,
+                fileId: uploadName === "missing.txt" ? "missing-file" : receipt.fileId,
                 trasferStatus: rejected ? 5 : 4,
                 fileErrCode: rejected ? "2006020" : "0",
                 fileErrMsg: rejected ? "upload rejected" : "",
+                filePath: uploadPath,
+                commonFileInfo: { fileName: uploadName, peerUid: groupPeer.peerUid, chatType: 2 },
             });
         });
+        return { result: 0, errMsg: "" };
     });
     return {
         listQueries: () => requestId,

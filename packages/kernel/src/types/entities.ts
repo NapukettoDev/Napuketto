@@ -167,17 +167,22 @@ export interface FileElement {
     fileName?: string | null;
     fileSize?: string | null;
     fileUuid?: string | null;
+    fileMd5?: string | null;
     /** 文件 md5（录制实证：私聊文件消息必带；官方 Milky file_hash 为 TriSHA1，见 milky.md §0.8.6）。 */
     file10MMd5?: string | null;
     /** 文件 sha1（录制实证：接收侧为空，上传侧携带）。 */
     fileSha?: string | null;
     /** 文件 sha3（录制实证：接收侧为空）。 */
     fileSha3?: string | null;
+    fileBizId?: number | null;
+    picHeight?: number | null;
+    picWidth?: number | null;
+    picThumbPath?: Map<number, string> | Record<string, string> | null;
     /** 过期时间（秒级 unix，录制实证）。 */
     expireTime?: number | null;
     /** 传输状态（录制实证）。 */
     transferStatus?: number | null;
-    /** 文件子类型（录制实证：私聊离线文件 = 9）。 */
+    /** 文件子类型（录制实证：私聊离线文件 = 9，群文件上传 = 0）。 */
     subElementType?: number | null;
 }
 

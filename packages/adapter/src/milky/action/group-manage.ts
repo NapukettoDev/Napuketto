@@ -9,7 +9,6 @@
 import { NTGroupMemberRole } from "@napuketto/kernel";
 import { z } from "zod";
 import type { MilkyApi } from "../api.js";
-import { requireSelfUid } from "../api.js";
 import { resolveUriToPath } from "../helper/message/media-uri.js";
 import { defineMilkyAction, type MilkyAction } from "./base-action.js";
 import { groupIdField, optBool, optStr, userIdField } from "./group-query.js";
@@ -20,13 +19,11 @@ export function createGroupManageActions(api: MilkyApi): MilkyAction[] {
         defineMilkyAction({
             name: "send_group_nudge",
             schema: z.object({ ...groupIdField, ...userIdField }),
-            // self.uid 缺失报 INVALID_PARAM
             handle: async (payload: { group_id: number; user_id: number }) => {
-                const receiverUid = await api.resolveUidFromUin(payload.user_id);
                 const peer = await api.resolvePeer("group", payload.group_id);
                 await api.msgApi.sendNudge(peer, {
-                    receiverUid,
-                    callerUid: requireSelfUid(api),
+                    targetUin: String(payload.user_id),
+                    callerUin: api.self.uin,
                 });
                 return {};
             },

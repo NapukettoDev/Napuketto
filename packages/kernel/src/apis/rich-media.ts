@@ -2,7 +2,9 @@
  * RichMediaApi：富媒体语义化 API（ADR-009 统一错误语义）。
  * 覆盖 translate_en2zh 与群文件读写（列表 / 空间 / 建夹 / 删除 / 重命名 / 移动 / 转存）。
  */
-import { randomInt } from "node:crypto";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { NTEventChannel } from "../infra/event-channel.js";
 import { errorMessage, isKernelError, kernelError, raceWithTimeout } from "../infra/index.js";
 import { hasStringProp, isRecord, requireKernelService } from "../infra/type-guards.js";
@@ -14,15 +16,16 @@ import type {
     MsgListener,
     NodeIKernelRichMediaService,
     NodeIQQNTWrapperSession,
+    SendMessageElement,
 } from "../types/index.js";
-import { ChatType } from "../types/index.js";
+import { ChatType, ElementType } from "../types/index.js";
 import type {
     GroupFileUpdate,
     RichMediaUploadUpdate,
 } from "../types/services/richmedia-service.js";
 import { sanitizeMediaFileName } from "./msg/media-prep.js";
 import { assertRegularFile } from "./regular-file.js";
-import { checkLooseResult, unwrap } from "./result.js";
+import { checkLooseResult, unwrap, unwrapResult } from "./result.js";
 
 /** 群文件业务类型（deleteGroupFile/moveGroupFile/renameGroupFile 用，说明书参考）。 */
 const GROUP_FILE_BIZ_TYPE = 102;
@@ -209,28 +212,60 @@ export class RichMediaApi {
         return fileId;
     }
 
+    /**
+     * 通过 MsgService.sendMsg(ElementType.FILE) 将文件上传并提交入群根目录。
+     * QQNT 9.9.37-54395 实测：onlyUploadFile 不会落入群目录，而 sendMsg 携带
+     * fileMd5 / fileBizId=102 会触发 onRichMediaUploadComplete 并立即出现在群文件列表。
+     */
     private transferGroupFile(
         groupCode: string,
         filePath: string,
         fileName: string,
     ): Promise<string> {
         return this.withFileEvents(async () => {
-            const fileModelId = String(randomInt(1, 2 ** 48 - 1));
+            const msgService = requireKernelService(this.session.getMsgService(), "getMsgService", [
+                "sendMsg",
+            ]);
+            const [fileStat, fileMd5] = await Promise.all([
+                stat(filePath),
+                computeFileMd5(filePath),
+            ]);
+            const fileElem: SendMessageElement = {
+                elementType: ElementType.FILE,
+                elementId: "",
+                fileElement: {
+                    fileName,
+                    filePath,
+                    fileSize: String(fileStat.size),
+                    fileMd5,
+                    fileBizId: GROUP_FILE_BIZ_TYPE,
+                    picHeight: 0,
+                    picWidth: 0,
+                    picThumbPath: new Map(),
+                    file10MMd5: "",
+                    fileSha: "",
+                    fileSha3: "",
+                    subElementType: 0,
+                },
+            };
             const response = Promise.withResolvers<RichMediaUploadUpdate>();
             const off = this.events.on("Msg/onRichMediaUploadComplete", (update) => {
                 if (
-                    update.fileModelId === fileModelId &&
                     update.chatType === ChatType.GROUP &&
-                    update.peerUid === groupCode
+                    update.peerUid === groupCode &&
+                    matchesUploadedFile(update, fileName, filePath)
                 ) {
                     response.resolve(update);
                 }
             });
             try {
-                this.service.onlyUploadFile(
+                const raw = await msgService.sendMsg(
+                    "0",
                     { chatType: ChatType.GROUP, peerUid: groupCode, guildId: "" },
-                    [{ fileName, filePath, fileModelId }],
+                    [fileElem],
+                    new Map(),
                 );
+                unwrapResult("sendMsg", raw);
                 const update = await raceWithTimeout(
                     response.promise,
                     GROUP_FILE_UPLOAD_TIMEOUT,
@@ -331,7 +366,7 @@ export class RichMediaApi {
                     return info.url;
                 }
                 throw kernelError(
-                    `群文件 ${fileId} 无下载链接（url 字段缺失，待实机校准）`,
+                    `群文件 ${fileId} 无下载链接（QQNT 9.9.37-54395 原生群文件列表与 RichMediaService 未暴露直链 URL）`,
                     "NOT_FOUND",
                 );
             }
@@ -377,4 +412,29 @@ function uploadedFileId(update: RichMediaUploadUpdate): string {
         return fileId;
     }
     throw kernelError(`群文件上传失败: ${fileErrMsg || fileErrCode}`, "SEND_FAILED");
+}
+
+function matchesUploadedFile(
+    update: RichMediaUploadUpdate,
+    fileName: string,
+    filePath: string,
+): boolean {
+    const reportedName = update.commonFileInfo?.fileName;
+    if (reportedName !== undefined && reportedName !== "") {
+        return reportedName === fileName;
+    }
+    if (update.filePath !== undefined && update.filePath !== "") {
+        return update.filePath === filePath;
+    }
+    return true;
+}
+
+function computeFileMd5(filePath: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const hash = createHash("md5");
+        const stream = createReadStream(filePath);
+        stream.on("data", (chunk) => hash.update(chunk));
+        stream.on("error", reject);
+        stream.on("end", () => resolve(hash.digest("hex")));
+    });
 }
