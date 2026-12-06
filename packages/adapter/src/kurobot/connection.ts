@@ -20,9 +20,13 @@
 import { randomUUID } from "node:crypto";
 import { getOwnProp, isRecord } from "@napuketto/kernel";
 import {
+    type AdvancementBody,
+    advancementFrame,
+    type BanBody,
     type BindingsUpdatedBody,
+    banFrame,
     bindingsUpdatedFrame,
-    type CommandResultBody,
+    broadcastFrame,
     commandResultFrame,
     type DeathBody,
     deathFrame,
@@ -34,15 +38,25 @@ import {
     isProtocolVersionCompatible,
     type JoinBody,
     joinFrame,
+    type KickBody,
+    kickFrame,
     type LeaveBody,
     leaveFrame,
     type PongBody,
     pongFrame,
     type QueryResultBody,
     queryResultFrame,
+    type ServerStartBody,
+    type ServerStopBody,
+    type ServerSwitchBody,
     type StatusBody,
+    type SystemBroadcastBody,
+    serverStartFrame,
+    serverStopFrame,
+    serverSwitchFrame,
     statusFrame,
     WS_SUBPROTOCOL,
+    type WsCommandResultBody,
     wireFrameSchema,
 } from "./schema.js";
 
@@ -61,9 +75,16 @@ export type ServerEventMessage =
     | { type: "join"; body: JoinBody }
     | { type: "leave"; body: LeaveBody }
     | { type: "death"; body: DeathBody }
+    | { type: "advancement"; body: AdvancementBody }
+    | { type: "kick"; body: KickBody }
+    | { type: "ban"; body: BanBody }
+    | { type: "broadcast"; body: SystemBroadcastBody }
+    | { type: "server_switch"; body: ServerSwitchBody }
+    | { type: "server_start"; body: ServerStartBody }
+    | { type: "server_stop"; body: ServerStopBody }
     | { type: "status"; body: StatusBody }
     | { type: "bindings_updated"; body: BindingsUpdatedBody }
-    | { type: "command_result"; id: string; body: CommandResultBody }
+    | { type: "command_result"; id: string; body: WsCommandResultBody }
     | { type: "query_result"; id: string; body: QueryResultBody };
 
 /** 连接终止原因（onEnded 只在永久停止时触发一次；用户 stop() 不触发）。 */
@@ -156,6 +177,55 @@ const SERVER_FRAME_PARSERS = new Map<string, (json: unknown) => ServerEventMessa
         (json) => {
             const ok = deathFrame.safeParse(json);
             return ok.success ? { type: "death", body: ok.data.body } : null;
+        },
+    ],
+    [
+        "advancement",
+        (json) => {
+            const ok = advancementFrame.safeParse(json);
+            return ok.success ? { type: "advancement", body: ok.data.body } : null;
+        },
+    ],
+    [
+        "kick",
+        (json) => {
+            const ok = kickFrame.safeParse(json);
+            return ok.success ? { type: "kick", body: ok.data.body } : null;
+        },
+    ],
+    [
+        "ban",
+        (json) => {
+            const ok = banFrame.safeParse(json);
+            return ok.success ? { type: "ban", body: ok.data.body } : null;
+        },
+    ],
+    [
+        "broadcast",
+        (json) => {
+            const ok = broadcastFrame.safeParse(json);
+            return ok.success ? { type: "broadcast", body: ok.data.body } : null;
+        },
+    ],
+    [
+        "server_switch",
+        (json) => {
+            const ok = serverSwitchFrame.safeParse(json);
+            return ok.success ? { type: "server_switch", body: ok.data.body } : null;
+        },
+    ],
+    [
+        "server_start",
+        (json) => {
+            const ok = serverStartFrame.safeParse(json);
+            return ok.success ? { type: "server_start", body: ok.data.body } : null;
+        },
+    ],
+    [
+        "server_stop",
+        (json) => {
+            const ok = serverStopFrame.safeParse(json);
+            return ok.success ? { type: "server_stop", body: ok.data.body } : null;
         },
     ],
     [

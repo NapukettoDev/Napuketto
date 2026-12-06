@@ -10,6 +10,7 @@ import type { KurobotSession } from "../session.js";
 import {
     renderCommandResult,
     renderDeathText,
+    renderPunishmentText,
     renderTemplate,
     truncateForGroup,
 } from "../translate.js";
@@ -43,10 +44,14 @@ export class KurobotServerFrameHandler {
             case "chat":
                 this.sendToGroup(
                     msg.body.channel,
-                    renderTemplate(this.requireConfig().chatTemplate, {
-                        player: msg.body.playerName,
-                        content: msg.body.content,
-                    }),
+                    truncateForGroup(
+                        renderTemplate(this.requireConfig().chatTemplate, {
+                            player: msg.body.playerName,
+                            content: msg.body.content,
+                            serverId: msg.body.serverId,
+                            serverName: msg.body.serverName,
+                        }),
+                    ),
                 );
                 return;
             case "join":
@@ -55,7 +60,13 @@ export class KurobotServerFrameHandler {
                 const template = msg.type === "join" ? config.joinTemplate : config.leaveTemplate;
                 this.sendToGroup(
                     msg.body.channel,
-                    renderTemplate(template, { player: msg.body.playerName }),
+                    truncateForGroup(
+                        renderTemplate(template, {
+                            player: msg.body.playerName,
+                            serverId: msg.body.serverId,
+                            serverName: msg.body.serverName,
+                        }),
+                    ),
                 );
                 return;
             }
@@ -67,9 +78,71 @@ export class KurobotServerFrameHandler {
                             this.requireConfig().deathTemplate,
                             msg.body.player,
                             msg.body.message,
+                            { serverId: msg.body.serverId, serverName: msg.body.serverName },
                         ),
                     ),
                 );
+                return;
+            case "advancement":
+                this.sendToGroup(
+                    msg.body.channel,
+                    truncateForGroup(
+                        renderTemplate(this.requireConfig().advancementTemplate, {
+                            player: msg.body.playerName,
+                            title: msg.body.title,
+                            serverId: msg.body.serverId,
+                            serverName: msg.body.serverName,
+                        }),
+                    ),
+                );
+                return;
+            case "kick":
+            case "ban": {
+                const config = this.requireConfig();
+                const template = msg.type === "kick" ? config.kickTemplate : config.banTemplate;
+                this.sendToGroup(
+                    msg.body.channel,
+                    truncateForGroup(
+                        renderPunishmentText(template, msg.body.playerName, msg.body.reason, {
+                            operator: msg.body.operator,
+                            serverId: msg.body.serverId,
+                            serverName: msg.body.serverName,
+                        }),
+                    ),
+                );
+                return;
+            }
+            case "broadcast":
+                this.sendToGroup(
+                    msg.body.channel,
+                    truncateForGroup(
+                        renderTemplate(this.requireConfig().broadcastTemplate, {
+                            content: msg.body.content,
+                            source: msg.body.source,
+                            level: msg.body.level,
+                            serverId: msg.body.serverId,
+                            serverName: msg.body.serverName,
+                        }),
+                    ),
+                );
+                return;
+            case "server_switch":
+                this.sendToGroup(
+                    msg.body.channel,
+                    truncateForGroup(
+                        renderTemplate(this.requireConfig().serverSwitchTemplate, {
+                            player: msg.body.playerName,
+                            fromServer: msg.body.fromServer,
+                            toServer: msg.body.toServer,
+                            serverId: msg.body.serverId,
+                            serverName: msg.body.serverName,
+                        }),
+                    ),
+                );
+                return;
+            case "server_start":
+            case "server_stop":
+                this.handleServerLifecycle(msg.type, msg.body);
                 return;
             case "status":
                 this.session.applyStatus(msg.body); // 仅缓存不发群（防刷屏）
@@ -79,17 +152,50 @@ export class KurobotServerFrameHandler {
                 this.log?.info({ bindings: msg.body.channelBindings }, "kurobot: 绑定表已更新");
                 return;
             case "command_result": {
-                const channel = this.session.takeCommand(msg.id);
-                if (channel === undefined) {
+                const resolved = this.session.consumeCommandResult(msg.id, msg.body);
+                if (resolved.status === "missing") {
                     this.log?.warn({ id: msg.id }, "kurobot: command_result 无对应请求，丢弃");
                     return;
                 }
-                this.sendToGroup(channel, truncateForGroup(renderCommandResult(msg.body)));
+                if (resolved.status === "buffering") {
+                    this.log?.debug({ id: msg.id }, "kurobot: command_result 分片已缓冲");
+                    return;
+                }
+                this.sendToGroup(
+                    resolved.channel,
+                    truncateForGroup(renderCommandResult(resolved.body)),
+                );
                 return;
             }
             case "query_result":
                 this.session.applyQueryResult(msg.id, msg.body);
                 return;
+        }
+    }
+
+    /** 全服生命周期事件：记 info 日志；配置了非空模板时向所有已绑定群广播。 */
+    private handleServerLifecycle(
+        type: "server_start" | "server_stop",
+        body: { serverId?: string | undefined; serverName?: string | undefined },
+    ): void {
+        this.log?.info(
+            { type, serverId: body.serverId, serverName: body.serverName },
+            `kurobot: 收到服务器生命周期事件 ${type}`,
+        );
+        const config = this.requireConfig();
+        const template =
+            type === "server_start" ? config.serverStartTemplate : config.serverStopTemplate;
+        if (template === "") {
+            return;
+        }
+        const text = truncateForGroup(
+            renderTemplate(template, {
+                serverId: body.serverId,
+                serverName: body.serverName,
+            }),
+        );
+        for (const channel of this.session.getBindings()) {
+            this.sendToGroup(channel, text);
         }
     }
 

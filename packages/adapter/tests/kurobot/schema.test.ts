@@ -1,15 +1,12 @@
 /**
- * schema.test.ts：kurobridge-ws 镜像 schema golden 帧对表（任务书 KUROBOT-PROMPT 阶段 2）。
- *
- * ⚠️ 对表来源：KuroAdapter `bridge/protocol`（SSOT）master commit **b0809ef**
- * （协议 0.3.1，hello 可选 client）。下方 golden 字符串 = 各帧的线格式字面量
- * （与 KuroAdapter encodeFrame 输出逐字段一致），双向校验：
- * 镜像 schema 解析 golden → 扁平消息；扁平消息 encodeFrame → golden 原文。
- * `@kurobot/protocol` 发版后切换真依赖时，用例迁移为对真 schema 互验。
+ * schema.test.ts：kurobridge-ws 协议 schema 互验测试（基于 `@kuro-bridge/protocol`）。
  */
 import { describe, expect, it } from "vitest";
 import {
+    advancementFrame,
+    banFrame,
     bindingsUpdatedFrame,
+    broadcastFrame,
     commandFrame,
     commandResultFrame,
     deathFrame,
@@ -19,6 +16,7 @@ import {
     helloFrame,
     isProtocolVersionCompatible,
     joinFrame,
+    kickFrame,
     leaveFrame,
     PROTOCOL_NAME,
     PROTOCOL_VERSION,
@@ -27,6 +25,9 @@ import {
     pongFrame,
     queryFrame,
     queryResultFrame,
+    serverStartFrame,
+    serverStopFrame,
+    serverSwitchFrame,
     statusFrame,
     WS_SUBPROTOCOL,
     wireFrameSchema,
@@ -50,18 +51,18 @@ function expectGoldenRoundTrip(
     expect(encodeFrame(parsed.data as { type: string; body: unknown; id?: string })).toBe(golden);
 }
 
-describe("协议元信息（对表 b0809ef）", () => {
-    it("协议名 / 版本 0.3.1 / 子协议 kurobridge-ws.v1", () => {
+describe("协议元信息", () => {
+    it("协议名 / 版本 0.5.0 / 子协议 kurobridge-ws.v1", () => {
         expect(PROTOCOL_NAME).toBe("kurobridge-ws");
-        expect(PROTOCOL_VERSION).toBe("0.4.0");
+        expect(PROTOCOL_VERSION).toBe("0.5.0");
         expect(WS_SUBPROTOCOL).toBe("kurobridge-ws.v1");
     });
 
-    it("主版本相同即兼容（镜像 isProtocolVersionCompatible）", () => {
-        expect(isProtocolVersionCompatible("0.3.1", "0.3.0")).toBe(true);
-        expect(isProtocolVersionCompatible("0.2.0", "0.3.1")).toBe(true);
-        expect(isProtocolVersionCompatible("1.0.0", "0.3.1")).toBe(false);
-        expect(isProtocolVersionCompatible("bad", "0.3.1")).toBe(false);
+    it("主版本相同即兼容（isProtocolVersionCompatible）", () => {
+        expect(isProtocolVersionCompatible("0.5.0", "0.4.0")).toBe(true);
+        expect(isProtocolVersionCompatible("0.2.0", "0.5.0")).toBe(true);
+        expect(isProtocolVersionCompatible("1.0.0", "0.5.0")).toBe(false);
+        expect(isProtocolVersionCompatible("bad", "0.5.0")).toBe(false);
     });
 });
 
@@ -94,9 +95,15 @@ describe("golden 帧对表：Peer → Server", () => {
         expectGoldenRoundTrip(commandFrame, golden);
     });
 
-    it("query（kind: status | bindings）", () => {
-        const golden = `{"header":{"type":"query","id":"${UUID_A}"},"body":{"kind":"bindings"}}`;
-        expectGoldenRoundTrip(queryFrame, golden);
+    it("query（kind: status | bindings | players）", () => {
+        expectGoldenRoundTrip(
+            queryFrame,
+            `{"header":{"type":"query","id":"${UUID_A}"},"body":{"kind":"bindings"}}`,
+        );
+        expectGoldenRoundTrip(
+            queryFrame,
+            `{"header":{"type":"query","id":"${UUID_A}"},"body":{"kind":"players"}}`,
+        );
     });
 
     it("ping（应用层心跳，事件重置服务端空闲计时）", () => {
@@ -152,13 +159,48 @@ describe("golden 帧对表：Server → Peer", () => {
         expectGoldenRoundTrip(bindingsUpdatedFrame, golden);
     });
 
-    it("command_result（ok 带 output / error 分支）", () => {
+    it("command_result（单帧 ok/error 与流式分段回传）", () => {
         const goldenOk =
             `{"header":{"type":"command_result","id":"${UUID_B}"},"body":{"ok":true,` +
             `"output":["whitelist added","done"]}}`;
         expectGoldenRoundTrip(commandResultFrame, goldenOk);
+        const goldenChunk =
+            `{"header":{"type":"command_result","id":"${UUID_B}"},"body":{"ok":true,` +
+            `"output":["line1","line2"],"chunkIndex":0,"totalChunks":2,"isFinal":false}}`;
+        expectGoldenRoundTrip(commandResultFrame, goldenChunk);
         const goldenErr = `{"header":{"type":"command_result","id":"${UUID_B}"},"body":{"ok":false,"error":"permission denied"}}`;
         expectGoldenRoundTrip(commandResultFrame, goldenErr);
+    });
+
+    it("0.5.0 扩展出站事件与生命周期事件", () => {
+        expectGoldenRoundTrip(
+            advancementFrame,
+            '{"header":{"type":"advancement"},"body":{"channel":"808","playerName":"Steve","advancementKey":"minecraft:story/mine_diamond","title":"Diamonds!","frameType":"goal","serverName":"survival"}}',
+        );
+        expectGoldenRoundTrip(
+            kickFrame,
+            '{"header":{"type":"kick"},"body":{"channel":"808","playerName":"Alex","reason":"AFK","operator":"Admin"}}',
+        );
+        expectGoldenRoundTrip(
+            banFrame,
+            '{"header":{"type":"ban"},"body":{"channel":"808","playerName":"Griefer","reason":""}}',
+        );
+        expectGoldenRoundTrip(
+            broadcastFrame,
+            '{"header":{"type":"broadcast"},"body":{"channel":"808","content":"维护预告","source":"system","level":"warn"}}',
+        );
+        expectGoldenRoundTrip(
+            serverSwitchFrame,
+            '{"header":{"type":"server_switch"},"body":{"channel":"808","playerName":"Steve","fromServer":"lobby","toServer":"survival"}}',
+        );
+        expectGoldenRoundTrip(
+            serverStartFrame,
+            '{"header":{"type":"server_start"},"body":{"serverId":"mc-1","serverName":"survival","timestamp":1760000000000}}',
+        );
+        expectGoldenRoundTrip(
+            serverStopFrame,
+            '{"header":{"type":"server_stop"},"body":{"serverId":"mc-1"}}',
+        );
     });
 
     it("query_result（data 形状由 kind 决定）", () => {

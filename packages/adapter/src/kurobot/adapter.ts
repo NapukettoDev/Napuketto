@@ -108,13 +108,18 @@ export class NapukettoKurobotAdapter extends BaseProtocolAdapter<KurobotConfig> 
         return this.session.lastStatus;
     }
 
+    /** 最近一次缓存的在线玩家名列表（来自 status.players 或 query players；无数据时 null）。 */
+    getLastPlayers(): readonly string[] | null {
+        return this.session.lastPlayers;
+    }
+
     /** 连接是否已建立（hello_ack ok 后为 true）。 */
     isConnected(): boolean {
         return this.connection?.isEstablished() ?? false;
     }
 
-    /** 发起 query 请求（status/bindings）。MVP 未接 QQ 触发面——预留能力（见 design.md §8）。 */
-    query(kind: "status" | "bindings"): boolean {
+    /** 发起 query 请求（status / bindings / players）。 */
+    query(kind: "status" | "bindings" | "players"): boolean {
         const conn = this.connection;
         if (conn === null || !conn.isEstablished()) {
             return false;

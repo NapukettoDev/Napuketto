@@ -1,15 +1,13 @@
 /**
- * 消息映射纯函数（任务书 KUROBOT-PROMPT §1.2 QQ↔MC 映射；翻译层无副作用）
+ * 消息映射纯函数（QQ↔MC 映射；翻译层无副作用）。
  *
- * QQ → MC：canonical elements 富文本降级为单行文本（无法表达的类型静默跳过，
- * 对齐 OB11 收向「无法表达静默跳过」惯例）。
- * MC → QQ：渲染模板占位符替换（{player}/{content}/{message}，MVP 纯文本）+
- * 1500 字符截断。
+ * QQ → MC：canonical elements 富文本降级为单行文本（无法表达的类型静默跳过）。
+ * MC → QQ：渲染模板占位符替换 + 1500 字符截断。
  */
 import { type CanonicalElement, type RawMessage, toCanonicalElements } from "@napuketto/kernel";
-import type { CommandResultBody } from "./schema.js";
+import type { WsCommandResultBody } from "./schema.js";
 
-/** 发往 QQ 文本的总长上限（超出截断追加 …(截断)；任务书对 command_result 规定，统一套用）。 */
+/** 发往 QQ 文本的总长上限（超出截断追加 …(截断)）。 */
 export const MAX_GROUP_TEXT_LENGTH = 1500;
 
 /** 截断追加的省略标记。 */
@@ -78,28 +76,60 @@ export function degradeMessage(msg: RawMessage): string | null {
     return degradeElements(toCanonicalElements(msg));
 }
 
-/** 渲染模板变量（player 必有；content = 聊天内容；message = 死亡消息）。 */
+/** 渲染模板变量（各事件按需提供对应字段）。 */
 export interface TemplateVars {
-    player: string;
-    content?: string;
-    message?: string;
+    player?: string | undefined;
+    content?: string | undefined;
+    message?: string | undefined;
+    title?: string | undefined;
+    reason?: string | undefined;
+    operator?: string | undefined;
+    source?: string | undefined;
+    level?: string | undefined;
+    fromServer?: string | undefined;
+    toServer?: string | undefined;
+    serverId?: string | undefined;
+    serverName?: string | undefined;
 }
 
-/** 渲染模板：替换 {player}/{content}/{message} 占位符（未知占位符原样保留）。 */
+const PLACEHOLDER_PATTERN =
+    /\{(player|content|message|title|reason|operator|source|level|fromServer|toServer|serverId|serverName)\}/g;
+
+/** 渲染模板：替换已知占位符（未知占位符原样保留）。 */
 export function renderTemplate(template: string, vars: TemplateVars): string {
-    return template.replace(
-        /\{(player|content|message)\}/g,
-        (_, key: keyof TemplateVars) => vars[key] ?? "",
-    );
+    return template.replace(PLACEHOLDER_PATTERN, (_, key: keyof TemplateVars) => vars[key] ?? "");
 }
 
 /** death 事件 → 群文本（message 空串时以「死亡了」代入：Bukkit deathMessage null 兜底）。 */
-export function renderDeathText(template: string, player: string, message: string): string {
-    return renderTemplate(template, { player, message: message === "" ? "死亡了" : message });
+export function renderDeathText(
+    template: string,
+    player: string,
+    message: string,
+    extra?: Pick<TemplateVars, "serverId" | "serverName">,
+): string {
+    return renderTemplate(template, {
+        player,
+        message: message === "" ? "死亡了" : message,
+        ...extra,
+    });
+}
+
+/** kick / ban 事件 → 群文本（reason 空串时以「无原因」代入）。 */
+export function renderPunishmentText(
+    template: string,
+    player: string,
+    reason: string,
+    extra?: Pick<TemplateVars, "operator" | "serverId" | "serverName">,
+): string {
+    return renderTemplate(template, {
+        player,
+        reason: reason === "" ? "无原因" : reason,
+        ...extra,
+    });
 }
 
 /** command_result body → 群文本（ok 合并 output；error → 命令失败：{error}）。 */
-export function renderCommandResult(body: CommandResultBody): string {
+export function renderCommandResult(body: WsCommandResultBody): string {
     if (!body.ok) {
         return `命令失败：${body.error}`;
     }

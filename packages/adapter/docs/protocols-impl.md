@@ -33,7 +33,7 @@ OneBot 11 和 Satori 的传输用例在回环地址请求系统分配端口，�
 用户规格见 [kurobot.md](../../../docs/protocols/kurobot.md)；源码在 `src/kurobot/`。
 
 - **独立连接（`KurobotConnection`）**：使用 Node 内置 `WebSocket`（不复用 `network.WsClient`，ADR-021），实现 `kurobridge-ws.v1` 子协议握手、每次 open 重发 `hello`、15s 应用层 ping 与 close-code（`1002`/`1008` 或 `hello_ack ok:false` 永久停止，其余 1s–60s 退避）重连。只向服务端发送 token，本地不新增校验路径。
-- **会话与 pending 映射**：命令与查询分别最多保留 256 个待回执请求（60s 失效，满表淘汰最早项），收到 `command_result` 按 UUID 找回群号渲染回群（超过 1500 UTF-16 码元截断）。纯出向协议不建 `EventBroadcaster`，收向订阅共用 `subscribeRawMessages`。
+- **会话与 pending 映射**：命令与查询分别最多保留 256 个待回执请求（60s 失效，满表淘汰最早项），收到 `command_result` 按 UUID 找回群号渲染回群（支持 `chunkIndex` / `totalChunks` / `isFinal` 分段缓冲至末片合并；超过 1500 UTF-16 码元截断）。纯出向协议不建 `EventBroadcaster`，收向订阅共用 `subscribeRawMessages`。协议 schema 直接依赖 `@kuro-bridge/protocol`。
 
 ## Milky 单端口传输
 

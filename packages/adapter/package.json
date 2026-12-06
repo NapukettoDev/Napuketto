@@ -82,6 +82,7 @@
         "dev": "tsdown --watch"
     },
     "dependencies": {
+        "@kuro-bridge/protocol": "^0.5.0",
         "@napuketto/kernel": "workspace:*",
         "@napuketto/media": "workspace:*",
         "@napuketto/network": "workspace:*",
