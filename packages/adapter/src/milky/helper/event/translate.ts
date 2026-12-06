@@ -12,14 +12,14 @@ import {
     type RawMessage,
     toCanonicalElements,
 } from "@napuketto/kernel";
-import { toUnixSeconds } from "../../../internal/domain/raw-message.js";
+import { senderNickname, toUnixSeconds } from "../../../internal/domain/raw-message.js";
+import { firstNonEmptyString } from "../../../internal/domain/text.js";
 import type {
     GroupEntity,
     GroupFileUploadData,
     GroupMemberEntity,
     IncomingMessage,
     IncomingSegment,
-    MessageRecallData,
     MilkyEvent,
 } from "../../types.js";
 import { toFriendEntity, toGroupEntity, toGroupMemberEntity } from "../message/entities.js";
@@ -100,7 +100,7 @@ export function toMessageReceiveEvent(
                 toFriendEntity(
                     undefined,
                     msg.peerUin !== "" ? msg.peerUin : msg.senderUin,
-                    msg.peerName,
+                    firstNonEmptyString(msg.peerName, senderNickname(msg)) ?? "",
                 ),
         };
     } else {
@@ -122,32 +122,7 @@ export function toMessageReceiveEvent(
     };
 }
 
-/** 撤回 grayTip → message_recall 事件（非撤回 grayTip 返回 null）。 */
-export function toMessageRecallEvent(
-    msg: RawMessage,
-    ctx: { selfUin: string; uidToUin?: Map<string, string> },
-): MilkyEvent<MessageRecallData> | null {
-    const gray = msg.elements.find((el) => el.grayTipElement != null)?.grayTipElement;
-    const revoke = gray?.revokeElement;
-    if (revoke == null) {
-        return null;
-    }
-    const scene = chatTypeToScene(msg.chatType);
-    const operatorUin = ctx.uidToUin?.get(revoke.operatorUid) ?? revoke.operatorUid;
-    return {
-        time: toUnixSeconds(msg.msgTime),
-        self_id: Number(ctx.selfUin),
-        event_type: "message_recall",
-        data: {
-            message_scene: scene,
-            peer_id: peerIdOf(msg, scene),
-            message_seq: Number(msg.msgSeq),
-            sender_id: Number(msg.senderUin),
-            operator_id: Number(operatorUin) || 0,
-            display_suffix: revoke.wording ?? "",
-        },
-    };
-}
+export { toMessageRecallEvent } from "./recall.js";
 
 /** 群文件上传事件（群场景文件消息 → group_file_upload，替代 message_receive）。 */
 export function toGroupFileUploadEvent(

@@ -91,6 +91,7 @@ export class MilkyInboundMessage {
             ctx.replyMeta = meta;
         }
         await this.deps.enrich.fillGroupEntities(msg, ctx);
+        await this.deps.enrich.fillFriendEntity(msg, ctx);
         const forward = this.findForward(msg);
         if (forward != null) {
             ctx.forwardSegments = [

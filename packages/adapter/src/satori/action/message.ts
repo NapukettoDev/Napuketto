@@ -127,6 +127,7 @@ export function createMessageActions(deps: MessageActionDeps): SatoriActionHandl
                         await toSatoriMessage(msg, {
                             selfUin: deps.selfUin,
                             uidToUin: (uids) => deps.uidToUin(uids),
+                            publishLocalAsset: deps.publishLocalAsset,
                         }),
                     );
                 }

@@ -81,9 +81,12 @@ export interface HttpRouteContext {
 /**
  * 流式/原始响应注入点（协议无关，SSE 等无 JSON body 的端点用）。
  * 返回 Response 即短路（跳过 JSON 解析与常规分发）；返回 undefined 继续
- * 常规流程（JSON 解析 → onPathRequest/onRequest）。同步判定，不做异步。
+ * 常规流程（JSON 解析 → onPathRequest/onRequest）。支持同步或异步判定。
  */
-export type RawRequestHook = (ctx: HttpRouteContext, req: RequestContext) => Response | undefined;
+export type RawRequestHook = (
+    ctx: HttpRouteContext,
+    req: RequestContext,
+) => Response | undefined | Promise<Response | undefined>;
 
 /**
  * 同端口 WS 升级注入点。

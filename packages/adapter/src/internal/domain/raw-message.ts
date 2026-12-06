@@ -12,6 +12,7 @@
 import type { MsgEventChannel, RawMessage } from "@napuketto/kernel";
 import { hasNumberProp, hasStringProp, isRecord } from "@napuketto/kernel";
 import type { AdapterLoggerLike } from "../infra/log.js";
+import { findRevokeElement } from "./gray-tip.js";
 import { startupBaselineSec } from "./startup-cutoff.js";
 import { firstNonEmptyString } from "./text.js";
 
@@ -54,6 +55,59 @@ export function forEachRawMessage(msgs: unknown, handler: (msg: RawMessage) => v
 export interface SubscribeRawMessagesOptions {
     /** 日志出口（缺省静默）：拦截条数按 debug 留痕。 */
     logger?: AdapterLoggerLike | undefined;
+    /**
+     * 是否同时订阅 `Msg/onMsgInfoListUpdate` 中的撤回 grayTip（默认 false）。
+     * 仅放行含 `revokeElement` 且通过启动时间基准的更新；普通发送状态更新直接丢弃，
+     * 并与 `Msg/onRecvMsg` 共享有界去重表避免同一撤回重复广播。
+     */
+    includeRevokeUpdates?: boolean | undefined;
+}
+
+/** 撤回消息跨通道去重表的最大键容量（每条撤回最多占 id + seq 两键）。 */
+const MAX_REVOKE_DEDUP_KEYS = 512;
+
+function revokeDedupKeys(msg: RawMessage): string[] {
+    const keys: string[] = [];
+    if (msg.msgId !== "") {
+        keys.push(JSON.stringify(["id", msg.chatType, msg.peerUid, msg.msgId]));
+    }
+    if (typeof msg.msgSeq === "string" && msg.msgSeq !== "" && msg.msgSeq !== "0") {
+        keys.push(JSON.stringify(["seq", msg.chatType, msg.peerUid, msg.msgSeq]));
+    }
+    return keys;
+}
+
+/**
+ * 撤回消息有界 FIFO 去重集。
+ *
+ * QQNT 同一撤回可能同时经 `Msg/onRecvMsg` 与 `Msg/onMsgInfoListUpdate` 到达，
+ * 且两通道的 `msgId` 或 `msgSeq` 可能仅有一侧齐备或一致；同时以非空 `msgId`
+ * 与非零 `msgSeq` 建键，命中任一键即判重，超上限按插入序淘汰最早键。
+ */
+class RevokeDedupSet {
+    private readonly seen = new Set<string>();
+
+    markAndCheckDuplicate(msg: RawMessage): boolean {
+        const keys = revokeDedupKeys(msg);
+        if (keys.length === 0) {
+            return false;
+        }
+        for (const key of keys) {
+            if (this.seen.has(key)) {
+                return true;
+            }
+        }
+        for (const key of keys) {
+            if (this.seen.size >= MAX_REVOKE_DEDUP_KEYS) {
+                const oldest = this.seen.values().next().value;
+                if (oldest !== undefined) {
+                    this.seen.delete(oldest);
+                }
+            }
+            this.seen.add(key);
+        }
+        return false;
+    }
 }
 
 /**
@@ -69,14 +123,30 @@ export function subscribeRawMessages(
     options: SubscribeRawMessagesOptions = {},
 ): () => void {
     const minMsgTimeSec = startupBaselineSec();
-    return channel.on("Msg/onRecvMsg", (msgs) => {
+    const includeRevokeUpdates = options.includeRevokeUpdates === true;
+    const revokeDedup = includeRevokeUpdates ? new RevokeDedupSet() : undefined;
+
+    const handleLive = (msg: RawMessage): boolean => {
+        if (!isLiveMessage(msg, minMsgTimeSec)) {
+            return false;
+        }
+        if (
+            revokeDedup !== undefined &&
+            findRevokeElement(msg) !== undefined &&
+            revokeDedup.markAndCheckDuplicate(msg)
+        ) {
+            return true;
+        }
+        handler(msg);
+        return true;
+    };
+
+    const offRecv = channel.on("Msg/onRecvMsg", (msgs) => {
         let skipped = 0;
         forEachRawMessage(msgs, (msg) => {
-            if (!isLiveMessage(msg, minMsgTimeSec)) {
+            if (!handleLive(msg)) {
                 skipped++;
-                return;
             }
-            handler(msg);
         });
         if (skipped > 0) {
             options.logger?.debug(
@@ -85,6 +155,33 @@ export function subscribeRawMessages(
             );
         }
     });
+
+    if (!includeRevokeUpdates) {
+        return offRecv;
+    }
+
+    const offUpdate = channel.on("Msg/onMsgInfoListUpdate", (msgs) => {
+        let skipped = 0;
+        forEachRawMessage(msgs, (msg) => {
+            if (findRevokeElement(msg) === undefined) {
+                return;
+            }
+            if (!handleLive(msg)) {
+                skipped++;
+            }
+        });
+        if (skipped > 0) {
+            options.logger?.debug(
+                { skipped, minMsgTimeSec },
+                "adapter: 启动前历史撤回通知已拦截（不计入收链路）",
+            );
+        }
+    });
+
+    return () => {
+        offRecv();
+        offUpdate();
+    };
 }
 
 /** 毫秒阈值：1e12 秒 ≈ 公元 33658 年，真实毫秒时间戳必然大于它。 */

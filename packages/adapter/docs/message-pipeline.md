@@ -35,5 +35,5 @@ OB11 接收方向优先使用原生数字 UIN 或 UID 反查结果。无法还�
 
 - **`uid-uin.ts`**：`toUin`/`toUinString`/`numericUin`、带 `self.uin ↔ self.uid` 快捷路径的批量转换 `resolveUinToUidBatch`/`resolveUidToUinBatch`、`collectGroupNotifyUids`，以及 `resolveUidToUinWithFallback`（批量 `uidToUin` 后对未命中前 `MAX_PROFILE_LOOKUPS` 条调资料兜底，OB11/Milky 共用）。
 - **`group-member.ts`**：`resolveGroupMemberByUin`（自身快捷路径 → `uinToUid` 查缓存/API → 回退成员列表精确匹配，OB11/Milky/Satori 共用）。
-- **`raw-message.ts` / `text.ts` / `gray-tip.ts`**：数组规范化与 `toUnixSeconds`（Windows 毫秒 / Linux 秒归一）、NT 原生字段空串与省略择一取值、`hasGrayTip`/`findRevokeElement`。
+- **`raw-message.ts` / `text.ts` / `gray-tip.ts`**：数组规范化与 `toUnixSeconds`（Windows 毫秒 / Linux 秒归一）、`subscribeRawMessages`（支持 `includeRevokeUpdates` 订阅 `Msg/onMsgInfoListUpdate` 中含 `revokeElement` 的撤回更新并按会话+`msgId`/`msgSeq` 有界去重，过滤普通 `sendStatus` 更新）、NT 原生字段空串与省略择一取值、`hasGrayTip`/`findRevokeElement`/`parseJsonGrayTipNudge`（`busiId="1061"` 戳一戳结构解析与 UID 收集）。
 - **`startup-cutoff.ts` / `buddy-req.ts`**：`STARTUP_GRACE_SEC`（5s）与 `startupBaselineSec`（四协议共用拦截重连历史消息）；`processInboundBuddyReqs` 与 `BuddyReqDedup`（好友申请过滤去重）。

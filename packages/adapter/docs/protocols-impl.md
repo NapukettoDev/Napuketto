@@ -23,7 +23,7 @@ OneBot 11 和 Satori 的传输用例在回环地址请求系统分配端口，�
 - **带内 WS 鉴权（`SatoriEventHub`）**：Satori 握手期无凭据，hub 接管 `wsServers` 的 `send`/`open`/`close`，仅向完成 `IDENTIFY` 且 `tokenEquals` 匹配的连接推送 `EVENT`（10s 未认证或失败关闭 `4004`，空 token 视为直接认证）。已认证连接使用 `sendWsText` 发送，超限终止该连接不重放；非登录事件 `login.sn` 固定 `0`。
 - **频道归属**：事件和群缓存提供已知频道类型。群详情异常时可用群列表或已知好友确认归属，未知频道返回错误并保留后续重试机会。群名可由群列表补齐。
 - **分页与游标**：`message.list` 沿已接线方向读取较早消息，排除锚点，默认 50 条、上限 100 条；仅当存在下一条不同消息时才返回 `prev` / `next`；不支持的方向返回参数错误。
-- **表态与媒体**：`reaction.create` / `reaction.delete` 委托 `MsgApi.setMsgEmojiLikeById` 精确查询 `msgSeq` 并写入表态（删除仅支持自己的表态）。
+- **表态与媒体**：`reaction.create` / `reaction.delete` 委托 `MsgApi.setMsgEmojiLikeById` 精确查询 `msgSeq` 并写入表态（删除仅支持自己的表态）。挂载 `mediaProxy` 时，`HttpServer.onRawRequest` 承接鉴权后的 `GET /v1/proxy/*`（复用 `internal:qq/<账号>/_tmp/<条目>/<文件>` 校验与 `leaseInternalMedia` 租约打开只读流，按魔数/扩展名返回 `Content-Type`），且 `READY` 与 `POST /v1/meta` 声明 `proxy_urls: ["internal:"]`。
 
 ## KuroBot 自建连接层
 
@@ -37,6 +37,6 @@ OneBot 11 和 Satori 的传输用例在回环地址请求系统分配端口，�
 用户规格见 [milky.md](../../../docs/protocols/milky.md)；源码在 `src/milky/`。
 
 - **单端口复用与优雅关停**：`HttpServer` 通过 `onRawRequest` 承接 `GET /event` SSE，通过 `onUpgrade` 承接同端口 WS 升级（非 `/event` 或禁用 WS 返回 `404`，鉴权失败 `401`，非法目标 `400`）。关停时先注销广播、取消 Webhook 并结束 `MilkyEventHub` 的 SSE/WS，再关闭 `HttpServer`（并发 `close` 去重幂等）。
-- **群查询和消息历史**：群详情和成员列表的 `no_cache` 走即时查询并回填群缓存。历史请求继续读取原生短页，使用下一条未返回消息作为游标。群消息优先读取群详情，详情不可用时使用群列表中已有的名称和人数。
+- **群查询和消息历史**：群详情和成员列表的 `no_cache` 走即时查询并回填群缓存。历史请求继续读取原生短页，跳过 `hasGrayTip` 灰条占位消息并继续推进游标，使用下一条未返回有效消息作为 `next_message_seq`。群消息优先读取群详情，详情不可用时使用群列表中已有的名称和人数；私聊 `message_receive` 经 `MilkyEnrichment.fillFriendEntity` 缓存回填好友实体（失败退回 `peerName` / `senderNickname`）。
 - **版本和错误响应**：`get_impl_info` 默认使用 adapter 包的构建版本，装配时可显式指定。未知 API 返回 HTTP 404 与 Milky JSON 错误信封。
 - **索引与空转**：接收链路维护双向 `seq ↔ msgId` 索引（FIFO 4096，未命中扫近段历史 60 条）与转发索引 `resId → 位置`。`enabled = false` 时完全空转，热更新停止后按新配置重建；WebHook 按配置序号记录失败，不打凭据与正文。

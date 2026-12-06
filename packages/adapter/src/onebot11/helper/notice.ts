@@ -33,7 +33,11 @@ import type { MessageUnique } from "./message-unique.js";
 
 export { collectGrayTipUids, hasGrayTip } from "../../internal/domain/gray-tip.js";
 
-import { firstUntranslatedGrayTip } from "../../internal/domain/gray-tip.js";
+import {
+    firstUntranslatedGrayTip,
+    type JsonGrayTipNudge,
+    parseJsonGrayTipNudge,
+} from "../../internal/domain/gray-tip.js";
 
 import type {
     OB11Event,
@@ -162,6 +166,24 @@ function toPoke(
         user_id: toUin(msg.senderUid, ctx),
         target_id: toUin(aioOp?.peerUid ?? "", ctx),
         ...(tempSource !== null && tempSource > 0 ? { temp_source: tempSource } : {}),
+    };
+}
+
+/** 戳一戳（notify.poke，jsonGrayTipElement busiId="1061"）。 */
+function toJsonPoke(
+    msg: RawMessage,
+    nudge: JsonGrayTipNudge,
+    ctx: NoticeTranslateContext,
+): OB11NotifyNoticeEvent {
+    return {
+        time: toUnixSeconds(msg.msgTime),
+        self_id: Number(ctx.selfUin),
+        post_type: "notice",
+        notice_type: "notify",
+        sub_type: "poke",
+        group_id: msg.chatType === ChatType.GROUP ? Number(msg.peerUid) : 0,
+        user_id: toUin(nudge.actorUid, ctx) || (numericUin(msg.senderUin ?? null) ?? 0),
+        target_id: toUin(nudge.targetUid, ctx),
     };
 }
 
@@ -357,7 +379,7 @@ function translateGrayTip(
     ctx: NoticeTranslateContext,
 ): OB11Event | null {
     const subType = g.subElementType;
-    if (subType === GrayTipSubType.REVOKE) {
+    if (subType === GrayTipSubType.REVOKE || g.revokeElement != null) {
         return toRecall(msg, g, ctx);
     }
     if (subType === GrayTipSubType.GROUP) {
@@ -367,6 +389,10 @@ function translateGrayTip(
         // poke（aioOp）：subElementType 归属未实证（BUDDY_NOTIFY/GROUP_NOTIFY 载荷），
         // 以元素存在性识别；始终打 raw 日志（toPoke 内）
         return toPoke(msg, g, ctx);
+    }
+    const nudge = parseJsonGrayTipNudge(g);
+    if (nudge !== undefined) {
+        return toJsonPoke(msg, nudge, ctx);
     }
     // 未知/未翻译子类型：raw 日志（JSON/BUDDY/ESSENCE/GROUP_NOTIFY/FILE 等——
     // friend_add/lucky_notify/honor/essence 等翻译的数据源校准入口）

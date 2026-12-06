@@ -6,6 +6,7 @@
 import type { GroupMember, Peer, RawMessage } from "@napuketto/kernel";
 import { ChatType, errorMessage, kernelError, toCanonicalElements } from "@napuketto/kernel";
 import { z } from "zod";
+import { hasGrayTip } from "../../internal/domain/gray-tip.js";
 import { toUnixSeconds } from "../../internal/domain/raw-message.js";
 import type { MilkyApi } from "../api.js";
 import { type ReceiveTranslateContext, toMessageReceiveEvent } from "../helper/event/translate.js";
@@ -186,7 +187,7 @@ async function resolveAnchor(
     return msgId;
 }
 
-/** 原生可返回短页，也可把游标消息放进响应。 */
+/** 原生可返回短页，也可把游标消息放进响应；跳过 grayTip 占位避免 seq 重复游标。 */
 async function fetchHistoryPage(
     api: MilkyApi,
     peer: Peer,
@@ -194,33 +195,43 @@ async function fetchHistoryPage(
     count: number,
 ): Promise<RawMessage[]> {
     const messages = new Map<string, RawMessage>();
+    const seen = new Set<string>();
     let cursor = start;
     while (messages.size < count) {
-        const previousSize = messages.size;
-        const remaining = count - previousSize;
+        const remaining = count - messages.size;
         const raw = await api.msgApi.fetchMessages(peer, {
             count: Math.min(remaining + (cursor === undefined ? 0 : 1), HISTORY_MAX_LIMIT),
             ...(cursor === undefined ? {} : { msgId: cursor }),
         });
         if (
             start !== undefined &&
+            cursor === start &&
             messages.size === 0 &&
             !raw.some(({ msgId }) => msgId === start)
         ) {
             const [anchor] = await api.msgApi.fetchMsgsByMsgId(peer, [start]);
             if (anchor?.msgId === start) {
-                messages.set(start, anchor);
+                seen.add(start);
+                if (!hasGrayTip(anchor)) {
+                    messages.set(start, anchor);
+                }
             }
         }
         const anchor = raw.findIndex(({ msgId }) => msgId === cursor);
         const offset = cursor === start && messages.size === 0 ? 0 : 1;
+        let advanced = false;
         for (const msg of raw.slice(Math.max(0, anchor + offset))) {
-            if (msg.msgId !== "" && !messages.has(msg.msgId)) {
+            if (msg.msgId === "" || seen.has(msg.msgId)) {
+                continue;
+            }
+            seen.add(msg.msgId);
+            cursor = msg.msgId;
+            advanced = true;
+            if (!hasGrayTip(msg)) {
                 messages.set(msg.msgId, msg);
-                cursor = msg.msgId;
             }
         }
-        if (messages.size === previousSize) {
+        if (!advanced) {
             break;
         }
     }

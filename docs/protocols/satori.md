@@ -27,6 +27,9 @@ port = 5501
 
 - **HTTP RPC**：`POST /v1/{resource}.{method}`，如 `/v1/message.create`。其他方法 405，
   非 `/v1/` 或未知动作 404，平台支持但未实现 501，鉴权失败 401。
+- **元信息与媒体代理**：
+  - `POST /v1/meta`：返回 `{ logins, proxy_urls }`（装配媒体代理时 `proxy_urls` 为 `["internal:"]`，否则 `[]`）。
+  - `GET /v1/proxy/*`：代理读取 `internal:qq/<account>/_tmp/<entry>/<file>` 临时媒体（支持原始或 URL 编码路径），校验当前账号归属并经缓存租约流式返回；非 `GET` 返回 405，路径/格式非法 400，跨账号/平台 403，过期或不存在 404。
 - **WS 事件**：路径固定 `/v1/events`；客户端 `IDENTIFY`（`body.token` 可选）→ 服务端
   `READY`（`logins` / `proxy_urls`）→ `PING`/`PONG` → 服务端推送 `EVENT`。
 - 鉴权：配了 token 时，只有完成 `IDENTIFY` 且 token 匹配的连接才会收到 `EVENT`；
@@ -102,7 +105,7 @@ audio 非 silk 转码，video 非 mp4 用 ffmpeg 归一化（失败原样透传�
 
 ## 已知限制
 
-- 会话恢复（`sn`）未实现；`/v1/meta` 不可达（路径解析要求 `resource.method`）。
+- 会话恢复（`sn`）未实现。
 - `message.list` 支持 `before`。省略 `next` 或传 `null` 从最新处开始，返回的消息不含锚点。
   `order` 只改变页内顺序。继续读取更早消息时，原样回传 `next`。末页省略 `next` 和 `prev`。
   适配器每页默认 50 条，上限 100 条。当前 `after` 和 `around` 返回 HTTP 400。

@@ -51,6 +51,7 @@ export class Ob11EventPipeline {
         this.unsubscribes.push(
             subscribeRawMessages(msgChannel, (msg) => this.message.handleRawMessage(msg), {
                 logger: this.deps.logger,
+                includeRevokeUpdates: true,
             }),
             msgChannel.on("Msg/onRecvOfflineFileMsg", (a) => this.fileNotice.offlineFile(a)),
             msgChannel.on("Msg/onRecvSysMsg", (a) => this.sysMsg.handleRawArg(a)),

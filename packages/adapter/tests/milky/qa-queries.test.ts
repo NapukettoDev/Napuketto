@@ -231,3 +231,127 @@ it("群详情不可用时，用群列表填充历史消息的群名和人数", a
         groupCache?.dispose();
     }
 });
+
+it.each([true, false])(
+    "get_history_messages(friend) 跳过 grayTip 占位消息且不产生重复 next_message_seq 边界（原生含游标：%s）",
+    async (includeAnchor) => {
+        const friendUid = "u_friend_30001";
+        const friendUin = "30001";
+        const c2cNormal = (seq: number, text: string): RawMessage => ({
+            chatType: ChatType.C2C,
+            msgId: `c2c-${seq}`,
+            msgSeq: String(seq),
+            msgTime: "1760000000",
+            msgType: 2,
+            peerUid: friendUid,
+            peerUin: friendUin,
+            peerName: "好友A",
+            senderUid: friendUid,
+            senderUin: friendUin,
+            sendNickName: "好友A",
+            elements: [{ elementType: 1, textElement: { content: text } }],
+        });
+        const c2cGrayTip = (id: string, seq: number): RawMessage => ({
+            chatType: ChatType.C2C,
+            msgId: id,
+            msgSeq: String(seq),
+            msgTime: "1760000000",
+            msgType: 5,
+            peerUid: friendUid,
+            peerUin: friendUin,
+            peerName: "好友A",
+            senderUid: "",
+            senderUin: "0",
+            sendNickName: "",
+            elements: [{ elementType: 8, grayTipElement: { subElementType: 1 } }],
+        });
+        const c2cHistory: RawMessage[] = [
+            c2cNormal(10, "msg 10"),
+            c2cGrayTip("c2c-10-gray", 10),
+            c2cGrayTip("c2c-9-gray-a", 9),
+            c2cGrayTip("c2c-9-gray-b", 9),
+            c2cNormal(8, "msg 8"),
+            c2cNormal(7, "msg 7"),
+        ];
+        const session = stub<NodeIQQNTWrapperSession>({
+            getGroupService: () =>
+                stub<NodeIKernelGroupService>({
+                    getGroupList: async () => ({ result: 0, errMsg: "" }),
+                    getGroupDetailInfo: async () => ({ result: 1, errMsg: "unused" }),
+                    getAllMemberList: async () => ({
+                        errCode: 0,
+                        errMsg: "",
+                        result: { ids: [], finish: true, hasRobot: false, infos: new Map() },
+                    }),
+                    getUidByUins: async () => ({
+                        errCode: 0,
+                        errMsg: "",
+                        uids: new Map([[friendUin, friendUid]]),
+                    }),
+                }),
+            getMsgService: () =>
+                stub<NodeIKernelMsgService>({
+                    sendMsg: async () => ({ result: 0, errMsg: "" }),
+                    recallMsg: async () => ({ result: 0, errMsg: "" }),
+                    getMsgs: async (peer, anchor, count) => {
+                        if (peer.chatType !== ChatType.C2C || peer.peerUid !== friendUid) {
+                            return { result: 0, errMsg: "", msgList: [] };
+                        }
+                        const index = c2cHistory.findIndex(({ msgId }) => msgId === anchor);
+                        const start = anchor === "" ? 0 : index + (includeAnchor ? 0 : 1);
+                        // 故意每次最多返回 2 条，强制中间页出现纯 grayTip 页
+                        return {
+                            result: 0,
+                            errMsg: "",
+                            msgList: c2cHistory.slice(start, start + Math.min(count, 2)),
+                        };
+                    },
+                    getMsgsByMsgId: async (_, ids) => ({
+                        result: 0,
+                        errMsg: "",
+                        msgList: c2cHistory.filter(({ msgId }) => ids.includes(msgId)),
+                    }),
+                }),
+        });
+        const api = new MilkyApi(
+            stub<MilkyApiOptions>({
+                msgApi: new MsgApi(session),
+                groupApi: new GroupApi(session),
+                self: { uin: "20001", nickname: "机器人" },
+            }),
+            new MessageSeqIndex(),
+        );
+        const action = createMilkyActionRegistry({ api }).get("get_history_messages");
+        if (action === undefined) throw new Error("缺少动作 get_history_messages");
+
+        const first = await action.handle({
+            message_scene: "friend",
+            peer_id: Number(friendUin),
+            limit: 1,
+        });
+        expect(first).toMatchObject({
+            status: "ok",
+            data: {
+                messages: [{ message_seq: 10, sender_id: Number(friendUin) }],
+                next_message_seq: 8,
+            },
+        });
+
+        const second = await action.handle({
+            message_scene: "friend",
+            peer_id: Number(friendUin),
+            start_message_seq: 8,
+            limit: 5,
+        });
+        expect(second).toMatchObject({
+            status: "ok",
+            data: {
+                messages: [
+                    { message_seq: 7, sender_id: Number(friendUin) },
+                    { message_seq: 8, sender_id: Number(friendUin) },
+                ],
+                next_message_seq: null,
+            },
+        });
+    },
+);

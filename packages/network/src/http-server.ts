@@ -19,6 +19,7 @@ import {
     DEFAULT_MAX_BODY_BYTES,
     type HttpRouteContext,
     type HttpServerOptions,
+    type RawRequestHook,
     type RequestContext,
     type Respond,
     type TransportAdapter,
@@ -81,11 +82,11 @@ export class HttpServer implements TransportAdapter {
      */
     onPathRequest?: (ctx: HttpRouteContext, req: unknown, respond: Respond) => void;
     /**
-     * 流式/原始响应注入点（协议无关扩展，SSE 等用）：authorize 之后、JSON 解析
+     * 流式/原始响应注入点（协议无关，SSE 等用）：authorize 之后、JSON 解析
      * 之前调用；返回 Response 即短路（整请求由协议层构造），undefined 继续
-     * 常规流程。同步判定。
+     * 常规流程。支持同步或异步判定。
      */
-    onRawRequest?: (ctx: HttpRouteContext, req: RequestContext) => Response | undefined;
+    onRawRequest?: RawRequestHook;
     /**
      * 同端口 WS 升级注入点（协议无关扩展，Milky /event 等用）：
      * open() 时挂到原生 server 的 upgrade 事件；不设置则升级请求按 Node 默认
@@ -135,7 +136,7 @@ export class HttpServer implements TransportAdapter {
 
         // 流式响应短路（SSE 等无 JSON body 的端点）：协议层返回即整请求完成
         if (this.onRawRequest !== undefined) {
-            const raw = this.onRawRequest({ path: c.req.path, method: c.req.method }, reqCtx);
+            const raw = await this.onRawRequest({ path: c.req.path, method: c.req.method }, reqCtx);
             if (raw !== undefined) {
                 return raw;
             }

@@ -10,9 +10,16 @@
  *
  * 收方向 ID 空间：uid → uin 批量转换（deps.uidToUin，与消息翻译同依赖）。
  */
-import { ChatType, GrayTipSubType, type RawMessage, TipGroupElementType } from "@napuketto/kernel";
+import {
+    ChatType,
+    type GrayTipElement,
+    GrayTipSubType,
+    type RawMessage,
+    TipGroupElementType,
+} from "@napuketto/kernel";
 import { collectGrayTipUids } from "../../internal/domain/gray-tip.js";
 import { toUnixSeconds } from "../../internal/domain/raw-message.js";
+import { firstNonEmptyString } from "../../internal/domain/text.js";
 import { MS_TO_SEC, toUinString } from "../../internal/domain/uid-uin.js";
 import { type SatoriTranslateDeps, toSatoriMessage, toUser } from "../helper/index.js";
 import type { Channel, Guild, GuildMember, Message, User } from "../types/index.js";
@@ -68,6 +75,7 @@ export function hasSatoriGrayTip(raw: RawMessage): boolean {
         }
         if (
             g.subElementType === GrayTipSubType.REVOKE ||
+            g.revokeElement != null ||
             g.subElementType === GrayTipSubType.GROUP
         ) {
             return true;
@@ -88,14 +96,15 @@ function isGroupMessage(raw: RawMessage): boolean {
 export async function toSatoriGrayTipEvent(
     raw: RawMessage,
     uidToUinMap: Map<string, string>,
+    options?: { selfUin?: string | undefined },
 ): Promise<SatoriEventContent | null> {
     for (const el of raw.elements) {
         const g = el.grayTipElement;
         if (g == null) {
             continue;
         }
-        if (g.subElementType === GrayTipSubType.REVOKE) {
-            const revoked = toRevokeEvent(raw, uidToUinMap);
+        if (g.subElementType === GrayTipSubType.REVOKE || g.revokeElement != null) {
+            const revoked = toRevokeEvent(raw, uidToUinMap, options);
             if (revoked !== null) {
                 return revoked;
             }
@@ -110,31 +119,72 @@ export async function toSatoriGrayTipEvent(
     return null;
 }
 
+function resolveRevokeOperatorUin(
+    raw: RawMessage,
+    revoke: NonNullable<GrayTipElement["revokeElement"]>,
+    uidToUinMap: Map<string, string>,
+    selfUin: string | undefined,
+): string {
+    if (revoke.isSelfOperate === true) {
+        return (
+            firstNonEmptyString(
+                selfUin,
+                revoke.operatorUid ? uidToUinMap.get(revoke.operatorUid) : undefined,
+                revoke.operatorUid,
+            ) ?? ""
+        );
+    }
+    const opUid = revoke.operatorUid ?? "";
+    if (opUid !== "") {
+        return (
+            firstNonEmptyString(
+                uidToUinMap.get(opUid),
+                opUid === raw.senderUid ? raw.senderUin : undefined,
+                opUid,
+            ) ?? ""
+        );
+    }
+    return (
+        firstNonEmptyString(
+            raw.senderUin,
+            raw.senderUid ? uidToUinMap.get(raw.senderUid) : undefined,
+        ) ?? ""
+    );
+}
+
 /** 撤回 → message-deleted 事件。 */
 function toRevokeEvent(
     raw: RawMessage,
     uidToUinMap: Map<string, string>,
+    options?: { selfUin?: string | undefined },
 ): SatoriEventContent | null {
     for (const el of raw.elements) {
         const revoke = el.grayTipElement?.revokeElement;
         if (revoke == null) {
             continue;
         }
-        const operatorUin = toUinString(revoke.operatorUid, uidToUinMap);
-        const peerUin = String(raw.peerUin ?? "");
+        const operatorUin = resolveRevokeOperatorUin(raw, revoke, uidToUinMap, options?.selfUin);
+        const isGroup = isGroupMessage(raw);
+        const peerUin = isGroup
+            ? (firstNonEmptyString(raw.peerUin, raw.peerUid) ?? "")
+            : (firstNonEmptyString(
+                  raw.peerUin,
+                  raw.peerUid ? uidToUinMap.get(raw.peerUid) : undefined,
+                  raw.peerUid,
+              ) ?? "");
         const content: SatoriEventContent = {
             type: "message-deleted",
             timestamp: toUnixSeconds(raw.msgTime) * MS_TO_SEC,
         };
         content.channel = {
             id: peerUin,
-            type: isGroupMessage(raw) ? 0 : 1,
+            type: isGroup ? 0 : 1,
         };
-        if (isGroupMessage(raw)) {
-            content.guild = { id: peerUin, name: raw.peerName };
+        if (isGroup) {
+            content.guild = toGroupGuild(peerUin, raw.peerName);
         }
         // 撤回消息的 id：NT 侧仅 grayTip 的 msgSeq 可用（对齐 OB11 message_id 语义）
-        content.message = { id: raw.msgSeq };
+        content.message = { id: firstNonEmptyString(raw.msgSeq, raw.msgId) ?? "" };
         content.operator = toUser(operatorUin, revoke.operatorNick);
         return content;
     }

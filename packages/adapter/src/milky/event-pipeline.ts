@@ -65,7 +65,7 @@ export class MilkyEventPipeline {
                     this.deps.message.handle(msg).catch((err: unknown) => {
                         this.logFailure("message_receive", err);
                     }),
-                { logger: this.deps.logger },
+                { logger: this.deps.logger, includeRevokeUpdates: true },
             ),
             msgChannel.on("Msg/onRecvSysMsg", (a) => this.deps.sysMsg.handleRawArg(a)),
             msgChannel.on("Msg/onRecvOfflineFileMsg", (m) => this.deps.fileNotice.fileMessages(m)),

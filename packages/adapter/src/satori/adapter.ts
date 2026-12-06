@@ -8,9 +8,10 @@
  * 生命周期走 BaseProtocolAdapter 骨架（start 校验配置 → onStart 装配传输 →
  * onStop 清理）。事件 sn 从 1 递增；非登录事件 login 只带最小字段（规范）。
  */
-import type { MsgEventChannel, RawMessage } from "@napuketto/kernel";
+import { ChatType, type MsgEventChannel, type RawMessage } from "@napuketto/kernel";
 import type { EventBroadcaster } from "@napuketto/network";
 import { BaseProtocolAdapter, type ConfigBase, resolveProtocolConfig } from "../framework/index.js";
+import { findRevokeElement } from "../internal/domain/gray-tip.js";
 import { subscribeRawMessages } from "../internal/domain/raw-message.js";
 import { type AdapterLoggerLike, logEventFailure } from "../internal/infra/log.js";
 import { createSatoriActionRegistry } from "./action/index.js";
@@ -91,6 +92,11 @@ export class NapukettoSatoriAdapter extends BaseProtocolAdapter<SatoriConfig> {
                 broadcaster,
                 registry: this.registry,
                 login: () => this.currentLogin(),
+                mediaProxy: {
+                    cacheDir: this.api.cacheDir,
+                    account: this.api.selfUin,
+                    mediaCache: this.api.mediaCache,
+                },
             });
             await Promise.all(this.transports.adapters.map((t) => t.open()));
         }
@@ -158,7 +164,7 @@ export class NapukettoSatoriAdapter extends BaseProtocolAdapter<SatoriConfig> {
                     logEventFailure(this.logger, "satori: 消息翻译失败，事件跳过", err);
                 });
             },
-            { logger: this.logger },
+            { logger: this.logger, includeRevokeUpdates: true },
         );
     }
 
@@ -175,12 +181,27 @@ export class NapukettoSatoriAdapter extends BaseProtocolAdapter<SatoriConfig> {
 
     /** 广播 grayTip 事件（message-deleted / guild-member-added / removed）。 */
     private async broadcastGrayTip(msg: RawMessage): Promise<void> {
-        const uids = collectSatoriGrayTipUids(msg);
+        const uidSet = new Set(collectSatoriGrayTipUids(msg));
+        if (findRevokeElement(msg) !== undefined) {
+            if (msg.senderUid !== "") {
+                uidSet.add(msg.senderUid);
+            }
+            if (msg.chatType !== ChatType.GROUP && msg.peerUid !== "") {
+                uidSet.add(msg.peerUid);
+            }
+        }
+        const uids = [...uidSet];
         let uidToUin = new Map<string, string>();
         if (uids.length > 0) {
-            uidToUin = await this.api.uidToUin(uids);
+            try {
+                uidToUin = await this.api.uidToUin(uids);
+            } catch (err) {
+                logEventFailure(this.logger, "satori: grayTip uid→uin 失败，退用 uid", err);
+            }
         }
-        const content = await toSatoriGrayTipEvent(msg, uidToUin);
+        const content = await toSatoriGrayTipEvent(msg, uidToUin, {
+            selfUin: this.api.selfUin,
+        });
         if (content !== null) {
             this.broadcastContent(content);
         }

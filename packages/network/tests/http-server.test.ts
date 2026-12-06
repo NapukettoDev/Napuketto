@@ -329,6 +329,57 @@ describe("HttpServer", () => {
         expect(await res.json()).toEqual({ fell: "through", req: { z: 9 } });
     });
 
+    it("异步 onRawRequest 在 authorize 之后执行，支持短路与放行", async () => {
+        const order: string[] = [];
+        const { base } = await start(
+            (server) => {
+                server.onRequest = (req, respond) => {
+                    order.push("onRequest");
+                    respond({ fell: "through", req });
+                };
+                server.onRawRequest = async (ctx, req) => {
+                    order.push("onRawRequest");
+                    await Promise.resolve();
+                    if (ctx.path.startsWith("/proxy/")) {
+                        return new Response(new URL(req.url).pathname, {
+                            status: 200,
+                            headers: { "content-type": "text/plain" },
+                        });
+                    }
+                    return undefined;
+                };
+            },
+            {
+                authorize: (req) => {
+                    order.push("authorize");
+                    return req.headers["authorization"] === "Bearer ok";
+                },
+            },
+        );
+
+        const denied = await fetch(`${base}/proxy/internal%3Aqq%2F1`);
+        expect(denied.status).toBe(401);
+        expect(order).toEqual(["authorize"]);
+
+        order.length = 0;
+        const proxied = await fetch(`${base}/proxy/internal%3Aqq%2F1`, {
+            headers: { authorization: "Bearer ok" },
+        });
+        expect(proxied.status).toBe(200);
+        expect(await proxied.text()).toBe("/proxy/internal%3Aqq%2F1");
+        expect(order).toEqual(["authorize", "onRawRequest"]);
+
+        order.length = 0;
+        const fallback = await fetch(`${base}/api`, {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: "Bearer ok" },
+            body: JSON.stringify({ ok: true }),
+        });
+        expect(fallback.status).toBe(200);
+        expect(await fallback.json()).toEqual({ fell: "through", req: { ok: true } });
+        expect(order).toEqual(["authorize", "onRawRequest", "onRequest"]);
+    });
+
     it("open 幂等、close 幂等、未 open 直接 close 安全", async () => {
         const port = await getFreePort();
         const base: HttpServerOptions = { host: "127.0.0.1", port };

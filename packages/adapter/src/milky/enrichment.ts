@@ -5,12 +5,22 @@
  * 缓存优先）等翻译前的异步查询在此完成，结果经 ctx 注入翻译。查询全部
  * fail-soft，不阻塞事件上报。
  */
-import type { CanonicalElement, RawMessage } from "@napuketto/kernel";
+import type { CanonicalElement, Friend, RawMessage } from "@napuketto/kernel";
 import { ChatType, errorMessage } from "@napuketto/kernel";
+import { senderNickname } from "../internal/domain/raw-message.js";
+import { firstNonEmptyString } from "../internal/domain/text.js";
 import { resolveUidToUinWithFallback } from "../internal/domain/uid-uin.js";
 import type { MilkyApi } from "./api.js";
 import type { ReceiveTranslateContext } from "./helper/event/translate.js";
-import { toGroupEntity, toGroupMemberEntity } from "./helper/message/entities.js";
+import { toFriendEntity, toGroupEntity, toGroupMemberEntity } from "./helper/message/entities.js";
+
+const FRIEND_CACHE_TTL_MS = 60_000;
+
+interface FriendLookupCache {
+    byUid: Map<string, Friend>;
+    byUin: Map<string, Friend>;
+    expiresAt: number;
+}
 
 /** 回填器装配参数（api 由 adapter 注入）。 */
 export interface MilkyEnrichmentDeps {
@@ -26,6 +36,8 @@ export interface ResolveUidToUinOptions {
 /** Milky 收链路异步回填器。 */
 export class MilkyEnrichment {
     private readonly api: MilkyApi;
+    private friendCache: FriendLookupCache | undefined;
+    private friendListInFlight: Promise<FriendLookupCache | undefined> | undefined;
 
     constructor(deps: MilkyEnrichmentDeps) {
         this.api = deps.api;
@@ -112,5 +124,95 @@ export class MilkyEnrichment {
         ]);
         ctx.groupEntity = toGroupEntity(detail, msg.peerUid);
         ctx.groupMemberEntity = toGroupMemberEntity(member, msg.peerUid, msg.senderUin);
+    }
+
+    /** 好友场景实体回填（friendApi.getFriendList TTL 缓存 + 并发去重，失败 fail-soft 退化）。 */
+    async fillFriendEntity(msg: RawMessage, ctx: ReceiveTranslateContext): Promise<void> {
+        if (msg.chatType !== ChatType.C2C) {
+            return;
+        }
+        const lookup = await this.getFriendLookup();
+        if (lookup === undefined) {
+            return;
+        }
+        const friend = this.findFriend(lookup, msg);
+        if (friend === undefined) {
+            return;
+        }
+        const fallbackNick = firstNonEmptyString(msg.peerName, senderNickname(msg)) ?? "";
+        const uin = firstNonEmptyString(friend.uin, msg.peerUin, msg.senderUin) ?? "0";
+        // toFriendEntity 直接读 friend.nickname 与 friend.uin；空串或 null 需先归一避免覆盖兜底值。
+        ctx.friendEntity = toFriendEntity(
+            {
+                ...friend,
+                uin,
+                nickname: firstNonEmptyString(friend.nickname, fallbackNick) ?? "",
+            },
+            uin,
+            fallbackNick,
+        );
+    }
+
+    private findFriend(lookup: FriendLookupCache, msg: RawMessage): Friend | undefined {
+        if (msg.peerUid !== "") {
+            const byUid = lookup.byUid.get(msg.peerUid);
+            if (byUid !== undefined) {
+                return byUid;
+            }
+        }
+        if (msg.peerUin !== "") {
+            const byPeerUin = lookup.byUin.get(msg.peerUin);
+            if (byPeerUin !== undefined) {
+                return byPeerUin;
+            }
+        }
+        if (msg.senderUin !== "") {
+            return lookup.byUin.get(msg.senderUin);
+        }
+        return undefined;
+    }
+
+    private getFriendLookup(): Promise<FriendLookupCache | undefined> {
+        if (this.friendCache !== undefined && Date.now() < this.friendCache.expiresAt) {
+            return Promise.resolve(this.friendCache);
+        }
+        if (typeof this.api.friendApi?.getFriendList !== "function") {
+            return Promise.resolve(undefined);
+        }
+        if (this.friendListInFlight === undefined) {
+            this.friendListInFlight = this.fetchFriendLookup().finally(() => {
+                this.friendListInFlight = undefined;
+            });
+        }
+        return this.friendListInFlight;
+    }
+
+    private async fetchFriendLookup(): Promise<FriendLookupCache | undefined> {
+        try {
+            const friends = await this.api.friendApi.getFriendList();
+            const byUid = new Map<string, Friend>();
+            const byUin = new Map<string, Friend>();
+            for (const friend of friends) {
+                if (friend.uid !== "") {
+                    byUid.set(friend.uid, friend);
+                }
+                if (friend.uin !== null && friend.uin !== "") {
+                    byUin.set(friend.uin, friend);
+                }
+            }
+            const cache: FriendLookupCache = {
+                byUid,
+                byUin,
+                expiresAt: Date.now() + FRIEND_CACHE_TTL_MS,
+            };
+            this.friendCache = cache;
+            return cache;
+        } catch (err) {
+            this.api.logger?.debug(
+                { error: errorMessage(err) },
+                "milky: 好友列表读取失败，实体回填退化",
+            );
+            return undefined;
+        }
     }
 }

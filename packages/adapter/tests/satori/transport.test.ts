@@ -2,8 +2,8 @@
  * satori/transport.test.ts：传输装配集成测试（系统分配回环端口）。
  *
  * 锁定 docs/protocols/satori.md §2 的传输语义：
- *  - HTTP RPC：POST /v1/{resource}.{method} 分发（200/404/405/400/501）；
- *    非 /v1/ 与单段路径 404；/v1/meta 不可达（文档已知限制，锁现状 404）
+ *  - HTTP RPC：POST /v1/{resource}.{method} 与 POST /v1/meta 分发（200/404/405/400/501）；
+ *    非 /v1/ 与未知单段路径 404
  *  - 鉴权：配 token 后 HTTP 要求 Bearer 头（缺失/错误 → 401）
  *  - WS 事件服务：IDENTIFY → READY（token 校验；不符/超时 → 4004 关闭）；
  *    PING → PONG；EVENT 经 broadcaster.emit **只推给已认证连接**
@@ -186,9 +186,17 @@ describe("HTTP RPC 分发", () => {
         expect(json).toEqual({ error: "api not found" });
     });
 
-    it("单段路径（无点号）→ 404（不匹配 resource.method 模式）", async () => {
-        const { status } = await postRpc(setA.ports.http, "meta");
-        // meta 分支不可达：parseActionPath 要求至少两段（文档已知限制，锁现状）
+    it("POST /v1/meta → 200 返回 logins 与 proxy_urls（未配媒体代理时为空）", async () => {
+        const { status, json } = await postRpc(setA.ports.http, "meta");
+        expect(status).toBe(200);
+        expect(json).toMatchObject({
+            logins: [{ sn: 0, platform: "qq", status: 1 }],
+            proxy_urls: [],
+        });
+    });
+
+    it("未知单段路径（非 meta 且无点号）→ 404", async () => {
+        const { status } = await postRpc(setA.ports.http, "unknown");
         expect(status).toBe(404);
     });
 

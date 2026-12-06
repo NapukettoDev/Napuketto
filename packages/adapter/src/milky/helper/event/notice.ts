@@ -22,9 +22,13 @@ import {
     type TipGroupElement,
     TipGroupElementType,
 } from "@napuketto/kernel";
-import { firstUntranslatedGrayTip } from "../../../internal/domain/gray-tip.js";
+import {
+    firstUntranslatedGrayTip,
+    type JsonGrayTipNudge,
+    parseJsonGrayTipNudge,
+} from "../../../internal/domain/gray-tip.js";
 import { toUnixSeconds } from "../../../internal/domain/raw-message.js";
-import { toUin } from "../../../internal/domain/uid-uin.js";
+import { numericUin, toUin } from "../../../internal/domain/uid-uin.js";
 import type {
     FriendNudgeData,
     GroupDisbandData,
@@ -70,6 +74,10 @@ function translateGrayTip(
     // 与 OB11 poke 同口径——按元素存在性识别）
     if (g.aioOpGrayTipElement != null) {
         return aioOpToEvent(msg, g, ctx);
+    }
+    const nudge = parseJsonGrayTipNudge(g);
+    if (nudge !== undefined) {
+        return jsonNudgeToEvent(msg, nudge, ctx);
     }
     if (g.subElementType === GrayTipSubType.GROUP) {
         return groupElementToEvent(msg, g.groupElement, ctx);
@@ -257,6 +265,40 @@ function aioOpToEvent(msg: RawMessage, g: GrayTipElement, ctx: NoticeTranslateCo
         display_action: "",
         display_suffix: "",
         display_action_img_url: "",
+    };
+    return envelope(msg, ctx, "friend_nudge", data);
+}
+
+/** `jsonGrayTipElement`（`busiId="1061"`）→ 戳一戳事件（`friend_nudge` / `group_nudge`）。 */
+function jsonNudgeToEvent(
+    msg: RawMessage,
+    nudge: JsonGrayTipNudge,
+    ctx: NoticeTranslateContext,
+): MilkyEvent {
+    const actorUin = toUin(nudge.actorUid, ctx) || (numericUin(msg.senderUin ?? null) ?? 0);
+    const targetUin = toUin(nudge.targetUid, ctx);
+    if (msg.chatType === ChatType.GROUP) {
+        const data: GroupNudgeData = {
+            group_id: Number(msg.peerUid),
+            sender_id: actorUin,
+            receiver_id: targetUin,
+            display_action: nudge.action,
+            display_suffix: nudge.suffix,
+            display_action_img_url: nudge.actionImgUrl,
+        };
+        return envelope(msg, ctx, "group_nudge", data);
+    }
+    const selfUinNum = Number(ctx.selfUin);
+    const isSelfSend = actorUin === selfUinNum;
+    const isSelfReceive = targetUin === selfUinNum;
+    const peerUin = numericUin(msg.peerUin ?? null) ?? toUin(msg.peerUid, ctx);
+    const data: FriendNudgeData = {
+        user_id: peerUin > 0 ? peerUin : isSelfSend ? targetUin : actorUin,
+        is_self_send: isSelfSend,
+        is_self_receive: isSelfReceive,
+        display_action: nudge.action,
+        display_suffix: nudge.suffix,
+        display_action_img_url: nudge.actionImgUrl,
     };
     return envelope(msg, ctx, "friend_nudge", data);
 }

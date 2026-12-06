@@ -23,6 +23,7 @@ import { tokenEquals } from "../framework/auth.js";
 import { createTokenAuthorize } from "../framework/index.js";
 import { SatoriActionError, type SatoriActionRegistry } from "./action/index.js";
 import { HTTP_STATUS, type SatoriConfig } from "./helper/index.js";
+import { createSatoriProxyHandler, type SatoriMediaProxyDeps } from "./proxy.js";
 import { type Event, type Login, Opcode } from "./types/index.js";
 
 /** WS 事件服务路径（规范固定）。 */
@@ -38,6 +39,9 @@ const DEFAULT_IDENTIFY_TIMEOUT_MS = 10_000;
 
 /** IDENTIFY 鉴权失败使用 4004（Satori SDK 约定）。 */
 const WS_CLOSE_CODE_UNAUTHORIZED = 4004;
+
+/** 媒体代理启用时宣告的代理 URL 前缀。 */
+const INTERNAL_PROXY_URLS = ["internal:"] as const;
 
 /** resource.method 路径模式（resource 与 method 均为字母开头的小写标识符，可含连字符/数字）。 */
 const ACTION_PATH_RE = /^([a-z][a-z0-9-]*)(?:\.[a-z][a-z0-9-]*)+$/i;
@@ -60,6 +64,8 @@ export interface AssembleSatoriTransportsOptions {
     registry: SatoriActionRegistry;
     /** 登录信息构造（READY logins / meta 用）。 */
     login: () => Login;
+    /** 媒体代理依赖（提供时挂载 GET /v1/proxy/* 并宣告 proxy_urls: ["internal:"]）。 */
+    mediaProxy?: SatoriMediaProxyDeps | undefined;
     /** WS 未鉴权连接的 IDENTIFY 超时（毫秒）；缺省 10s（规范值），主要供测试收敛。 */
     identifyTimeoutMs?: number | undefined;
 }
@@ -81,6 +87,7 @@ class SatoriEventHub implements TransportAdapter {
     private readonly server: WsServer;
     private readonly token: string | undefined;
     private readonly login: () => Login;
+    private readonly proxyUrls: readonly string[];
     private readonly identifyTimeoutMs: number;
     /** 已完成 IDENTIFY（或未配置 token）的连接：唯一的 EVENT 接收者。 */
     private readonly authenticated = new Set<WsSocket>();
@@ -91,11 +98,13 @@ class SatoriEventHub implements TransportAdapter {
         server: WsServer,
         token: string | undefined,
         login: () => Login,
+        proxyUrls: readonly string[],
         identifyTimeoutMs: number,
     ) {
         this.server = server;
         this.token = token;
         this.login = login;
+        this.proxyUrls = proxyUrls;
         this.identifyTimeoutMs = identifyTimeoutMs;
     }
 
@@ -197,7 +206,7 @@ class SatoriEventHub implements TransportAdapter {
             // 会话恢复（body.sn）：第一版跳过，直接 READY 当前状态
             respond({
                 op: Opcode.READY,
-                body: { logins: [this.login()], proxy_urls: [] },
+                body: { logins: [this.login()], proxy_urls: [...this.proxyUrls] },
             });
             return;
         }
@@ -212,7 +221,8 @@ class SatoriEventHub implements TransportAdapter {
 export function assembleSatoriTransports(
     opts: AssembleSatoriTransportsOptions,
 ): SatoriTransportSet {
-    const { config, broadcaster, registry, login } = opts;
+    const { config, broadcaster, registry, login, mediaProxy } = opts;
+    const proxyUrls: readonly string[] = mediaProxy !== undefined ? INTERNAL_PROXY_URLS : [];
     const identifyTimeoutMs = opts.identifyTimeoutMs ?? DEFAULT_IDENTIFY_TIMEOUT_MS;
     const adapters: TransportAdapter[] = [];
 
@@ -227,8 +237,11 @@ export function assembleSatoriTransports(
             port: item.port,
             ...(authorize !== undefined ? { authorize } : {}),
         });
+        if (mediaProxy !== undefined) {
+            server.onRawRequest = createSatoriProxyHandler(mediaProxy);
+        }
         server.onPathRequest = (ctx, req, respond) => {
-            handleHttpRequest(ctx, req, respond, registry, login);
+            handleHttpRequest(ctx, req, respond, registry, login, proxyUrls);
         };
         adapters.push(server);
     }
@@ -243,7 +256,7 @@ export function assembleSatoriTransports(
             port: item.port,
             path: WS_EVENTS_PATH,
         });
-        const hub = new SatoriEventHub(server, token, login, identifyTimeoutMs);
+        const hub = new SatoriEventHub(server, token, login, proxyUrls, identifyTimeoutMs);
         hub.attach();
         adapters.push(hub);
     }
@@ -264,12 +277,15 @@ export function assembleSatoriTransports(
     };
 }
 
-/** 解析路径：/v1/{resource}.{method} → 动作名；不匹配返回 null。 */
+/** 解析路径：/v1/meta 或 /v1/{resource}.{method} → 动作名；不匹配返回 null。 */
 function parseActionPath(path: string): string | null {
     if (!path.startsWith(V1_PREFIX)) {
         return null;
     }
     const rest = path.slice(V1_PREFIX.length);
+    if (rest === "meta") {
+        return "meta";
+    }
     const m = ACTION_PATH_RE.exec(rest);
     if (m === null) {
         return null;
@@ -284,6 +300,7 @@ function handleHttpRequest(
     respond: Respond,
     registry: SatoriActionRegistry,
     login: () => Login,
+    proxyUrls: readonly string[],
 ): void {
     if (ctx.method !== "POST") {
         respond({ error: "method not allowed" }, 405);
@@ -296,7 +313,7 @@ function handleHttpRequest(
     }
     // 元信息（无需平台头）
     if (action === "meta") {
-        respond({ logins: [login()], proxy_urls: [] }, HTTP_STATUS.ok);
+        respond({ logins: [login()], proxy_urls: [...proxyUrls] }, HTTP_STATUS.ok);
         return;
     }
     const act = registry.get(action);
