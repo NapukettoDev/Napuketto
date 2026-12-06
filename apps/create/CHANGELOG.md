@@ -1,5 +1,11 @@
 # create-napukettoqq
 
+## 0.7.0
+
+### Minor Changes
+
+- 2611f23: 将 KuroBot 协议目录、导出与配置字段全量更名为 KuroBridge（`./kurobridge`、`[accounts.kurobridge]`、`NapukettoKurobridgeAdapter`），移除外部 `@kuro-bridge/protocol` 依赖并在本地维护冻结的 `kurobridge-ws` 1.0.0 协议 schema。
+
 ## 0.6.0
 
 ### Minor Changes
