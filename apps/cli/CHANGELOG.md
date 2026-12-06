@@ -1,5 +1,13 @@
 # @napuketto/cli
 
+## 0.15.22
+
+### Patch Changes
+
+- Updated dependencies [deaf104]
+  - @napuketto/kernel@0.20.11
+  - @napuketto/adapter@0.27.20
+
 ## 0.15.21
 
 ### Patch Changes
