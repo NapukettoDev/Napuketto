@@ -19,7 +19,6 @@ import {
     toMessageRecallEvent,
     toMessageReceiveEvent,
 } from "../helper/event/translate.js";
-import { incomingForwardSegment } from "../helper/message/segments.js";
 
 /** 消息域装配参数 = 管道依赖全集 + enrich（enrichment 共享实例）。 */
 export type MilkyInboundMessageDeps = MilkyInboundBase & { enrich: MilkyEnrichment };
@@ -32,10 +31,9 @@ export class MilkyInboundMessage {
         this.deps = deps;
     }
 
-    /** 单条消息：seq 登记 → grayTip→notice / 群文件上传 / message_receive（自消息不上报）。 */
+    /** 单条消息：seq/转发索引登记 → grayTip→notice / 群文件上传 / message_receive（自消息不上报）。 */
     async handle(msg: RawMessage): Promise<void> {
         this.deps.seqIndex.record(msg);
-        this.recordForward(msg);
         if (hasGrayTip(msg)) {
             await this.broadcastNotice(msg);
             return;
@@ -92,28 +90,6 @@ export class MilkyInboundMessage {
         }
         await this.deps.enrich.fillGroupEntities(msg, ctx);
         await this.deps.enrich.fillFriendEntity(msg, ctx);
-        const forward = this.findForward(msg);
-        if (forward != null) {
-            ctx.forwardSegments = [
-                incomingForwardSegment(forward.resId ?? "", forward.fileName ?? ""),
-            ];
-        }
         return toMessageReceiveEvent(msg, ctx);
-    }
-
-    /** 转发 resId → 定位登记（get_forwarded_messages 反查用）。 */
-    private recordForward(msg: RawMessage): void {
-        const forward = this.findForward(msg);
-        if (forward != null && forward.resId != null && forward.resId !== "") {
-            this.deps.seqIndex.recordForward(forward.resId, {
-                chatType: msg.chatType,
-                peerUid: msg.peerUid,
-                msgId: msg.msgId,
-            });
-        }
-    }
-
-    private findForward(msg: RawMessage) {
-        return msg.elements.find((el) => el.multiForwardMsgElement != null)?.multiForwardMsgElement;
     }
 }

@@ -5,6 +5,7 @@ import {
     GroupCache,
     type GroupListener,
     GroupListUpdateType,
+    kernelError,
     MsgApi,
     type MsgListener,
     type NodeIKernelBuddyService,
@@ -254,6 +255,74 @@ it("原生发送与确认都未返回时，HTTP 返回确认超时", async () =>
         });
     } finally {
         vi.useRealTimers();
+        await f.close();
+    }
+});
+
+it.each(["private:10020", "group:10010", "", "0", "abc", " 10010"])(
+    "非法 channel_id (%j) 调用 message.create 与 resolvePeer 返回 400 / INVALID_PARAM",
+    async (badId) => {
+        const f = fixture();
+        try {
+            await Promise.all(f.set.adapters.map((adapter) => adapter.open()));
+            expect(
+                await f.post("message.create", { channel_id: badId, content: "hello" }),
+            ).toMatchObject({
+                status: 400,
+            });
+            await expect(f.api.resolvePeer(badId)).rejects.toMatchObject({ code: "INVALID_PARAM" });
+        } finally {
+            await f.close();
+        }
+    },
+);
+
+it.each([
+    ["channel.get", { channel_id: "private:10020" }],
+    ["message.create", { channel_id: "private:10020", content: "hello" }],
+    ["message.get", { channel_id: "private:10020", message_id: "m1" }],
+    ["message.list", { channel_id: "private:10020" }],
+    ["message.delete", { channel_id: "private:10020", message_id: "m1" }],
+    ["reaction.create", { channel_id: "private:10020", message_id: "m1", emoji_id: "1" }],
+    ["reaction.delete", { channel_id: "private:10020", message_id: "m1", emoji_id: "1" }],
+] as const)(
+    "所有接收 channel_id 的 Satori 接口 (%s) 对非法格式统一返回 400",
+    async (action, payload) => {
+        const f = fixture();
+        try {
+            await Promise.all(f.set.adapters.map((adapter) => adapter.open()));
+            expect(await f.post(action, payload)).toMatchObject({ status: 400 });
+        } finally {
+            await f.close();
+        }
+    },
+);
+
+it("数字 channel_id 遇底层的 INVALID_PARAM 保留 400，遇运行期异常保留 500", async () => {
+    const f = fixture();
+    try {
+        await Promise.all(f.set.adapters.map((adapter) => adapter.open()));
+        if (f.api.groupCache === undefined) {
+            throw new Error("expected groupCache");
+        }
+        const detailSpy = vi
+            .spyOn(f.api.groupCache, "getGroupDetail")
+            .mockRejectedValueOnce(kernelError("群号参数非法", "INVALID_PARAM"));
+        expect(await f.post("channel.get", { channel_id: "99999" })).toMatchObject({
+            status: 400,
+            data: { error: "群号参数非法" },
+        });
+        detailSpy.mockRestore();
+
+        vi.spyOn(f.api.friendApi, "getFriendList").mockRejectedValueOnce(
+            new Error("friend cache broken"),
+        );
+        expect(await f.post("channel.get", { channel_id: "99998" })).toMatchObject({
+            status: 500,
+            data: { error: "friend cache broken" },
+        });
+    } finally {
+        vi.restoreAllMocks();
         await f.close();
     }
 });

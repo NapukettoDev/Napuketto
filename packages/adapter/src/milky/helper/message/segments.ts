@@ -4,8 +4,8 @@
  * 接收方向：canonical → IncomingSegment（规范 14 种中映射 12 种；market_face /
  * markdown 无 canonical 对应（MFACE/MARKDOWN 原始元素形状未探测），unknown 一律
  * 跳过——规范兼容性要求「数组中未知项跳过」）。forward 接收段不经 canonical：
- * kernel 无 MULTI_FORWARD 分支，adapter 从 RawMessage 提取 resId 后经
- * incomingForwardSegment + ctx 注入。
+ * kernel 无 MULTI_FORWARD 分支，由 rawMessageToIncomingSegments 从 RawMessage
+ * 提取 multiForwardMsgElement 后经 incomingForwardSegment 注入。
  * 发送方向：OutgoingSegment → canonical（10 种全映射；forward 顶层段不走本转换器，
  * 由 sendMilkyMessage 分流到组装链——本转换器内 forward 报错只拦截混发/嵌套）。
  *
@@ -13,8 +13,14 @@
  * `hasStringProp` / `hasNumberProp` 守卫逐项校验（缺失即 INVALID_PARAM），
  * 不再把入口值谎称成完整 OutgoingSegment 或 `seg.data.xxx` 盲取。
  */
-import type { CanonicalElement } from "@napuketto/kernel";
-import { hasNumberProp, hasStringProp, isRecord, kernelError } from "@napuketto/kernel";
+import type { CanonicalElement, RawMessage } from "@napuketto/kernel";
+import {
+    hasNumberProp,
+    hasStringProp,
+    isRecord,
+    kernelError,
+    toCanonicalElements,
+} from "@napuketto/kernel";
 import type { IncomingSegment, OutgoingSegment } from "../../types.js";
 
 /** 发送段的最小形状（入口只保证 type 为 string、data 为对象）。 */
@@ -203,7 +209,7 @@ function fileToIncoming(el: Extract<CanonicalElement, { type: "file" }>): Incomi
 /**
  * 合并转发 → forward 段。
  * 接收方向 canonical 不承载 MULTI_FORWARD（kernel toCanonicalElement 无此分支），
- * 由 adapter 从 RawMessage 提取 resId 后调用本函数经 ctx 注入（翻译保持纯函数）。
+ * 由 rawMessageToIncomingSegments 从 RawMessage.multiForwardMsgElement 提取 resId 后构造。
  * title 取 NT fileName（转发卡片标题语义）。
  */
 export function incomingForwardSegment(resId: string, title: string): IncomingSegment {
@@ -216,6 +222,48 @@ export function incomingForwardSegment(resId: string, title: string): IncomingSe
             summary: "",
         },
     };
+}
+
+/** RawMessage 中的合并转发元素形状。 */
+export type MultiForwardElement = NonNullable<
+    RawMessage["elements"][number]["multiForwardMsgElement"]
+>;
+
+/** 从 RawMessage 查找首个合并转发元素。 */
+export function findMultiForwardElement(msg: RawMessage): MultiForwardElement | undefined {
+    if (!Array.isArray(msg.elements)) {
+        return undefined;
+    }
+    const hit = msg.elements.find((el) => el.multiForwardMsgElement != null);
+    return hit?.multiForwardMsgElement ?? undefined;
+}
+
+/** 从 RawMessage 提取合并转发接收段（无则返回空数组）。 */
+export function extractForwardSegments(msg: RawMessage): IncomingSegment[] {
+    const fwd = findMultiForwardElement(msg);
+    if (fwd === undefined) {
+        return [];
+    }
+    return [incomingForwardSegment(fwd.resId ?? "", fwd.fileName ?? "")];
+}
+
+/** RawMessage → 接收段转换上下文（支持预构建 forward 段覆写）。 */
+export interface RawReceiveSegmentContext extends ReceiveSegmentContext {
+    /** 合并转发段覆写：缺省时从 RawMessage.multiForwardMsgElement 自动提取。 */
+    forwardSegments?: IncomingSegment[];
+}
+
+/** RawMessage → IncomingSegment 列表（canonical 映射 + multiForwardMsgElement 提取）。 */
+export function rawMessageToIncomingSegments(
+    msg: RawMessage,
+    ctx: RawReceiveSegmentContext = {},
+): IncomingSegment[] {
+    const segments = canonicalToIncomingSegments(toCanonicalElements(msg), {
+        ...(ctx.uidToUin !== undefined ? { uidToUin: ctx.uidToUin } : {}),
+        ...(ctx.replyMeta !== undefined ? { replyMeta: ctx.replyMeta } : {}),
+    });
+    segments.push(...(ctx.forwardSegments ?? extractForwardSegments(msg)));
+    return segments;
 }
 
 /** json 载荷 → 小程序名（spec app_name：JSON 顶层 app 字段，取不到空串）。 */

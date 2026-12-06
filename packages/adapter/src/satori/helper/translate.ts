@@ -9,8 +9,68 @@ import { toUnixSeconds } from "../../internal/domain/raw-message.js";
 import { MS_TO_SEC } from "../../internal/domain/uid-uin.js";
 import type { Channel, Message } from "../types/index.js";
 import { canonicalToSatoriElements } from "./element/canonical.js";
-import { renderElements } from "./element/element.js";
+import { renderElements, type SatoriElement } from "./element/element.js";
 import { toDirectChannel, toGroupChannel, toGuild, toUser } from "./ids.js";
+
+const HTTP_URL_RE = /^https?:\/\//i;
+const INTERNAL_SCHEME_PREFIX = "internal:";
+
+function isSafeMediaSrc(src: string): boolean {
+    return (
+        HTTP_URL_RE.test(src) ||
+        (src.startsWith(INTERNAL_SCHEME_PREFIX) && src.length > INTERNAL_SCHEME_PREFIX.length)
+    );
+}
+
+function stripUnsafeElementAssets(elements: SatoriElement[]): void {
+    for (const element of elements) {
+        const attrs = element.attrs;
+        const source = attrs?.["src"];
+        if (attrs !== undefined && source !== undefined && !isSafeMediaSrc(source)) {
+            delete attrs["src"];
+        }
+        if (element.children !== undefined) {
+            stripUnsafeElementAssets(element.children);
+        }
+    }
+}
+
+async function resolveSingleElementAsset(
+    element: SatoriElement,
+    publishLocalAsset: NonNullable<SatoriTranslateDeps["publishLocalAsset"]>,
+): Promise<void> {
+    const attrs = element.attrs;
+    const source = attrs?.["src"];
+    if (attrs === undefined || source === undefined || isSafeMediaSrc(source)) {
+        return;
+    }
+    let reference: string | undefined;
+    if (source !== "") {
+        try {
+            reference = await publishLocalAsset(source);
+        } catch {
+            // 导出异常时按未发布降级，避免阻塞消息翻译或泄露本地路径
+            reference = undefined;
+        }
+    }
+    if (reference !== undefined && isSafeMediaSrc(reference)) {
+        attrs["src"] = reference;
+        return;
+    }
+    delete attrs["src"];
+}
+
+async function resolveElementAssets(
+    elements: SatoriElement[],
+    publishLocalAsset: NonNullable<SatoriTranslateDeps["publishLocalAsset"]>,
+): Promise<void> {
+    for (const element of elements) {
+        await resolveSingleElementAsset(element, publishLocalAsset);
+        if (element.children !== undefined) {
+            await resolveElementAssets(element.children, publishLocalAsset);
+        }
+    }
+}
 
 /** 收方向翻译依赖（uid → uin 转换，缺省 at 原样 uid）。 */
 export interface SatoriTranslateDeps {
@@ -28,13 +88,9 @@ async function renderMessageContent(raw: RawMessage, deps: SatoriTranslateDeps):
     }
     const elements = await canonicalToSatoriElements(toCanonicalElements(raw), elementDeps);
     if (deps.publishLocalAsset !== undefined) {
-        for (const element of elements) {
-            const attrs = element.attrs;
-            const source = attrs?.["src"];
-            if (!attrs || !source) continue;
-            const reference = await deps.publishLocalAsset(source);
-            if (reference !== undefined) attrs["src"] = reference;
-        }
+        await resolveElementAssets(elements, deps.publishLocalAsset);
+    } else {
+        stripUnsafeElementAssets(elements);
     }
     return renderElements(elements);
 }

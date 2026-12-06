@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { SatoriApi } from "../api/satori-api.js";
 import { toChannelById } from "../helper/index.js";
 import type { Channel, List } from "../types/index.js";
-import { defineSatoriAction, type SatoriActionHandler } from "./base-action.js";
+import { channelIdSchema, defineSatoriAction, type SatoriActionHandler } from "./base-action.js";
 
 /** 动作依赖（Pick<SatoriApi> 视图）。 */
 export type ChannelActionDeps = Pick<SatoriApi, "resolvePeer" | "groupCache" | "logger">;
@@ -17,7 +17,7 @@ export function createChannelActions(deps: ChannelActionDeps): SatoriActionHandl
     return [
         defineSatoriAction({
             name: "channel.get",
-            schema: z.object({ channel_id: z.string() }),
+            schema: z.object({ channel_id: channelIdSchema }),
             // 获取频道（群聊 = 群号频道；私聊 = uin 频道）
             handle: async (payload): Promise<Channel> => {
                 const { channel_id: channelId } = payload;

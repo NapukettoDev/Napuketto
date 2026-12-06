@@ -5,7 +5,7 @@
 import { kernelError } from "@napuketto/kernel";
 import { z } from "zod";
 import type { SatoriApi } from "../api/satori-api.js";
-import { defineSatoriAction, type SatoriActionHandler } from "./base-action.js";
+import { channelIdSchema, defineSatoriAction, type SatoriActionHandler } from "./base-action.js";
 
 /** 动作依赖（Pick<SatoriApi> 视图）。 */
 export type ReactionActionDeps = Pick<SatoriApi, "msgApi" | "resolvePeer">;
@@ -16,7 +16,7 @@ export function createReactionActions(deps: ReactionActionDeps): SatoriActionHan
         defineSatoriAction({
             name: "reaction.create",
             schema: z.object({
-                channel_id: z.string(),
+                channel_id: channelIdSchema,
                 message_id: z.string(),
                 emoji_id: z.string(),
             }),
@@ -34,7 +34,7 @@ export function createReactionActions(deps: ReactionActionDeps): SatoriActionHan
         defineSatoriAction({
             name: "reaction.delete",
             schema: z.object({
-                channel_id: z.string(),
+                channel_id: channelIdSchema,
                 message_id: z.string(),
                 emoji_id: z.string(),
                 /** 删除指定用户的表态（缺省删除自己的）。 */

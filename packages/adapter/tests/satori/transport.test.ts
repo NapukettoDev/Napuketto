@@ -217,6 +217,15 @@ describe("HTTP RPC 分发", () => {
         expect(json).toEqual({ error: "参数校验失败" });
     });
 
+    it("非法 channel_id 格式 → 400（如 private:<UIN>）", async () => {
+        const { status, json } = await postRpc(setA.ports.http, "message.create", {
+            channel_id: "private:10001",
+            content: "hello",
+        });
+        expect(status).toBe(400);
+        expect(json).toEqual({ error: "参数校验失败" });
+    });
+
     it("501 动作（channel.create）→ 501 + 平台不支持文案", async () => {
         const { status, json } = await postRpc(setA.ports.http, "channel.create");
         expect(status).toBe(501);

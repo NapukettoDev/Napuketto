@@ -10,6 +10,7 @@ export { HTTP_STATUS, satoriHttpStatusMap } from "./error.js";
 export {
     ADAPTER,
     FEATURES,
+    isValidChannelId,
     PLATFORM,
     toDirectChannel,
     toGroupChannel,

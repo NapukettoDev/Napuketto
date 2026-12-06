@@ -25,6 +25,7 @@ import { bindLocalMediaRoots, exportQqMedia } from "../../internal/infra/local-m
 import type { AdapterLoggerLike } from "../../internal/infra/log.js";
 import { MEDIA_TEMP_ROOT, MediaCache } from "../../internal/infra/media-cache.js";
 import type { SatoriToCanonicalDeps } from "../helper/element/media-convert.js";
+import { isValidChannelId } from "../helper/ids.js";
 import { SatoriMessageIndex } from "../helper/message-index.js";
 
 /** SatoriApi 构造参数。 */
@@ -202,6 +203,9 @@ export class SatoriApi {
     }
 
     async resolvePeer(channelId: string): Promise<Peer> {
+        if (!isValidChannelId(channelId)) {
+            throw kernelError(`无效的频道 ID: ${channelId}`, "INVALID_PARAM");
+        }
         const cached = this.channelTypeCache.get(channelId);
         if (cached?.isGroup === true || this.groupCache?.hasGroup(channelId)) {
             return { chatType: ChatType.GROUP, peerUid: channelId };
@@ -244,6 +248,9 @@ export class SatoriApi {
                 this.setChannelType(channelId, false, uid);
                 return { chatType: ChatType.C2C, peerUid: uid };
             }
+            throw cause;
+        }
+        if (isKernelError(cause) && cause.code === "INVALID_PARAM") {
             throw cause;
         }
         throw kernelError(`无法确认频道 ${channelId} 的类型`, "UNKNOWN", { cause });

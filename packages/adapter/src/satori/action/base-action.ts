@@ -6,10 +6,10 @@
  * core runAction（passthrough 保 SatoriActionError 原样透传，不做二次映射）。
  */
 
-import type { ZodType } from "zod";
+import { type ZodType, z } from "zod";
 import { runAction } from "../../framework/index.js";
 import { withMediaScope } from "../../internal/infra/media-cache.js";
-import { satoriHttpStatusMap } from "../helper/index.js";
+import { isValidChannelId, satoriHttpStatusMap } from "../helper/index.js";
 
 /** 动作错误（带 HTTP 状态码；由 transport 层透传）。 */
 export class SatoriActionError extends Error {
@@ -41,6 +41,9 @@ export type SatoriAction<TPayload = unknown, TReturn = unknown> = SatoriActionHa
 
 /** 校验失败默认状态码。 */
 const INVALID_PARAM_STATUS = 400;
+
+/** Satori channel_id 参数 schema（QQ 群号或对端 UIN）。 */
+export const channelIdSchema = z.string().refine(isValidChannelId, "无效的频道 ID");
 
 /** 声明式动作工厂：闭包依赖 + 统一校验与错误映射。 */
 export function defineSatoriAction<TPayload, TReturn>(spec: {

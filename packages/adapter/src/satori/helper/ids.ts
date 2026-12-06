@@ -15,6 +15,14 @@ export const PLATFORM = "qq";
 /** 适配器名（固定 napuketto）。 */
 export const ADAPTER = "napuketto";
 
+/** QQ 群号与对端 UIN 均为正整数数字串。 */
+const SATORI_CHANNEL_ID_RE = /^[1-9]\d*$/;
+
+/** 校验 Satori channel_id 是否为合法的 QQ 群号或 UIN。 */
+export function isValidChannelId(channelId: string): boolean {
+    return SATORI_CHANNEL_ID_RE.test(channelId);
+}
+
 /** 平台特性（API 可用性判断；群聊频道与群组重合 → guild.plain）。 */
 export const FEATURES = [
     "guild.plain", // 群组内只能存在一个消息频道

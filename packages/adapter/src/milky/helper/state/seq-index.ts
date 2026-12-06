@@ -10,6 +10,7 @@
  */
 import type { ChatType, RawMessage } from "@napuketto/kernel";
 import { toUnixSeconds } from "../../../internal/domain/raw-message.js";
+import { findMultiForwardElement } from "../message/segments.js";
 
 /** 单方向最大条目数（测试用例引用容量语义）。 */
 export const MAX_ENTRIES = 4096;
@@ -36,8 +37,9 @@ export class MessageSeqIndex {
     /** 合并转发 resId → 定位信息（get_forwarded_messages）。 */
     private readonly forwards = new Map<string, ForwardEntry>();
 
-    /** 接收链路登记（一条消息双向写入；重复 msgId 覆盖）。 */
+    /** 接收/查询链路登记（双向 seq 映射 + 合并转发索引；重复覆盖）。 */
     record(msg: RawMessage): void {
+        this.recordForwardFromMessage(msg);
         const seq = Number(msg.msgSeq);
         if (!Number.isFinite(seq) || seq < 0) {
             return;
@@ -49,6 +51,23 @@ export class MessageSeqIndex {
             timeSec: toUnixSeconds(msg.msgTime),
         });
         this.evict();
+    }
+
+    /** 从 RawMessage 提取 multiForwardMsgElement 并登记转发定位（无有效 resId/msgId 忽略）。 */
+    recordForwardFromMessage(msg: RawMessage): void {
+        const forward = findMultiForwardElement(msg);
+        if (
+            forward !== undefined &&
+            typeof forward.resId === "string" &&
+            forward.resId !== "" &&
+            msg.msgId !== ""
+        ) {
+            this.recordForward(forward.resId, {
+                chatType: msg.chatType,
+                peerUid: msg.peerUid,
+                msgId: msg.msgId,
+            });
+        }
     }
 
     /** seq → msgId（反查；未登记返回 undefined）。 */

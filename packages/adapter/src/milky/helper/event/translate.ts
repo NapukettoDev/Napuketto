@@ -6,12 +6,7 @@
  * 撤回事件的 sender_id 取 RawMessage.senderUin（grayTip 系统消息的 sender
  * 即被撤回原消息的发送者，口径待真实事件校准）。
  */
-import {
-    type CanonicalElement,
-    ChatType,
-    type RawMessage,
-    toCanonicalElements,
-} from "@napuketto/kernel";
+import { ChatType, type RawMessage } from "@napuketto/kernel";
 import { senderNickname, toUnixSeconds } from "../../../internal/domain/raw-message.js";
 import { firstNonEmptyString } from "../../../internal/domain/text.js";
 import type {
@@ -19,14 +14,16 @@ import type {
     GroupFileUploadData,
     GroupMemberEntity,
     IncomingMessage,
-    IncomingSegment,
     MilkyEvent,
 } from "../../types.js";
 import { toFriendEntity, toGroupEntity, toGroupMemberEntity } from "../message/entities.js";
-import { canonicalToIncomingSegments, type ReceiveSegmentContext } from "../message/segments.js";
+import {
+    type RawReceiveSegmentContext,
+    rawMessageToIncomingSegments,
+} from "../message/segments.js";
 
 /** 接收事件翻译上下文。 */
-export interface ReceiveTranslateContext extends ReceiveSegmentContext {
+export interface ReceiveTranslateContext extends RawReceiveSegmentContext {
     /** 登录 uin（self_id）。 */
     selfUin: string;
     /** friend 场景：好友实体（广播路径 best-effort 构造；缺省最小实体）。 */
@@ -35,11 +32,6 @@ export interface ReceiveTranslateContext extends ReceiveSegmentContext {
     groupEntity?: GroupEntity;
     /** group 场景：群成员实体（缺省最小实体）。 */
     groupMemberEntity?: GroupMemberEntity;
-    /**
-     * 合并转发段：adapter 从 RawMessage 的 multiForwardMsgElement 提取
-     * resId 后预构建（canonical 不承载 MULTI_FORWARD），追加到段尾。
-     */
-    forwardSegments?: IncomingSegment[];
 }
 
 /** chatType → message_scene。 */
@@ -64,14 +56,7 @@ export function toMessageReceiveEvent(
     msg: RawMessage,
     ctx: ReceiveTranslateContext,
 ): MilkyEvent<IncomingMessage> {
-    const elements: CanonicalElement[] = toCanonicalElements(msg);
-    const segments = canonicalToIncomingSegments(elements, {
-        ...(ctx.uidToUin !== undefined ? { uidToUin: ctx.uidToUin } : {}),
-        ...(ctx.replyMeta !== undefined ? { replyMeta: ctx.replyMeta } : {}),
-    });
-    if (ctx.forwardSegments !== undefined) {
-        segments.push(...ctx.forwardSegments);
-    }
+    const segments = rawMessageToIncomingSegments(msg, ctx);
     const scene = chatTypeToScene(msg.chatType);
     const time = toUnixSeconds(msg.msgTime);
     let data: IncomingMessage;

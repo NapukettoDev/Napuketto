@@ -8,7 +8,7 @@
 - **出站策略（`media.outboundPolicy`）**：OB11、Satori、Milky 各自账号协议段默认 `public-only`（调用 `downloadPublicUrl`），受信任 LAN/本机服务可显式设为 `compat`（调用 `downloadUrl`）。OB11 `download_file` 请求头遵循下载器同源规则。
 - **本地媒体根授权（`media.localMediaRoots`）**：缺省或空数组拒绝调用方提供的本地路径。相对根目录以主配置文件所在目录为基准，内联配置以宿主数据目录为基准，直接嵌入时可用 `localMediaBaseDir`。裸相对路径只在所列根中查找（多份命中要求改用绝对路径）；绝对路径和 `file://` URI 须落在授权根真实目录内，拒绝重解析到根外、非普通文件、设备、Windows UNC/命名空间和备用数据流。
 - **硬链接与句柄核验**：授权单位为目录项，接受 `nlink > 1` 普通文件；缺少 `protected_hardlinks` 的 POSIX 系统拒绝非服务账号属主硬链接。校验已打开文件句柄（Linux `/proc/self/fd`，Windows 真实路径及卷/文件标识）并限长复制到适配器独占目录后消费。
-- **QQ 已有媒体导出**：`message.get` / `message.list` 等从当前账号 QQ 媒体根定位文件并导出到账号专属缓存，Satori 引用格式为 `internal:qq/<账号>/_tmp/<条目>/<文件>`，并通过鉴权后的 `GET /v1/proxy/*`（兼容原始与 URL 编码路径）经 `leaseInternalMedia` 校验账号归属与条目格式后流式读取，调用方不可借查询或代理输入任意本地路径或跨账号路径。
+- **QQ 已有媒体导出**：`message.get` / `message.list` 等从当前账号 QQ 媒体根定位文件并导出到账号专属缓存，Satori 引用格式为 `internal:qq/<账号>/_tmp/<条目>/<文件>`，并通过鉴权后的 `GET /v1/proxy/*`（兼容原始与 URL 编码路径）经 `leaseInternalMedia` 校验账号归属与条目格式后流式读取，调用方不可借查询或代理输入任意本地路径或跨账号路径；不可导出的本地物理路径在 Satori 翻译时省略 `src`，仅保留 `http(s)://` 与 `internal:`。
 
 ## 媒体缓存所有权与回收
 

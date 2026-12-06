@@ -15,7 +15,7 @@ import {
     toGroupEntity,
     toGroupMemberEntity,
 } from "../helper/message/entities.js";
-import { canonicalToIncomingSegments, incomingForwardSegment } from "../helper/message/segments.js";
+import { rawMessageToIncomingSegments } from "../helper/message/segments.js";
 import type {
     GetForwardedMessagesOutput,
     GetHistoryMessagesOutput,
@@ -23,7 +23,6 @@ import type {
     GroupEntity,
     IncomingForwardedMessage,
     IncomingMessage,
-    IncomingSegment,
     MessageScene,
 } from "../types.js";
 import { defineMilkyAction, type MilkyAction } from "./base-action.js";
@@ -64,6 +63,7 @@ export function createMessageQueryActions(api: MilkyApi): MilkyAction[] {
                 if (msg === undefined) {
                     throw kernelError(`消息 ${payload.message_seq} 不存在`, "NOT_FOUND");
                 }
+                api.seqIndex.record(msg);
                 return {
                     message: await translateWithEntities(api, payload.message_scene, peer, msg),
                 };
@@ -131,7 +131,10 @@ export function createMessageQueryActions(api: MilkyApi): MilkyAction[] {
                         sender_name: await senderNameOf(api, m),
                         avatar_url: avatarUrlOf(m.senderUin),
                         time: toUnixSeconds(m.msgTime),
-                        segments: receiveSegmentsOf(m, uidToUin),
+                        segments: rawMessageToIncomingSegments(
+                            m,
+                            uidToUin.size > 0 ? { uidToUin } : {},
+                        ),
                     });
                 }
                 return { messages };
@@ -341,20 +344,6 @@ async function senderNameOf(api: MilkyApi, msg: RawMessage): Promise<string> {
         }
     }
     return msg.senderUin;
-}
-
-/** 单条消息 → 接收段（canonical 映射 + forward 段注入，forward 不经 canonical）。 */
-function receiveSegmentsOf(msg: RawMessage, uidToUin: Map<string, string>): IncomingSegment[] {
-    const segments = canonicalToIncomingSegments(toCanonicalElements(msg), {
-        ...(uidToUin.size > 0 ? { uidToUin } : {}),
-    });
-    const fwd = msg.elements.find(
-        (el) => el.multiForwardMsgElement != null,
-    )?.multiForwardMsgElement;
-    if (fwd != null) {
-        segments.push(incomingForwardSegment(fwd.resId ?? "", fwd.fileName ?? ""));
-    }
-    return segments;
 }
 
 /** QQ 头像 URL（公开头像服务，640px）。 */

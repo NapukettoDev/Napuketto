@@ -8,15 +8,18 @@
  * file:// 路径展开（Windows 盘符兼容）、forward 段接收注入。
  */
 import { pathToFileURL } from "node:url";
-import type { CanonicalElement } from "@napuketto/kernel";
+import type { CanonicalElement, RawMessage } from "@napuketto/kernel";
+import { ChatType } from "@napuketto/kernel";
 import { describe, expect, it } from "vitest";
 import {
     canonicalToIncomingSegments,
+    extractForwardSegments,
     incomingForwardSegment,
     outgoingSegmentsToCanonical,
     type RawOutgoingSegment,
     type ReceiveSegmentContext,
     type ReplyMeta,
+    rawMessageToIncomingSegments,
 } from "../../../../src/milky/helper/message/segments.js";
 import type { OutgoingSegment } from "../../../../src/milky/types.js";
 import { stub } from "../../../internal/stub.js";
@@ -217,6 +220,90 @@ describe("incomingForwardSegment", () => {
             type: "forward",
             data: { forward_id: "res-1", title: "聊天记录", preview: [], summary: "" },
         });
+    });
+});
+
+describe("extractForwardSegments / rawMessageToIncomingSegments", () => {
+    function makeRawForwardMessage(overrides: Partial<RawMessage> = {}): RawMessage {
+        return {
+            chatType: ChatType.GROUP,
+            msgId: "msg-fwd-1",
+            msgSeq: "10",
+            msgTime: "1760000000",
+            msgType: 2,
+            peerUid: "10001",
+            peerUin: "10001",
+            peerName: "群",
+            senderUid: "u_1",
+            senderUin: "20001",
+            sendNickName: "成员",
+            elements: [
+                {
+                    elementType: 16,
+                    multiForwardMsgElement: {
+                        resId: "res-123",
+                        fileName: "群聊的聊天记录",
+                        xmlContent: "<msg/>",
+                    },
+                },
+            ],
+            ...overrides,
+        };
+    }
+
+    it("从 RawMessage.multiForwardMsgElement 提取 forward 段", () => {
+        const msg = makeRawForwardMessage();
+        expect(extractForwardSegments(msg)).toEqual([
+            {
+                type: "forward",
+                data: {
+                    forward_id: "res-123",
+                    title: "群聊的聊天记录",
+                    preview: [],
+                    summary: "",
+                },
+            },
+        ]);
+        expect(rawMessageToIncomingSegments(msg)).toEqual([
+            {
+                type: "forward",
+                data: {
+                    forward_id: "res-123",
+                    title: "群聊的聊天记录",
+                    preview: [],
+                    summary: "",
+                },
+            },
+        ]);
+    });
+
+    it("无 multiForwardMsgElement 时返回空数组且保留文本段", () => {
+        const msg = makeRawForwardMessage({
+            elements: [{ elementType: 1, textElement: { content: "plain" } }],
+        });
+        expect(extractForwardSegments(msg)).toEqual([]);
+        expect(rawMessageToIncomingSegments(msg)).toEqual([
+            { type: "text", data: { text: "plain" } },
+        ]);
+    });
+
+    it("显式传入 ctx.forwardSegments 时优先使用覆写值", () => {
+        const msg = makeRawForwardMessage();
+        expect(
+            rawMessageToIncomingSegments(msg, {
+                forwardSegments: [incomingForwardSegment("override-res", "自定义标题")],
+            }),
+        ).toEqual([
+            {
+                type: "forward",
+                data: {
+                    forward_id: "override-res",
+                    title: "自定义标题",
+                    preview: [],
+                    summary: "",
+                },
+            },
+        ]);
     });
 });
 

@@ -11,7 +11,7 @@ import type { SatoriApi } from "../api/satori-api.js";
 import { parseContentToCanonical } from "../helper/element/element-convert.js";
 import { toChannelById, toSatoriMessage } from "../helper/index.js";
 import type { BidiList, Message } from "../types/index.js";
-import { defineSatoriAction, type SatoriActionHandler } from "./base-action.js";
+import { channelIdSchema, defineSatoriAction, type SatoriActionHandler } from "./base-action.js";
 
 /** 动作依赖（Pick<SatoriApi> 视图）。 */
 export type MessageActionDeps = Pick<
@@ -32,7 +32,7 @@ const MAX_LIST_LIMIT = 100;
 
 /** message.create 参数。 */
 const messageCreateSchema = z.object({
-    channel_id: z.string(),
+    channel_id: channelIdSchema,
     content: z.string(),
     /** 被动请求来源（第一版透传忽略，QQ 不区分主动/被动）。 */
     referrer: z.unknown().optional(),
@@ -81,7 +81,7 @@ export function createMessageActions(deps: MessageActionDeps): SatoriActionHandl
         defineSatoriAction({
             name: "message.get",
             schema: z.object({
-                channel_id: z.string(),
+                channel_id: channelIdSchema,
                 message_id: z.string(),
             }),
             handle: async (payload): Promise<Message> => {
@@ -103,7 +103,7 @@ export function createMessageActions(deps: MessageActionDeps): SatoriActionHandl
         defineSatoriAction({
             name: "message.list",
             schema: z.object({
-                channel_id: z.string(),
+                channel_id: channelIdSchema,
                 /** 分页令牌（缺省从最新开始）。 */
                 next: z.string().min(1).nullish(),
                 /** 查询方向（缺省 before）。 */
@@ -143,7 +143,7 @@ export function createMessageActions(deps: MessageActionDeps): SatoriActionHandl
         defineSatoriAction({
             name: "message.delete",
             schema: z.object({
-                channel_id: z.string(),
+                channel_id: channelIdSchema,
                 message_id: z.string(),
             }),
             handle: async (payload): Promise<void> => {
