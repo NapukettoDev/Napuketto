@@ -139,6 +139,7 @@ export function createSocialActions(api: MilkyApi): MilkyAction[] {
                 await api.msgApi.sendNudge(peer, {
                     targetUin: String(payload.user_id),
                     callerUin: api.self.uin,
+                    isSelf: payload.is_self === true,
                 });
                 return {};
             },

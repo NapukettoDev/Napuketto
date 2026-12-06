@@ -12,6 +12,7 @@
  */
 import {
     ChatType,
+    ElementType,
     type GrayTipElement,
     GrayTipSubType,
     type RawMessage,
@@ -38,6 +39,13 @@ export interface SatoriEventContent {
 
 /** 事件翻译依赖（selfUin + uidToUin）。 */
 export interface SatoriEventDeps extends SatoriTranslateDeps {}
+
+/** 灰条事件翻译附加选项。 */
+export interface SatoriGrayTipEventOptions {
+    selfUin?: string | undefined;
+    /** 已映射或经历史反查得到的原消息 64 位 msgId（供 message-deleted 使用）。 */
+    resolvedMsgId?: string | undefined;
+}
 
 /** 普通消息 → message-created 事件。 */
 export async function toSatoriMessageEvent(
@@ -66,17 +74,31 @@ export async function toSatoriMessageEvent(
     return content;
 }
 
-/** 检查消息是否含可翻译的 grayTip（撤回 / 群成员变动）。 */
+/**
+ * 检查消息是否含系统灰条（含撤回/群成员变动/戳一戳/公告/精华/通知等）。
+ * 所有灰条消息均不可按普通聊天消息走 message-created 广播，避免产出空内容/id="0" 畸形事件。
+ */
 export function hasSatoriGrayTip(raw: RawMessage): boolean {
+    return raw.elements.some(
+        (el) => el.grayTipElement != null || el.elementType === ElementType.GRAY_TIP,
+    );
+}
+
+/** 检查灰条消息是否包含 Satori 可翻译事件（撤回或群成员入/退群）。 */
+export function isTranslatableSatoriGrayTip(raw: RawMessage): boolean {
     for (const el of raw.elements) {
         const g = el.grayTipElement;
         if (g == null) {
             continue;
         }
+        if (g.revokeElement != null) {
+            return true;
+        }
         if (
-            g.subElementType === GrayTipSubType.REVOKE ||
-            g.revokeElement != null ||
-            g.subElementType === GrayTipSubType.GROUP
+            g.subElementType === GrayTipSubType.GROUP &&
+            isGroupMessage(raw) &&
+            g.groupElement?.type != null &&
+            memberChangeType(g.groupElement.type) !== null
         ) {
             return true;
         }
@@ -96,7 +118,7 @@ function isGroupMessage(raw: RawMessage): boolean {
 export async function toSatoriGrayTipEvent(
     raw: RawMessage,
     uidToUinMap: Map<string, string>,
-    options?: { selfUin?: string | undefined },
+    options?: SatoriGrayTipEventOptions,
 ): Promise<SatoriEventContent | null> {
     for (const el of raw.elements) {
         const g = el.grayTipElement;
@@ -156,7 +178,7 @@ function resolveRevokeOperatorUin(
 function toRevokeEvent(
     raw: RawMessage,
     uidToUinMap: Map<string, string>,
-    options?: { selfUin?: string | undefined },
+    options?: SatoriGrayTipEventOptions,
 ): SatoriEventContent | null {
     for (const el of raw.elements) {
         const revoke = el.grayTipElement?.revokeElement;
@@ -183,8 +205,12 @@ function toRevokeEvent(
         if (isGroup) {
             content.guild = toGroupGuild(peerUin, raw.peerName);
         }
-        // 撤回消息的 id：NT 侧仅 grayTip 的 msgSeq 可用（对齐 OB11 message_id 语义）
-        content.message = { id: firstNonEmptyString(raw.msgSeq, raw.msgId) ?? "" };
+        // 优先使用索引或历史反查得到的原消息 64 位 msgId（与 message-created / message.get 一致）；
+        // 未命中索引且历史反查不可用时，回退灰条非零 msgSeq → raw.msgId。
+        const fallbackSeq = raw.msgSeq !== "0" ? raw.msgSeq : undefined;
+        content.message = {
+            id: firstNonEmptyString(options?.resolvedMsgId, fallbackSeq, raw.msgId) ?? "",
+        };
         content.operator = toUser(operatorUin, revoke.operatorNick);
         return content;
     }

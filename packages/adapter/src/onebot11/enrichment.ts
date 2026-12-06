@@ -5,13 +5,23 @@
  * 精华 message_id 反查等翻译前的异步查询在此完成，结果经 ctx 注入翻译。
  * 除 notice 路径（失败上抛 → 调用方丢弃整个事件，原语义）外查询均 fail-soft。
  */
-import type { Peer, RawMessage } from "@napuketto/kernel";
+import type { Friend, Peer, RawMessage } from "@napuketto/kernel";
 import { ChatType, errorMessage, toCanonicalElements } from "@napuketto/kernel";
+import { senderNickname } from "../internal/domain/raw-message.js";
+import { firstNonEmptyString } from "../internal/domain/text.js";
 import { resolveUidToUinWithFallback } from "../internal/domain/uid-uin.js";
 import type { AdapterLoggerLike } from "../internal/infra/log.js";
 import type { OneBotApi } from "./api/onebot-api.js";
 import { collectReceiveNeeds, type ReceiveTranslateContext } from "./helper/index.js";
 import type { SysMsgEnvelope, SysMsgField, SysMsgKindRuleOB11 } from "./helper/sysmsg.js";
+
+const FRIEND_CACHE_TTL_MS = 60_000;
+
+interface FriendLookupCache {
+    byUid: Map<string, Friend>;
+    byUin: Map<string, Friend>;
+    expiresAt: number;
+}
 
 /** 回填器装配参数（api / 校准日志由 adapter 注入）。 */
 export interface Ob11EnrichmentDeps {
@@ -23,6 +33,8 @@ export interface Ob11EnrichmentDeps {
 export class Ob11Enrichment {
     private readonly api: OneBotApi;
     private readonly calibLogger: AdapterLoggerLike | undefined;
+    private friendCache: FriendLookupCache | undefined;
+    private friendListInFlight: Promise<FriendLookupCache | undefined> | undefined;
 
     constructor(deps: Ob11EnrichmentDeps) {
         this.api = deps.api;
@@ -85,17 +97,114 @@ export class Ob11Enrichment {
                 );
             }
         }
-        const replySeqToOb11Id = await this.resolveReplySeqs(peer, replyMsgSeqs);
-        const senderRole =
+        const [replySeqToOb11Id, senderRole, resolvedNickname] = await Promise.all([
+            this.resolveReplySeqs(peer, replyMsgSeqs),
             msg.chatType === ChatType.GROUP
-                ? await this.api.groupMemberRole(msg.peerUid, msg.senderUid)
-                : undefined;
+                ? this.api.groupMemberRole(msg.peerUid, msg.senderUid)
+                : Promise.resolve(undefined),
+            msg.chatType !== ChatType.GROUP
+                ? this.resolvePrivateSenderNickname(msg)
+                : Promise.resolve(undefined),
+        ]);
         return {
             ...(uidToUin !== undefined ? { uidToUin } : {}),
             ...(senderRole !== undefined ? { senderRole } : {}),
             ...(replySeqToOb11Id !== undefined ? { replySeqToOb11Id } : {}),
+            ...(resolvedNickname !== undefined ? { senderNickname: resolvedNickname } : {}),
             msgIdToOb11Id: (msgId) => this.api.messageUnique.getMessageId(msgId),
         };
+    }
+
+    /**
+     * 私聊发送者昵称回填：原生消息已带非空昵称时跳过查询，自身消息取 self.nickname，
+     * 好友私聊通过 friendApi.getFriendList（TTL 缓存 + 并发去重，fail-soft）与 peerName 补全。
+     */
+    private async resolvePrivateSenderNickname(msg: RawMessage): Promise<string | undefined> {
+        if (senderNickname(msg) !== "") {
+            return undefined;
+        }
+        if (
+            this.api.selfUin !== undefined &&
+            this.api.selfUin !== "" &&
+            String(msg.senderUin) === this.api.selfUin
+        ) {
+            return firstNonEmptyString(this.api.self?.nickname);
+        }
+        if (msg.chatType !== ChatType.C2C) {
+            return firstNonEmptyString(msg.peerName);
+        }
+        const lookup = await this.getFriendLookup();
+        const friend = lookup !== undefined ? this.findFriend(lookup, msg) : undefined;
+        return firstNonEmptyString(friend?.nickname, msg.peerName);
+    }
+
+    private findFriend(lookup: FriendLookupCache, msg: RawMessage): Friend | undefined {
+        if (msg.senderUid !== "") {
+            const bySenderUid = lookup.byUid.get(msg.senderUid);
+            if (bySenderUid !== undefined) {
+                return bySenderUid;
+            }
+        }
+        if (msg.senderUin !== "") {
+            const bySenderUin = lookup.byUin.get(msg.senderUin);
+            if (bySenderUin !== undefined) {
+                return bySenderUin;
+            }
+        }
+        if (msg.peerUid !== "") {
+            const byPeerUid = lookup.byUid.get(msg.peerUid);
+            if (byPeerUid !== undefined) {
+                return byPeerUid;
+            }
+        }
+        if (msg.peerUin !== "") {
+            return lookup.byUin.get(msg.peerUin);
+        }
+        return undefined;
+    }
+
+    private getFriendLookup(): Promise<FriendLookupCache | undefined> {
+        if (this.friendCache !== undefined && Date.now() < this.friendCache.expiresAt) {
+            return Promise.resolve(this.friendCache);
+        }
+        if (typeof this.api.friendApi?.getFriendList !== "function") {
+            return Promise.resolve(undefined);
+        }
+        if (this.friendListInFlight === undefined) {
+            this.friendListInFlight = this.fetchFriendLookup().finally(() => {
+                this.friendListInFlight = undefined;
+            });
+        }
+        return this.friendListInFlight;
+    }
+
+    private async fetchFriendLookup(): Promise<FriendLookupCache | undefined> {
+        try {
+            const friends = await this.api.friendApi.getFriendList();
+            const byUid = new Map<string, Friend>();
+            const byUin = new Map<string, Friend>();
+            for (const friend of friends) {
+                if (friend.uid !== "") {
+                    byUid.set(friend.uid, friend);
+                }
+                if (friend.uin !== null && friend.uin !== "") {
+                    byUin.set(friend.uin, friend);
+                }
+            }
+            const cache: FriendLookupCache = {
+                byUid,
+                byUin,
+                expiresAt: Date.now() + FRIEND_CACHE_TTL_MS,
+            };
+            this.friendCache = cache;
+            return cache;
+        } catch (err) {
+            this.calibLogger?.debug(
+                { error: errorMessage(err) },
+                "ob11: 好友列表读取失败，私聊发送者昵称回填退化",
+            );
+            return undefined;
+        }
     }
 
     /**

@@ -226,31 +226,29 @@ export class MsgApi {
 
     /**
      * 戳一戳发送（send_friend/group_nudge）。
-     * QQNT 9.9.37-54395 实测：
-     * - 群聊：(groupPeer, targetUin, groupCode)
-     * - 私聊：(friendPeer, callerUin, targetUin)
+     * QQNT 9.9.37-54395 原生签名 `(peer, targetUin, peerUin)`：
+     * - 群聊：`(groupPeer, targetUin, groupCode)`
+     * - 私聊：戳好友传 `(friendPeer, friendUin, friendUin)`；`isSelf=true` 戳自己传 `(friendPeer, callerUin, friendUin)`
      */
-    async sendNudge(target: Peer, opts: NudgeParam): Promise<void> {
+    async sendNudge(
+        target: Peer,
+        opts: NudgeParam & { isSelf?: boolean; peerUin?: string },
+    ): Promise<void> {
         const targetUin = opts.targetUin.trim();
         if (targetUin === "") {
             throw kernelError("sendNudge 需要非空的 targetUin", "INVALID_PARAM");
         }
-        const peer = { ...target, guildId: target.guildId ?? "" };
-        let arg2: string;
-        let arg3: string;
-        if (target.chatType === ChatType.GROUP) {
-            arg2 = targetUin;
-            arg3 = target.peerUid;
-        } else {
-            const callerUin = opts.callerUin?.trim() ?? "";
-            if (callerUin === "") {
-                throw kernelError("私聊 sendNudge 需要非空的 callerUin", "INVALID_PARAM");
-            }
-            arg2 = callerUin;
-            arg3 = targetUin;
+        const isSelf = opts.isSelf === true;
+        const callerUin = opts.callerUin?.trim() ?? "";
+        if (isSelf && callerUin === "") {
+            throw kernelError("isSelf sendNudge 需要非空的 callerUin", "INVALID_PARAM");
         }
+        const peer = { ...target, guildId: target.guildId ?? "" };
+        const nudgeTargetUin = isSelf ? callerUin : targetUin;
+        const peerUin =
+            target.chatType === ChatType.GROUP ? target.peerUid : opts.peerUin?.trim() || targetUin;
         try {
-            const raw = await this.service.sendNudge(peer, arg2, arg3);
+            const raw = await this.service.sendNudge(peer, nudgeTargetUin, peerUin);
             unwrapResult("sendNudge", raw);
         } catch (e) {
             if (isKernelError(e)) {

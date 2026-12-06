@@ -23,7 +23,8 @@ export type MessageActionDeps = Pick<
     | "toCanonicalDeps"
     | "publishLocalAsset"
     | "logger"
->;
+> &
+    Partial<Pick<SatoriApi, "recordMessage" | "recordSentMessage">>;
 
 /** 消息列表默认条数（规范推荐 50）。 */
 const DEFAULT_LIST_LIMIT = 50;
@@ -58,6 +59,7 @@ export function createMessageActions(deps: MessageActionDeps): SatoriActionHandl
                         deps.logger,
                     );
                     ({ msgId } = await deps.msgApi.sendMessage(peer, elements));
+                    deps.recordSentMessage?.(peer, msgId);
                 } finally {
                     await Promise.all(
                         [...ownedOutputs].map(async (path) => {
@@ -90,6 +92,7 @@ export function createMessageActions(deps: MessageActionDeps): SatoriActionHandl
                 if (first === undefined) {
                     throw kernelError("消息不存在", "NOT_FOUND");
                 }
+                deps.recordMessage?.(first);
                 return toSatoriMessage(first, {
                     selfUin: deps.selfUin,
                     uidToUin: (uids) => deps.uidToUin(uids),
@@ -123,6 +126,7 @@ export function createMessageActions(deps: MessageActionDeps): SatoriActionHandl
                 const ordered = order === "desc" ? delivered : delivered.reverse();
                 const messages: Message[] = [];
                 for (const msg of ordered) {
+                    deps.recordMessage?.(msg);
                     messages.push(
                         await toSatoriMessage(msg, {
                             selfUin: deps.selfUin,

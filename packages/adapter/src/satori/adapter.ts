@@ -20,6 +20,7 @@ import { SatoriApi } from "./api/satori-api.js";
 import {
     collectSatoriGrayTipUids,
     hasSatoriGrayTip,
+    isTranslatableSatoriGrayTip,
     type SatoriEventContent,
     toSatoriGrayTipEvent,
     toSatoriMessageEvent,
@@ -152,7 +153,7 @@ export class NapukettoSatoriAdapter extends BaseProtocolAdapter<SatoriConfig> {
         this.unsubscribe = subscribeRawMessages(
             this.msgChannel,
             (msg) => {
-                // grayTip（系统事件）→ 撤回/群成员变动事件；否则 → 消息事件。
+                // grayTip（系统事件）→ 撤回/群成员变动事件（未支持子类型静默跳过，绝不落入 message-created）。
                 // 翻译失败 warn 留痕（收链路结构探测期宽容，不打断后续消息）
                 if (hasSatoriGrayTip(msg)) {
                     this.broadcastGrayTip(msg).catch((err: unknown) => {
@@ -160,6 +161,8 @@ export class NapukettoSatoriAdapter extends BaseProtocolAdapter<SatoriConfig> {
                     });
                     return;
                 }
+                // 同步登记原消息 msgSeq → msgId，避免紧随其后的快速撤回竞态未命中
+                this.api.recordMessage(msg);
                 this.broadcastMessageCreated(msg).catch((err: unknown) => {
                     logEventFailure(this.logger, "satori: 消息翻译失败，事件跳过", err);
                 });
@@ -181,8 +184,12 @@ export class NapukettoSatoriAdapter extends BaseProtocolAdapter<SatoriConfig> {
 
     /** 广播 grayTip 事件（message-deleted / guild-member-added / removed）。 */
     private async broadcastGrayTip(msg: RawMessage): Promise<void> {
+        if (!isTranslatableSatoriGrayTip(msg)) {
+            return;
+        }
+        const isRevoke = findRevokeElement(msg) !== undefined;
         const uidSet = new Set(collectSatoriGrayTipUids(msg));
-        if (findRevokeElement(msg) !== undefined) {
+        if (isRevoke) {
             if (msg.senderUid !== "") {
                 uidSet.add(msg.senderUid);
             }
@@ -199,8 +206,10 @@ export class NapukettoSatoriAdapter extends BaseProtocolAdapter<SatoriConfig> {
                 logEventFailure(this.logger, "satori: grayTip uid→uin 失败，退用 uid", err);
             }
         }
+        const resolvedMsgId = isRevoke ? await this.api.resolveRevokedMsgId(msg) : undefined;
         const content = await toSatoriGrayTipEvent(msg, uidToUin, {
             selfUin: this.api.selfUin,
+            resolvedMsgId,
         });
         if (content !== null) {
             this.broadcastContent(content);

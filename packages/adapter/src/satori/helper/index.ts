@@ -18,5 +18,6 @@ export {
     toMinimalLogin,
     toUser,
 } from "./ids.js";
+export { MAX_MESSAGE_INDEX_ENTRIES, SatoriMessageIndex } from "./message-index.js";
 export type { SatoriTranslateDeps } from "./translate.js";
 export { toChannelById, toSatoriMessage } from "./translate.js";

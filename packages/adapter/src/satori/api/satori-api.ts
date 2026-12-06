@@ -15,14 +15,17 @@ import type {
     GroupNotifyApi,
     MsgApi,
     ProfileApi,
+    RawMessage,
 } from "@napuketto/kernel";
 import { ChatType, errorMessage, isKernelError, kernelError, type Peer } from "@napuketto/kernel";
 import type { MediaOutboundPolicy } from "@napuketto/media";
+import { hasGrayTip } from "../../internal/domain/gray-tip.js";
 import { resolveUidToUinBatch, resolveUinToUidBatch } from "../../internal/domain/uid-uin.js";
 import { bindLocalMediaRoots, exportQqMedia } from "../../internal/infra/local-media.js";
 import type { AdapterLoggerLike } from "../../internal/infra/log.js";
 import { MEDIA_TEMP_ROOT, MediaCache } from "../../internal/infra/media-cache.js";
 import type { SatoriToCanonicalDeps } from "../helper/element/media-convert.js";
+import { SatoriMessageIndex } from "../helper/message-index.js";
 
 /** SatoriApi 构造参数。 */
 export interface SatoriApiOptions {
@@ -65,6 +68,7 @@ export class SatoriApi {
      * 群号和私聊 UIN 无法从数字规则区分，需从事件或查询确认归属。
      */
     private readonly channelTypeCache = new Map<string, { isGroup: boolean; uid?: string }>();
+    readonly messageIndex = new SatoriMessageIndex();
 
     private readonly getMediaOutboundPolicy: (() => MediaOutboundPolicy | undefined) | undefined;
 
@@ -103,6 +107,89 @@ export class SatoriApi {
             };
         }
         this.groupCache = opts.groupCache;
+    }
+
+    /** 记录收方向或拉取到的真实消息（供撤回事件 msgSeq → msgId 反查）。 */
+    recordMessage(msg: RawMessage): void {
+        this.messageIndex.record(msg);
+    }
+
+    /** 记录主动发送返回的原消息 msgId（供发送消息撤回时确认原 ID）。 */
+    recordSentMessage(peer: Peer, msgId: string): void {
+        this.messageIndex.recordSent(peer, msgId);
+    }
+
+    /**
+     * 解析撤回灰条对应的原消息 64 位 msgId：
+     * 1. 命中近期会话 msgSeq → msgId 索引
+     * 2. 灰条携带的 msgId 本身属于本会话已知真实消息（如发送确认后的同 ID 更新）
+     * 3. 含非零 msgSeq 时 fail-soft 反查近段历史（60 条）与单条直查
+     * 均未命中返回 undefined，由上层按契约回退。
+     */
+    async resolveRevokedMsgId(raw: RawMessage): Promise<string | undefined> {
+        const peer: Peer = { chatType: raw.chatType, peerUid: raw.peerUid };
+        const seq = typeof raw.msgSeq === "string" ? raw.msgSeq.trim() : "";
+        const hasValidSeq = seq !== "" && seq !== "0";
+
+        if (hasValidSeq) {
+            const indexed = this.messageIndex.getMsgIdBySeq(peer, seq);
+            if (indexed !== undefined) {
+                return indexed;
+            }
+        }
+        if (raw.msgId !== "" && raw.msgId !== "0" && this.messageIndex.hasMsgId(peer, raw.msgId)) {
+            return raw.msgId;
+        }
+        if (!hasValidSeq) {
+            return undefined;
+        }
+        const byHistory = await this.lookupMsgIdInHistory(peer, seq);
+        if (byHistory !== undefined) {
+            return byHistory;
+        }
+        return this.lookupMsgIdBySingle(peer, seq);
+    }
+
+    private async lookupMsgIdInHistory(peer: Peer, seq: string): Promise<string | undefined> {
+        if (typeof this.msgApi.fetchMessages !== "function") {
+            return undefined;
+        }
+        try {
+            const msgs = await this.msgApi.fetchMessages(peer, { count: 60 });
+            const hit =
+                msgs.find(
+                    (m) => m.msgSeq === seq && m.msgId !== "" && m.msgId !== "0" && !hasGrayTip(m),
+                ) ?? msgs.find((m) => m.msgSeq === seq && m.msgId !== "" && m.msgId !== "0");
+            if (hit !== undefined) {
+                this.messageIndex.record(hit);
+                return hit.msgId;
+            }
+        } catch (err) {
+            this.logger?.debug(
+                { peer: peer.peerUid, seq, error: errorMessage(err) },
+                "satori: 撤回 msgSeq 反查近段历史失败",
+            );
+        }
+        return undefined;
+    }
+
+    private async lookupMsgIdBySingle(peer: Peer, seq: string): Promise<string | undefined> {
+        if (typeof this.msgApi.fetchSingleMsg !== "function") {
+            return undefined;
+        }
+        try {
+            const single = await this.msgApi.fetchSingleMsg(peer, seq);
+            if (single !== undefined && single.msgId !== "" && single.msgId !== "0") {
+                this.messageIndex.record(single);
+                return single.msgId;
+            }
+        } catch (err) {
+            this.logger?.debug(
+                { peer: peer.peerUid, seq, error: errorMessage(err) },
+                "satori: 撤回 msgSeq 单条直查失败",
+            );
+        }
+        return undefined;
     }
 
     /** 记录频道类型（消息事件翻译时回填：chatType GROUP → true）。 */

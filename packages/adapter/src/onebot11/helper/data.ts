@@ -65,6 +65,8 @@ export interface ReceiveTranslateContext {
     replySeqToOb11Id?: Map<string, number>;
     /** 群消息发送者角色（owner/admin，来自 GroupCache；缺省 member）。私聊忽略。 */
     senderRole?: GroupSenderRole;
+    /** 私聊发送者昵称回填（原生消息昵称为空时从好友缓存/API 补全；群聊忽略）。 */
+    senderNickname?: string;
 }
 
 /** 引用 ID / seq 是否有效（非空且非占位 `"0"`）。 */

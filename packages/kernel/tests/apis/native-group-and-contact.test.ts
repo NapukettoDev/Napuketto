@@ -187,6 +187,14 @@ it("戳一戳按群聊/私聊实测签名传 UIN 并校验必填参数", async (
             if (
                 peer.chatType === ChatType.C2C &&
                 peer.peerUid === "u_friend" &&
+                arg2 === "300" &&
+                arg3 === "300"
+            ) {
+                return success;
+            }
+            if (
+                peer.chatType === ChatType.C2C &&
+                peer.peerUid === "u_friend" &&
                 arg2 === "100" &&
                 arg3 === "300"
             ) {
@@ -206,15 +214,40 @@ it("戳一戳按群聊/私聊实测签名传 UIN 并校验必填参数", async (
         ),
     ).resolves.toBeUndefined();
     await expect(
+        api.sendNudge({ chatType: ChatType.C2C, peerUid: "u_friend" }, { targetUin: "300" }),
+    ).resolves.toBeUndefined();
+    await expect(
+        api.sendNudge(
+            { chatType: ChatType.C2C, peerUid: "u_friend" },
+            { targetUin: "300", callerUin: "100", isSelf: true },
+        ),
+    ).resolves.toBeUndefined();
+    await expect(
+        api.sendNudge(
+            { chatType: ChatType.C2C, peerUid: "u_friend" },
+            { targetUin: "100", peerUin: "300" },
+        ),
+    ).resolves.toBeUndefined();
+    await expect(
         api.sendNudge({ chatType: ChatType.GROUP, peerUid: "123" }, { targetUin: "" }),
     ).rejects.toMatchObject({ code: "INVALID_PARAM" });
     await expect(
-        api.sendNudge({ chatType: ChatType.C2C, peerUid: "u_friend" }, { targetUin: "300" }),
+        api.sendNudge(
+            { chatType: ChatType.C2C, peerUid: "u_friend" },
+            { targetUin: "300", isSelf: true },
+        ),
     ).rejects.toMatchObject({ code: "INVALID_PARAM" });
     await expect(
         api.sendNudge({ chatType: ChatType.GROUP, peerUid: "123" }, { targetUin: "999" }),
     ).rejects.toThrow("result=-200");
-    expect(calls).toHaveLength(3);
+    expect(calls).toEqual([
+        [{ chatType: ChatType.GROUP, peerUid: "123", guildId: "" }, "300", "123"],
+        [{ chatType: ChatType.C2C, peerUid: "u_friend", guildId: "" }, "300", "300"],
+        [{ chatType: ChatType.C2C, peerUid: "u_friend", guildId: "" }, "300", "300"],
+        [{ chatType: ChatType.C2C, peerUid: "u_friend", guildId: "" }, "100", "300"],
+        [{ chatType: ChatType.C2C, peerUid: "u_friend", guildId: "" }, "100", "300"],
+        [{ chatType: ChatType.GROUP, peerUid: "123", guildId: "" }, "999", "123"],
+    ]);
 });
 
 it("getGroupRemainAtTimes 兼容 QQNT 9.9.37 大写计数键与小写键", async () => {

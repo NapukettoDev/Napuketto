@@ -7,6 +7,7 @@
 import type { RawMessage } from "@napuketto/kernel";
 import { ChatType, toCanonicalElements } from "@napuketto/kernel";
 import { senderNickname, toUnixSeconds } from "../../internal/domain/raw-message.js";
+import { firstNonEmptyString } from "../../internal/domain/text.js";
 import type {
     GroupSender,
     OB11GroupMessageEvent,
@@ -77,7 +78,7 @@ export function toOb11MessageEvent(
     }
     const sender: Sender = {
         user_id: userId,
-        nickname: senderNickname(msg),
+        nickname: firstNonEmptyString(senderNickname(msg), ctx.senderNickname) ?? "",
     };
     const event: OB11PrivateMessageEvent = {
         ...base,

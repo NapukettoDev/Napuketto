@@ -66,6 +66,8 @@ export function stubSatoriApi() {
         groupCache: undefined as unknown,
         resolvePeer: vi.fn(async () => ({ chatType: 2, peerUid: "10001" }) as never),
         setChannelType: vi.fn((_channelId: string, _isGroup: boolean) => undefined),
+        recordMessage: vi.fn(() => undefined),
+        recordSentMessage: vi.fn(() => undefined),
         toCanonicalDeps: vi.fn(
             (): SatoriToCanonicalDeps => ({
                 uinToUid: async (uins: string[]) => uinToUidMap(uins),
