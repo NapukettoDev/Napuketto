@@ -78,7 +78,7 @@ jobs:
             # 与 Dockerfile 里的 node:24 对齐：预检要复现构建期 npm 的解析行为
             # （不同 npm 大版本的 semver 处理有差异，如 11 拒绝隐式 latest 降级）。
             - name: Setup Node（预检用，与镜像内 node:24 对齐）
-              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 24.16.0
 
