@@ -18,7 +18,7 @@ import { z } from "zod";
 import type { OneBotApi } from "../../api/onebot-api.js";
 import { resolveMsgIdAndPeer } from "../../helper/message-unique.js";
 import type { OB11MessageSegment } from "../../types/index.js";
-import { defineOb11Action, type Ob11Action } from "../base-action.js";
+import { defineOb11Action, type Ob11Action, positiveIdSchema } from "../base-action.js";
 
 /** 文本段类型（msg_content.msg_type）。 */
 const MSG_TYPE_TEXT = 1;
@@ -105,7 +105,7 @@ export function createGroupEssenceActions(api: OneBotApi): Ob11Action[] {
         }),
         defineOb11Action({
             name: "get_essence_msg_list",
-            schema: z.object({ group_id: z.number() }),
+            schema: z.object({ group_id: positiveIdSchema }),
             handle: async (payload): Promise<EssenceMsgInfo[]> => {
                 const peer: Peer = { chatType: ChatType.GROUP, peerUid: String(payload.group_id) };
                 const list = await api.webApi.getEssenceMsgList(peer.peerUid);
@@ -140,7 +140,7 @@ export function createGroupEssenceActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "get_group_honor_info",
             schema: z.object({
-                group_id: z.number(),
+                group_id: positiveIdSchema,
                 type: z.string().optional(),
             }),
             handle: (payload): Promise<GroupHonorWebInfo> =>

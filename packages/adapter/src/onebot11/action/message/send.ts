@@ -20,7 +20,12 @@ import {
     segmentsToCanonical,
 } from "../../helper/index.js";
 import type { OB11MessageSegment } from "../../types/index.js";
-import { defineOb11Action, type Ob11Action, resolveTargetPeer } from "../base-action.js";
+import {
+    defineOb11Action,
+    type Ob11Action,
+    positiveIdSchema,
+    resolveTargetPeer,
+} from "../base-action.js";
 import { MAX_MESSAGE_SEGMENTS } from "../limits.js";
 import { prepareOb11MessageMedia } from "./media-preparation.js";
 
@@ -34,16 +39,16 @@ const sendMsgBodyFields = {
 
 const sendMsgSchema = z.object({
     message_type: z.enum(["group", "private"]).optional(),
-    user_id: z.number().optional(),
-    group_id: z.number().optional(),
+    user_id: positiveIdSchema.optional(),
+    group_id: positiveIdSchema.optional(),
     ...sendMsgBodyFields,
 });
 
 type SendMsgPayload = z.infer<typeof sendMsgSchema>;
 
-const sendPrivateMsgSchema = z.object({ user_id: z.number(), ...sendMsgBodyFields });
+const sendPrivateMsgSchema = z.object({ user_id: positiveIdSchema, ...sendMsgBodyFields });
 
-const sendGroupMsgSchema = z.object({ group_id: z.number(), ...sendMsgBodyFields });
+const sendGroupMsgSchema = z.object({ group_id: positiveIdSchema, ...sendMsgBodyFields });
 
 /** send_msg 依赖（OneBotApi 视图，由装配方注入）。 */
 export type SendMsgDeps = Pick<

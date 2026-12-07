@@ -90,3 +90,29 @@ it.each([0, -1, 10001.5, Number.MAX_SAFE_INTEGER + 1])(
         });
     },
 );
+
+it.each([
+    { name: "get_group_info", params: { group_id: 0 } },
+    { name: "get_group_info", params: { group_id: -1 } },
+    { name: "get_group_info", params: { group_id: 10001.5 } },
+    { name: "get_group_member_info", params: { group_id: 0, user_id: 10001 } },
+    { name: "get_group_member_info", params: { group_id: -1, user_id: 10001 } },
+    { name: "get_group_member_info", params: { group_id: 10002, user_id: 0 } },
+    { name: "get_group_member_info", params: { group_id: 10002, user_id: -1 } },
+    { name: "get_group_member_list", params: { group_id: 0 } },
+    { name: "get_group_member_list", params: { group_id: -1 } },
+    { name: "get_group_at_all_remain", params: { group_id: 0 } },
+    { name: "set_group_kick", params: { group_id: -1, user_id: 10001 } },
+    { name: "delete_friend", params: { user_id: 0 } },
+    { name: "send_group_msg", params: { group_id: -1, message: "hi" } },
+])("OB11 动作 $name 通过 HTTP 和 WS 拒绝非正整数 ID（$params）", async ({ name, params }) => {
+    const action = createOb11ActionRegistry({ api: createApi() }).get(name);
+    if (action === undefined) throw new Error(`缺少 ${name} 动作`);
+    const failure = { status: "failed", data: null, message: "参数校验失败" };
+    expect(await action.handle(params)).toEqual({ ...failure, retcode: 400 });
+    expect(await action.websocketHandle(params, "request")).toEqual({
+        ...failure,
+        retcode: 1400,
+        echo: "request",
+    });
+});

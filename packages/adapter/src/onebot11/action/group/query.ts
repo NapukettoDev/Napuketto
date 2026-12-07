@@ -15,7 +15,7 @@ import {
     toOb11GroupMemberInfo,
 } from "../../helper/translate.js";
 import type { GroupInfo, GroupMemberInfo } from "../../types/index.js";
-import { defineOb11Action, type Ob11Action } from "../base-action.js";
+import { defineOb11Action, type Ob11Action, positiveIdSchema } from "../base-action.js";
 
 /** @全体剩余次数返回结构。 */
 export interface AtAllRemainInfo {
@@ -30,7 +30,7 @@ export function createGroupQueryActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "get_group_info",
             schema: z.object({
-                group_id: z.number(),
+                group_id: positiveIdSchema,
                 /** 是否忽略缓存（go-cqhttp 扩展）。 */
                 no_cache: z.boolean().optional(),
             }),
@@ -67,8 +67,8 @@ export function createGroupQueryActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "get_group_member_info",
             schema: z.object({
-                group_id: z.number(),
-                user_id: z.number(),
+                group_id: positiveIdSchema,
+                user_id: positiveIdSchema,
                 /** 是否忽略缓存（go-cqhttp 扩展）。 */
                 no_cache: z.boolean().optional(),
             }),
@@ -104,7 +104,7 @@ export function createGroupQueryActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "get_group_member_list",
             schema: z.object({
-                group_id: z.number(),
+                group_id: positiveIdSchema,
                 /** 是否忽略缓存（go-cqhttp 扩展）。 */
                 no_cache: z.boolean().optional(),
             }),
@@ -123,7 +123,7 @@ export function createGroupQueryActions(api: OneBotApi): Ob11Action[] {
         }),
         defineOb11Action({
             name: "get_group_at_all_remain",
-            schema: z.object({ group_id: z.number() }),
+            schema: z.object({ group_id: positiveIdSchema }),
             handle: async (payload): Promise<AtAllRemainInfo> => {
                 const remain = await api.groupApi.getGroupRemainAtTimes(String(payload.group_id));
                 return {

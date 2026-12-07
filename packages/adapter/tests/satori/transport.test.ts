@@ -217,6 +217,47 @@ describe("HTTP RPC 分发", () => {
         expect(json).toEqual({ error: "参数校验失败" });
     });
 
+    it("message.create 空 content → 400 且不调用 sendMessage", async () => {
+        vi.mocked(setA.api.msgApi.sendMessage).mockClear();
+        const { status, json } = await postRpc(setA.ports.http, "message.create", {
+            channel_id: "10001",
+            content: "",
+        });
+        expect(status).toBe(400);
+        expect(json).toEqual({ error: "参数校验失败" });
+        expect(setA.api.msgApi.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it.each(["<button/>", '<face id="14"/>', "<!-- ignored -->", "\n  \n"])(
+        "message.create 无有效元素 (%j) → 400 且不调用 sendMessage",
+        async (content) => {
+            vi.mocked(setA.api.msgApi.sendMessage).mockClear();
+            const { status, json } = await postRpc(setA.ports.http, "message.create", {
+                channel_id: "10001",
+                content,
+            });
+            expect(status).toBe(400);
+            expect(json).toEqual({ error: "消息内容不能为空" });
+            expect(setA.api.msgApi.sendMessage).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        { content: "&lt;button/&gt;", expectedText: "<button/>" },
+        { content: "   ", expectedText: "   " },
+    ])("message.create 保留合法转义文本与非换行空白 (%j)", async ({ content, expectedText }) => {
+        vi.mocked(setA.api.msgApi.sendMessage).mockClear();
+        const { status, json } = await postRpc(setA.ports.http, "message.create", {
+            channel_id: "10001",
+            content,
+        });
+        expect(status).toBe(200);
+        expect(json).toMatchObject([{ id: "sent-msg-1", content }]);
+        expect(setA.api.msgApi.sendMessage).toHaveBeenCalledWith(expect.anything(), [
+            { type: "text", text: expectedText },
+        ]);
+    });
+
     it("非法 channel_id 格式 → 400（如 private:<UIN>）", async () => {
         const { status, json } = await postRpc(setA.ports.http, "message.create", {
             channel_id: "private:10001",
@@ -262,6 +303,48 @@ describe("HTTP RPC 分发", () => {
         });
         expect(status).toBe(403);
         expect(json).toEqual({ error: "无权限撤回" });
+    });
+
+    it.each(["", "   "])(
+        "message.delete 空 message_id (%j) → 400 且不调用 recallMessage",
+        async (messageId) => {
+            vi.mocked(setA.api.msgApi.recallMessage).mockClear();
+            const { status, json } = await postRpc(setA.ports.http, "message.delete", {
+                channel_id: "10001",
+                message_id: messageId,
+            });
+            expect(status).toBe(400);
+            expect(json).toEqual({ error: "参数校验失败" });
+            expect(setA.api.msgApi.recallMessage).not.toHaveBeenCalled();
+        },
+    );
+
+    it("message.delete 不存在的消息（原生 UNKNOWN + 查询为空）→ 404", async () => {
+        vi.mocked(setA.api.msgApi.recallMessage).mockRejectedValueOnce(
+            kernelError("recallMsg 失败: 无错误详情 (result=5)", "UNKNOWN"),
+        );
+        vi.mocked(setA.api.msgApi.fetchMsgsByMsgId).mockResolvedValueOnce([]);
+        const { status, json } = await postRpc(setA.ports.http, "message.delete", {
+            channel_id: "10001",
+            message_id: "999999999",
+        });
+        expect(status).toBe(404);
+        expect(json).toEqual({ error: "消息不存在" });
+    });
+
+    it("message.delete 消息仍存在但撤回抛 UNKNOWN → 保留 500", async () => {
+        vi.mocked(setA.api.msgApi.recallMessage).mockRejectedValueOnce(
+            kernelError("recallMsg 失败: 无错误详情 (result=5)", "UNKNOWN"),
+        );
+        vi.mocked(setA.api.msgApi.fetchMsgsByMsgId).mockResolvedValueOnce([
+            { msgId: "m-exists" } as never,
+        ]);
+        const { status, json } = await postRpc(setA.ports.http, "message.delete", {
+            channel_id: "10001",
+            message_id: "m-exists",
+        });
+        expect(status).toBe(500);
+        expect(json).toEqual({ error: "recallMsg 失败: 无错误详情 (result=5)" });
     });
 
     it("kernelError NOT_FOUND → 404（message.get 消息不存在）", async () => {

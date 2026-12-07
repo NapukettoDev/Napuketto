@@ -5,7 +5,7 @@
 import type { GroupFileItemInfo, GroupFolderInfo } from "@napuketto/kernel";
 import { z } from "zod";
 import type { OneBotApi } from "../../api/onebot-api.js";
-import { defineOb11Action, type Ob11Action } from "../base-action.js";
+import { defineOb11Action, type Ob11Action, positiveIdSchema } from "../base-action.js";
 
 /** 默认文件数量。 */
 const DEFAULT_FILE_COUNT = 50;
@@ -86,7 +86,7 @@ export function createGroupFileQueryActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "get_group_root_files",
             schema: z.object({
-                group_id: z.number(),
+                group_id: positiveIdSchema,
                 file_count: z.number().optional(),
             }),
             handle: async (payload): Promise<GroupFilesResult> => {
@@ -101,7 +101,7 @@ export function createGroupFileQueryActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "get_group_files_by_folder",
             schema: z.object({
-                group_id: z.number(),
+                group_id: positiveIdSchema,
                 folder_id: z.string(),
                 file_count: z.number().optional(),
             }),
@@ -116,7 +116,7 @@ export function createGroupFileQueryActions(api: OneBotApi): Ob11Action[] {
         }),
         defineOb11Action({
             name: "get_group_file_system_info",
-            schema: z.object({ group_id: z.number() }),
+            schema: z.object({ group_id: positiveIdSchema }),
             handle: async (
                 payload,
             ): Promise<{

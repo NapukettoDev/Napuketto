@@ -7,12 +7,15 @@
  * isKernelError 统一映射，映射表收拢为本文件 ob11ErrorCodeMap）。
  */
 import { ChatType, kernelError, type Peer, type RawMessage } from "@napuketto/kernel";
-import { ZodObject, type ZodType } from "zod";
+import { ZodObject, type ZodType, z } from "zod";
 import type { ErrorCodeMap } from "../../framework/index.js";
 import { runAction } from "../../framework/index.js";
 import { withMediaScope } from "../../internal/infra/media-cache.js";
 import type { MessageUnique } from "../helper/message-unique.js";
 import { resolveMsgIdAndPeer } from "../helper/message-unique.js";
+
+/** OB11 QQ 号 / 群号参数 schema（正整数，拦截 0 / 负数 / 浮点 / 超出安全整数）。 */
+export const positiveIdSchema = z.int().positive();
 
 /** 校验失败 retcode：HTTP 入口。 */
 const INVALID_RETCODE_HTTP = 400;

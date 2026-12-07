@@ -4,7 +4,7 @@
  */
 import { rm, rmdir } from "node:fs/promises";
 import { dirname } from "node:path";
-import { kernelError, type Peer, type RawMessage } from "@napuketto/kernel";
+import { isKernelError, kernelError, type Peer, type RawMessage } from "@napuketto/kernel";
 import { z } from "zod";
 import { prepareImageElements } from "../../internal/domain/media.js";
 import type { SatoriApi } from "../api/satori-api.js";
@@ -30,10 +30,13 @@ export type MessageActionDeps = Pick<
 const DEFAULT_LIST_LIMIT = 50;
 const MAX_LIST_LIMIT = 100;
 
+/** Satori message_id 参数 schema（非空字符串，拦截空串与纯空白）。 */
+const messageIdSchema = z.string().refine((value) => value.trim().length > 0, "消息 ID 不能为空");
+
 /** message.create 参数。 */
 const messageCreateSchema = z.object({
     channel_id: channelIdSchema,
-    content: z.string(),
+    content: z.string().min(1),
     /** 被动请求来源（第一版透传忽略，QQ 不区分主动/被动）。 */
     referrer: z.unknown().optional(),
 });
@@ -58,6 +61,9 @@ export function createMessageActions(deps: MessageActionDeps): SatoriActionHandl
                         }),
                         deps.logger,
                     );
+                    if (elements.length === 0) {
+                        throw kernelError("消息内容不能为空", "INVALID_PARAM");
+                    }
                     ({ msgId } = await deps.msgApi.sendMessage(peer, elements));
                     deps.recordSentMessage?.(peer, msgId);
                 } finally {
@@ -82,7 +88,7 @@ export function createMessageActions(deps: MessageActionDeps): SatoriActionHandl
             name: "message.get",
             schema: z.object({
                 channel_id: channelIdSchema,
-                message_id: z.string(),
+                message_id: messageIdSchema,
             }),
             handle: async (payload): Promise<Message> => {
                 const { channel_id: channelId, message_id: messageId } = payload;
@@ -144,12 +150,25 @@ export function createMessageActions(deps: MessageActionDeps): SatoriActionHandl
             name: "message.delete",
             schema: z.object({
                 channel_id: channelIdSchema,
-                message_id: z.string(),
+                message_id: messageIdSchema,
             }),
             handle: async (payload): Promise<void> => {
                 const { channel_id: channelId, message_id: messageId } = payload;
                 const peer = await deps.resolvePeer(channelId);
-                await deps.msgApi.recallMessage(peer, [messageId]);
+                try {
+                    await deps.msgApi.recallMessage(peer, [messageId]);
+                } catch (err) {
+                    if (isKernelError(err) && err.code === "UNKNOWN") {
+                        // 原生 recallMsg 对不存在消息返回无详情 result=5（UNKNOWN），二次查询区分 404 与真实服务端错误
+                        const existing = await deps.msgApi
+                            .fetchMsgsByMsgId(peer, [messageId])
+                            .catch(() => undefined);
+                        if (existing !== undefined && existing[0] === undefined) {
+                            throw kernelError("消息不存在", "NOT_FOUND", { cause: err });
+                        }
+                    }
+                    throw err;
+                }
             },
         }),
     ];

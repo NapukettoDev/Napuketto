@@ -19,7 +19,7 @@ import {
 import { z } from "zod";
 import { collectGroupNotifyUids, resolveUin } from "../../../internal/domain/uid-uin.js";
 import type { OneBotApi } from "../../api/onebot-api.js";
-import { defineOb11Action, type Ob11Action } from "../base-action.js";
+import { defineOb11Action, type Ob11Action, positiveIdSchema } from "../base-action.js";
 
 const requestCount = z.number().int().min(0).max(100).optional();
 const getGroupAddRequestSchema = z.object({ count: requestCount });
@@ -118,7 +118,7 @@ export function createGroupNotifyActions(api: OneBotApi): Ob11Action[] {
             schema: z.object({
                 flag: z.string(),
                 doubt: z.boolean().optional(),
-                group_id: z.int().positive().optional(),
+                group_id: positiveIdSchema.optional(),
                 request_kind: z
                     .enum(["invitation", "invited_join_request", "join_request"])
                     .optional(),
@@ -164,7 +164,7 @@ export function createGroupNotifyActions(api: OneBotApi): Ob11Action[] {
         }),
         defineOb11Action({
             name: "get_group_shut_list",
-            schema: z.object({ group_id: z.number() }),
+            schema: z.object({ group_id: positiveIdSchema }),
             handle: async (payload): Promise<ShutListMember[]> => {
                 const members = await api.groupNotifyApi.getGroupShutUpMemberList(
                     String(payload.group_id),

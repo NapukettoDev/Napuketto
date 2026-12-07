@@ -19,6 +19,7 @@ import { type MessageUnique, resolveMsgIdAndPeer } from "../../helper/message-un
 import {
     defineOb11Action,
     type Ob11Action,
+    positiveIdSchema,
     resolveTargetPeer,
     resolveUid,
 } from "../base-action.js";
@@ -35,21 +36,21 @@ const forwardNodeSchema = z.object({
 });
 
 const sendGroupForwardMsgSchema = z.object({
-    group_id: z.number(),
+    group_id: positiveIdSchema,
     // 上界见 action/limits.ts
     messages: z.array(z.unknown()).max(MAX_FORWARD_NODES).default([]),
 });
 
 const sendPrivateForwardMsgSchema = z.object({
-    user_id: z.number(),
+    user_id: positiveIdSchema,
     // 上界见 action/limits.ts
     messages: z.array(z.unknown()).max(MAX_FORWARD_NODES).default([]),
 });
 
 const forwardSingleMsgSchema = z.object({
     message_id: z.union([z.number(), z.string()]),
-    group_id: z.number().optional(),
-    user_id: z.number().optional(),
+    group_id: positiveIdSchema.optional(),
+    user_id: positiveIdSchema.optional(),
 });
 
 type ForwardSingleMsgPayload = z.infer<typeof forwardSingleMsgSchema>;

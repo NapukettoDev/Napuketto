@@ -7,7 +7,7 @@
 import { NTGroupMemberRole } from "@napuketto/kernel";
 import { z } from "zod";
 import type { OneBotApi } from "../../api/onebot-api.js";
-import { defineOb11Action, type Ob11Action, resolveUid } from "../base-action.js";
+import { defineOb11Action, type Ob11Action, positiveIdSchema, resolveUid } from "../base-action.js";
 
 /** 默认禁言时长（秒）。 */
 const DEFAULT_BAN_DURATION = 30;
@@ -23,8 +23,8 @@ export function createGroupManageActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "set_group_kick",
             schema: z.object({
-                group_id: z.number(),
-                user_id: z.number(),
+                group_id: positiveIdSchema,
+                user_id: positiveIdSchema,
                 /** 是否拒绝加群请求（拉黑）。 */
                 reject_add_request: z.boolean().optional(),
                 /** 踢人理由。 */
@@ -44,8 +44,8 @@ export function createGroupManageActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "set_group_ban",
             schema: z.object({
-                group_id: z.number(),
-                user_id: z.number(),
+                group_id: positiveIdSchema,
+                user_id: positiveIdSchema,
                 /** 禁言时长（秒），0 解除。 */
                 duration: z.int().nonnegative().default(DEFAULT_BAN_DURATION),
             }),
@@ -60,7 +60,7 @@ export function createGroupManageActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "set_group_whole_ban",
             schema: z.object({
-                group_id: z.number(),
+                group_id: positiveIdSchema,
                 /** 是否开启全员禁言。 */
                 enable: z.boolean().default(true),
             }),
@@ -72,8 +72,8 @@ export function createGroupManageActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "set_group_admin",
             schema: z.object({
-                group_id: z.number(),
-                user_id: z.number(),
+                group_id: positiveIdSchema,
+                user_id: positiveIdSchema,
                 /** 是否设为管理员。 */
                 enable: z.boolean().default(true),
             }),
@@ -90,8 +90,8 @@ export function createGroupManageActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "set_group_card",
             schema: z.object({
-                group_id: z.number(),
-                user_id: z.number(),
+                group_id: positiveIdSchema,
+                user_id: positiveIdSchema,
                 /** 群名片（空串清除）。 */
                 card: z.string().optional().default(""),
             }),
@@ -103,7 +103,7 @@ export function createGroupManageActions(api: OneBotApi): Ob11Action[] {
         }),
         defineOb11Action({
             name: "set_group_name",
-            schema: z.object({ group_id: z.number(), group_name: z.string() }),
+            schema: z.object({ group_id: positiveIdSchema, group_name: z.string() }),
             handle: async (payload) => {
                 await api.groupApi.modifyGroupName(String(payload.group_id), payload.group_name);
                 return null;
@@ -112,7 +112,7 @@ export function createGroupManageActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "set_group_leave",
             schema: z.object({
-                group_id: z.number(),
+                group_id: positiveIdSchema,
                 /** 是否解散群（仅群主可用）。 */
                 is_dismiss: z.boolean().optional().default(false),
             }),

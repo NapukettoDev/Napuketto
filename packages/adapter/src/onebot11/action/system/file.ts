@@ -15,7 +15,12 @@ import { z } from "zod";
 import { cacheProtocolDownload } from "../../../internal/domain/media.js";
 import { resolveLocalMedia } from "../../../internal/infra/local-media.js";
 import type { OneBotApi } from "../../api/onebot-api.js";
-import { defineOb11Action, type Ob11Action, resolveTargetPeer } from "../base-action.js";
+import {
+    defineOb11Action,
+    type Ob11Action,
+    positiveIdSchema,
+    resolveTargetPeer,
+} from "../base-action.js";
 
 const downloadFileSchema = z.object({
     url: z.string(),
@@ -24,14 +29,14 @@ const downloadFileSchema = z.object({
 });
 
 const uploadGroupFileSchema = z.object({
-    group_id: z.number(),
+    group_id: positiveIdSchema,
     file: z.string().min(1),
     name: z.string().optional(),
     folder: z.string().optional(),
 });
 
 const uploadPrivateFileSchema = z.object({
-    user_id: z.number(),
+    user_id: positiveIdSchema,
     file: z.string().min(1),
     name: z.string().optional(),
 });

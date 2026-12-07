@@ -9,7 +9,7 @@ import type { DoubtFriendRequestInfo, FriendCategory, StrangerInfo } from "@napu
 import { z } from "zod";
 import type { OneBotApi } from "../../api/onebot-api.js";
 import type { FriendInfo } from "../../types/index.js";
-import { defineOb11Action, type Ob11Action } from "../base-action.js";
+import { defineOb11Action, type Ob11Action, positiveIdSchema } from "../base-action.js";
 
 /** 可疑好友申请默认获取数量。 */
 const DEFAULT_DOUBT_COUNT = 50;
@@ -45,7 +45,7 @@ export function createFriendQueryActions(api: OneBotApi): Ob11Action[] {
         }),
         defineOb11Action({
             name: "get_stranger_info",
-            schema: z.object({ user_id: z.int().positive(), no_cache: z.boolean().optional() }),
+            schema: z.object({ user_id: positiveIdSchema, no_cache: z.boolean().optional() }),
             handle: async (payload) => {
                 const info = await api.profileApi.getStrangerInfo(String(payload.user_id));
                 return {

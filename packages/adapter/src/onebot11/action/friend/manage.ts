@@ -11,7 +11,7 @@
 import { kernelError } from "@napuketto/kernel";
 import { z } from "zod";
 import type { OneBotApi } from "../../api/onebot-api.js";
-import { defineOb11Action, type Ob11Action, resolveUid } from "../base-action.js";
+import { defineOb11Action, type Ob11Action, positiveIdSchema, resolveUid } from "../base-action.js";
 
 /** 好友管理域动作工厂（friend_add_request / friend_remark / delete_friend /
  * doubt 申请处理 / send_like）。 */
@@ -39,7 +39,7 @@ export function createFriendManageActions(api: OneBotApi): Ob11Action[] {
         }),
         defineOb11Action({
             name: "set_friend_remark",
-            schema: z.object({ user_id: z.number(), remark: z.string() }),
+            schema: z.object({ user_id: positiveIdSchema, remark: z.string() }),
             handle: async (payload) => {
                 const uid = await resolveUid(String(payload.user_id), api.uinToUid);
                 api.friendApi.setFriendRemark(uid, payload.remark);
@@ -48,7 +48,7 @@ export function createFriendManageActions(api: OneBotApi): Ob11Action[] {
         }),
         defineOb11Action({
             name: "delete_friend",
-            schema: z.object({ user_id: z.number() }),
+            schema: z.object({ user_id: positiveIdSchema }),
             handle: async (payload) => {
                 const uid = await resolveUid(String(payload.user_id), api.uinToUid);
                 await api.friendApi.deleteFriend(uid);
@@ -65,7 +65,7 @@ export function createFriendManageActions(api: OneBotApi): Ob11Action[] {
         }),
         defineOb11Action({
             name: "send_like",
-            schema: z.object({ user_id: z.number(), times: z.number().optional() }),
+            schema: z.object({ user_id: positiveIdSchema, times: z.number().optional() }),
             handle: async (payload) => {
                 const uid = await resolveUid(String(payload.user_id), api.uinToUid);
                 await api.profileLikeApi.sendLike(uid, payload.times ?? 1);

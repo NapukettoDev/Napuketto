@@ -13,7 +13,13 @@ import { ChatType } from "@napuketto/kernel";
 import { z } from "zod";
 import type { OneBotApi } from "../../api/onebot-api.js";
 import { resolveMsgIdAndPeer } from "../../helper/message-unique.js";
-import { defineOb11Action, fetchMsgById, type Ob11Action, resolveUid } from "../base-action.js";
+import {
+    defineOb11Action,
+    fetchMsgById,
+    type Ob11Action,
+    positiveIdSchema,
+    resolveUid,
+} from "../base-action.js";
 
 const deleteMsgSchema = z.object({
     message_id: z.union([z.number(), z.string()]),
@@ -21,19 +27,19 @@ const deleteMsgSchema = z.object({
 
 const markMsgAsReadSchema = z
     .object({
-        user_id: z.number().optional(),
-        group_id: z.number().optional(),
+        user_id: positiveIdSchema.optional(),
+        group_id: positiveIdSchema.optional(),
     })
     .refine((v) => v.user_id !== undefined || v.group_id !== undefined, {
         message: "mark_msg_as_read 需要 user_id 或 group_id",
     });
 
 const markPrivateMsgAsReadSchema = z.object({
-    user_id: z.number(),
+    user_id: positiveIdSchema,
 });
 
 const markGroupMsgAsReadSchema = z.object({
-    group_id: z.number(),
+    group_id: positiveIdSchema,
 });
 
 const setMsgEmojiLikeSchema = z.object({
@@ -48,7 +54,7 @@ const setMsgEmojiLikeSchema = z.object({
 });
 
 const setInputStatusSchema = z.object({
-    user_id: z.number(),
+    user_id: positiveIdSchema,
     /** 输入事件类型：1=输入中，0=停止。 */
     event_type: z.number().optional(),
 });

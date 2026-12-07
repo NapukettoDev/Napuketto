@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 import type { OneBotApi } from "../../api/onebot-api.js";
-import { defineOb11Action, type Ob11Action } from "../base-action.js";
+import { defineOb11Action, type Ob11Action, positiveIdSchema } from "../base-action.js";
 import { MAX_FILE_IDS } from "../limits.js";
 
 /** 群文件操作域动作工厂（create/delete folder、delete/rename/move/trans file）。 */
@@ -13,7 +13,7 @@ export function createGroupFileOpActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "create_group_file_folder",
             schema: z.object({
-                group_id: z.number(),
+                group_id: positiveIdSchema,
                 folder_name: z.string(),
             }),
             handle: async (payload) => {
@@ -27,7 +27,7 @@ export function createGroupFileOpActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "delete_group_file",
             schema: z.object({
-                group_id: z.number(),
+                group_id: positiveIdSchema,
                 file_id: z.string(),
                 /** 兼容 go-cqhttp 的 file_ids 数组（取第一个）。 */
                 file_ids: z.array(z.string()).max(MAX_FILE_IDS).optional(),
@@ -41,7 +41,7 @@ export function createGroupFileOpActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "delete_group_folder",
             schema: z.object({
-                group_id: z.number(),
+                group_id: positiveIdSchema,
                 folder_id: z.string(),
             }),
             handle: async (payload) => {
@@ -55,7 +55,7 @@ export function createGroupFileOpActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "rename_group_file",
             schema: z.object({
-                group_id: z.number(),
+                group_id: positiveIdSchema,
                 file_id: z.string(),
                 new_name: z.string(),
             }),
@@ -71,7 +71,7 @@ export function createGroupFileOpActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "move_group_file",
             schema: z.object({
-                group_id: z.number(),
+                group_id: positiveIdSchema,
                 file_id: z.string(),
                 file_ids: z.array(z.string()).max(MAX_FILE_IDS).optional(),
                 /** 目标文件夹 ID（空为根目录）。 */
@@ -90,7 +90,7 @@ export function createGroupFileOpActions(api: OneBotApi): Ob11Action[] {
         defineOb11Action({
             name: "trans_group_file",
             schema: z.object({
-                group_id: z.number(),
+                group_id: positiveIdSchema,
                 file_id: z.string(),
             }),
             handle: async (payload) => {

@@ -23,7 +23,13 @@ import {
     toOb11MessageInfo,
 } from "../../helper/index.js";
 import type { OB11MessageInfo } from "../../types/index.js";
-import { defineOb11Action, fetchMsgById, type Ob11Action, resolveUid } from "../base-action.js";
+import {
+    defineOb11Action,
+    fetchMsgById,
+    type Ob11Action,
+    positiveIdSchema,
+    resolveUid,
+} from "../base-action.js";
 
 const getMsgSchema = z.object({
     message_id: z.union([z.number(), z.string()]),
@@ -186,12 +192,12 @@ async function fetchAndTranslateHistory(
 }
 
 const getGroupMsgHistorySchema = z.object({
-    group_id: z.number(),
+    group_id: positiveIdSchema,
     ...msgHistoryParamsSchema,
 });
 
 const getFriendMsgHistorySchema = z.object({
-    user_id: z.number(),
+    user_id: positiveIdSchema,
     ...msgHistoryParamsSchema,
 });
 
