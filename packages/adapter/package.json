@@ -1,7 +1,7 @@
 {
     "$schema": "https://json.schemastore.org/package.json",
     "name": "@napuketto/adapter",
-    "version": "0.28.0",
+    "version": "0.28.1",
     "type": "module",
     "description": "Protocol adapters (OneBot11 / Satori / KuroBridge / Milky) for Napuketto",
     "keywords": [
