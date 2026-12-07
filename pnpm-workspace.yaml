@@ -18,7 +18,7 @@ catalog:
   ws: ^8.23.1
   "@types/ws": ^8.18.2
   "@types/node": ^24.13.4
-  tsdown: ^0.23.7
+  tsdown: ^0.23.8
   vitest: ^5.1.2
   "@vitest/coverage-v8": ^5.1.2
 
