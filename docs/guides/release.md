@@ -8,6 +8,7 @@
 改动走 PR，`main` 由 ruleset 保护（PR + 1 审批 + merge queue + 必需检查 + 签名 +
 CodeQL）。`.github/workflows/release.yml` 采用 Changesets 标准 PR 模式：合入带 `.changeset/*.md` 的 PR 后，CI 自动创建或更新 `Version Packages` PR；合入该 PR 后再进入 `environment: release` 审批并发布到 npm。
 版本 PR 步骤通过 Changesets v2 的 `github-token` 输入传入发布 App 的安装令牌。
+Changesets 生成的 Markdown 沿用其默认输出，避免自动探测调用项目未提供的 `@biomejs/biome` 可执行命令。
 `.github/workflows/ci.yml` 三个并行 job，job name 就是必需检查 context：
 
 - `gate (build / check / test / coverage)`：Ubuntu，install → 依赖审计 → build → check →
