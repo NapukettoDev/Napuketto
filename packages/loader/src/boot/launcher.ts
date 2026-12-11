@@ -63,8 +63,8 @@ export interface LaunchOptions {
     ipc?: boolean;
     /**
      * 入站图片自动下载补丁（私有 native/ stub 组件）开关。
-     * true（缺省）/ undefined = 启用并注入状态文件路径；false = 注入
-     * NAPUKETTO_DISABLE_MEDIA_PATCH=1 killswitch（stub 跳过全部内存操作）。
+     * 仅 Windows 生效。true 显式启用旧版兼容行为，缺省注入
+     * NAPUKETTO_DISABLE_MEDIA_PATCH=1（stub 跳过补丁操作）。
      */
     nativeMediaPatch?: boolean;
     /** 自建宿主入口（默认 dist/host/self-host.cjs）。 */
@@ -149,6 +149,9 @@ export async function launchSelfHost(options: LaunchOptions): Promise<LaunchResu
     applyPathEnv(env, { stub, wrapperPath: options.qq.wrapperPath }, "win32");
     if (options.diagnostics === true) {
         options.onStage?.("诊断动作已启用（仅本地调试；diag.* 按方法 allowlist 执行）");
+    }
+    if (options.nativeMediaPatch === true) {
+        options.onStage?.("已显式启用旧版入站图片兼容补丁。补丁依赖 QQ 版本，并修改进程内存。");
     }
 
     // 标准 node 直接跑入口（不拉起 QQ，不注入）

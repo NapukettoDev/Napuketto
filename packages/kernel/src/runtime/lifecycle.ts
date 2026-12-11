@@ -1,5 +1,5 @@
 /**
- * KernelRuntime：内核服务聚合出口——固定装配「事件通道 → 原生桥 → 业务 API → 缓存」，
+ * KernelRuntime：内核服务聚合出口——先构造服务，再订阅缓存并注册原生桥。
  * 外部嵌入方只需 `createKernelRuntime({ session })` 即可拿到全部服务（无需理解桥/通道注册顺序）。
  * `dispose()` 幂等（桥/缓存 unregister + 通道 dispose）；`reportOnlineStatus` 默认 false，自建宿主建议 true。
  */
@@ -213,9 +213,9 @@ export function createKernelRuntime(opts: KernelRuntimeOptions): KernelRuntime {
     try {
         if (opts.autoRegister !== false) {
             groupCache.register();
+            buddyCache.register();
             msgBridge.register();
             registerSessionBridges(runtime);
-            buddyCache.register();
         }
         if (opts.reportOnlineStatus === true) {
             reportOnlineStatus(msgApi, opts.logger);

@@ -15,7 +15,6 @@ import {
     ENV,
     type EnvSource,
     logEnvKeys,
-    nativeContractEnvKeys,
     posixNetworkEnvKeys,
     readEnv,
     setEnv,
@@ -151,17 +150,14 @@ function applyLaunchFlags(
         setEnv(target, ENV.QUICK_UIN, options.quickUin, platform);
     }
 
-    setEnv(
-        target,
-        ENV.MEDIA_PATCH_STATUS,
-        mediaPatchStatusPath(options.cfgDir, platform),
-        platform,
-    );
-    if (options.nativeMediaPatch === true) {
-        // 显式 true：清除继承 / extraEnv 的 killswitch（显式配置优先）
-        unsetEnv(target, ENV.MEDIA_PATCH_DISABLE, platform);
-    } else if (options.nativeMediaPatch === false) {
-        setEnv(target, ENV.MEDIA_PATCH_DISABLE, "1", platform);
+    unsetEnv(target, ENV.MEDIA_PATCH_DISABLE, platform);
+    unsetEnv(target, ENV.MEDIA_PATCH_SKIPPED, platform);
+    unsetEnv(target, ENV.MEDIA_PATCH_STATUS, platform);
+    if (platform === "win32") {
+        setEnv(target, ENV.MEDIA_PATCH_STATUS, mediaPatchStatusPath(options.cfgDir), platform);
+        if (options.nativeMediaPatch !== true) {
+            setEnv(target, ENV.MEDIA_PATCH_DISABLE, "1", platform);
+        }
     }
 }
 
@@ -198,8 +194,8 @@ function applyBooleanFlag(
 }
 
 /** 补丁状态文件路径（与账号数据目录同层，保持既有可观测面）。 */
-function mediaPatchStatusPath(cfgDir: string, platform: NodeJS.Platform): string {
-    return joinForPlatform(cfgDir, platform, "media-patch-status.json");
+function mediaPatchStatusPath(cfgDir: string): string {
+    return joinForPlatform(cfgDir, "win32", "media-patch-status.json");
 }
 
 /**
@@ -222,7 +218,6 @@ export function buildLaunchEnv(
     copyKeys(env, parentEnv, configEnvKeys(), platform);
     copyKeys(env, parentEnv, logEnvKeys(), platform);
     copyKeys(env, parentEnv, controlEnvKeys(), platform);
-    copyKeys(env, parentEnv, nativeContractEnvKeys(), platform);
 
     // 调用方显式逃生口（未类型化的值）；随后由强类型字段覆盖。
     if (options.extraEnv !== undefined) {

@@ -118,13 +118,12 @@ test.each(groupQueries)(
             expected(groups[1], ordinaryMember.uin, "Unmapped member", "Group card", "member"),
         );
         expect(driver.calls).toContainEqual({
-            method: "group.getAllMemberList",
-            args: [groups[0], true],
+            method: "group.getMemberInfo",
+            args: [groups[0], [driver.login.uid], true],
         });
-        expect(driver.calls).toContainEqual({
-            method: "group.getAllMemberList",
-            args: [groups[1], true],
-        });
+        expect(driver.calls.filter(({ method }) => method === "group.getAllMemberList")).toEqual([
+            { method: "group.getAllMemberList", args: [groups[1], true] },
+        ]);
         expect(driver.calls).toContainEqual({
             method: "group.getUidByUins",
             args: [[ordinaryMember.uin]],

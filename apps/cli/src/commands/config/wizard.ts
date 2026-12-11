@@ -144,7 +144,7 @@ async function selectAccount(config: CliConfig, action: "edit" | "delete"): Prom
 async function editGlobalSettings(config: CliConfig): Promise<void> {
     config.autoRestart = answer(
         await confirm({
-            message: "账号进程崩溃后自动重启（autoRestart）？",
+            message: "账号遇到可恢复故障后自动重启（autoRestart）？",
             initialValue: config.autoRestart,
         }),
     );
@@ -171,7 +171,7 @@ async function editGlobalSettings(config: CliConfig): Promise<void> {
     );
     config.nativeMediaPatch = answer(
         await confirm({
-            message: "启用 QQ 入站图片自动下载补丁（nativeMediaPatch）？",
+            message: "启用 Windows 旧版收图兼容补丁（nativeMediaPatch，会修改进程内存）？",
             initialValue: config.nativeMediaPatch,
         }),
     );

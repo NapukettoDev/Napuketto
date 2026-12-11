@@ -5,7 +5,8 @@
 #   docker compose up -d
 #   docker compose logs -f                     # 看首启：下载 QQ → 解包 → 二维码
 #
-# 数据全在 ./.napuketto（账号目录、日志、二维码、QQ 原生文件），重建容器不丢；
+# 保留完整 ./.napuketto（nt_qq、受管 home、账号目录、日志、二维码和 QQ 构件缓存），
+# 重建时沿用同一数据挂载；切换框架前正常停止旧实例并确认退出。
 # 升级只换 image tag（或 docker compose pull），配置与已登录票据保留。
 services:
     napuketto:
@@ -34,7 +35,7 @@ services:
         volumes:
             # 必填：配置文件缺失时入口脚本会给出提示并以 78 退出；默认只读挂载，如需在容器内修改配置可去掉 :ro
             - ./napuketto.toml:/app/napuketto.toml:ro
-            # 数据根：账号目录 / 日志 / 二维码 / QQ 原生文件（约 300MB）
+            # 完整数据根，含 QQ 原生登录数据及缓存
             - ./.napuketto:/app/.napuketto
             # 可选：复用宿主机已安装的 Linux QQ，跳过约 190MB 下载
             # - /opt/QQ:/opt/QQ:ro

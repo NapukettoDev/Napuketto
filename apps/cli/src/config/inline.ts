@@ -5,7 +5,7 @@
  */
 import process from "node:process";
 import { configError, errorMessage, isRecord } from "@napuketto/kernel";
-import { type CliConfig, parseCliConfig } from "./schema.js";
+import { type CliConfig, parseCliConfig, parseNativeMediaPatch } from "./schema.js";
 
 // 本模块不 import logger：logger.ts 反向依赖本模块判内联来源，反向 import 会成环。
 
@@ -83,4 +83,9 @@ function parseJsonObject(text: string): Record<string, unknown> {
  */
 export function parseInlineConfig(text: string): CliConfig {
     return parseCliConfig(parseJsonObject(text));
+}
+
+/** 从内联配置读取直启所需的全局补丁设置。 */
+export function parseInlineNativeMediaPatch(text: string): boolean {
+    return parseNativeMediaPatch(parseJsonObject(text));
 }

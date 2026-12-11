@@ -17,10 +17,11 @@
 HOST_TEST_ADDON=<测试 addon> node --test --test-reporter=dot packages/loader/tests/host/bootstrap/self-host-process.integration.mjs
 ```
 
-覆盖完整引导时序（加载 → O3 注册 → 创建启动会话 → engine 初始化 → 登录 → `session.init` → `startup.start` → 消息监听 → 上报在线状态 → 其余业务监听 → IPC `ready` → 断管/控制停机 → 监听释放与退出），以及缺入口、缺 O3、部分监听注册失败回滚与显式探测方法名落盘。
+覆盖完整引导时序（加载 → O3 注册 → 创建启动会话 → engine 初始化 → 登录 → `session.init` → `startup.start` → 缓存订阅与协议装配 → 原生监听 → IPC `ready` → 上报在线状态 → 监听释放与退出）。夹具在注册群监听时同步推送群列表，在 `setStatus` 中推送首条消息，核对 IPC 帧顺序、OB11 群成员角色与零群列表刷新。另覆盖缺入口、缺 O3、部分监听注册失败回滚与显式探测方法名落盘。
 
 ## 打包、容器与独立重建核验
 
+- **Windows x64 补丁关闭路径（2026-12-11）**：用 llvm-mingw Release 重建自研 stub。`llvm-readobj --coff-exports` 和 `llvm-objdump -p` 对照旧构件，101 条导出与 98 条转发一致。独立进程仅以 `LoadLibraryW` 加载 stub，禁用时新构件同步返回 `NAPUKETTO_MEDIA_PATCH_SKIPPED=1`，加载前后均为 2 个线程且没有状态文件。旧构件通过新写入的 `disabled_by_env` 状态文件确认禁用。此检查未加载 QQ 或 `wrapper.node`。
 - **打包核验（[pack-loader.ts](../../../../tooling/release/pack-loader.ts)）**：打包并逐字节比对双平台 stub 与原生提交 gitlink、宿主 CJS 入口及发行清单，确保私有原生源码不进入 npm tarball。
 - **容器与跨宿主验证**：Docker `full` / `slim` 镜像按锁定 CLI 版本与 SHA-512 SRI 安装，[open-config.ts](../../../../apps/create/src/open-config.ts) 覆盖空格、Unicode 与特殊字符路径。
 - **独立编译与签名边界**：public registry tarball 通过 npm provenance 绑定仓库发布工作流与 SHA-512 摘要；Windows `Get-AuthenticodeSignature` 与 Linux 分离签名目前仍由发布方人工核对 gitlink 与构建产物。真实官方 `wrapper.node` + 私有 stub 在双平台下的端到端登录、原生 fd 1 输出与立即重启仍需授权测试账号复核。

@@ -115,6 +115,10 @@ function waitLoginConnected(
             resolve();
         };
         listenerId = tryRegisterConnectListener(raw, finish);
+        if (settled) {
+            removeConnectListener(raw, listenerId);
+            return;
+        }
         timer = setTimeout(finish, timeoutMs ?? NETWORK_READY_TIMEOUT_MS);
         // 不阻塞进程自然退出
         timer.unref?.();

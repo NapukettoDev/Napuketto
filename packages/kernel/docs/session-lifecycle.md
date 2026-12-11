@@ -5,12 +5,14 @@
 
 ## 登录与快速登录超时兜底
 
+一个 core 同时只持有一次登录，宿主退出后丢弃迟到的原生结果。普通启动在初始化之后读取一次历史列表，扫码启动跳过历史查询。空历史列表允许回退扫码。挂起的原生快登入口无法取消，超时后必须结束旧宿主。扫码手动刷新和过期刷新共用在途请求及整轮上限。
+
+会话激活绑定已采纳的 UIN 和 UID，并且需要本代 `init → start` 完成信号及消息服务。启动异常或就绪超时终止装配。未验证可在同一原生会话重绑账号时，通过重启切换。
+
 - 显式指定的账号缺失时抛 `NOT_FOUND`，不会回退到其他历史账号。网络错误允许在 MSF 就绪后重试，初次尝试计入三次总上限。
 - `quickLogin` 对 `getLoginList` 与每次 `attemptQuickLogin` 用 `raceWithTimeout` 包裹，默认 `QUICK_LOGIN_TIMEOUT_MS = 20_000`（`QuickLoginOptions.quickLoginTimeoutMs` 可配）。
-- 超时按登录失败处理：`快速登录失败: 快速登录超时`（`NOT_LOGIN`），复用既有 catch / 扫码回退语义；文案不含网络错误特征，不进重试循环。
-- 底层 NAPI promise 无法取消，超时后悬挂丢弃，不做 removeListener 或中断清理。
+- 快登超时返回 `LOGIN_TIMEOUT`，旧宿主关停时丢弃仍挂起的原生 promise。
 - `QrLoginSession.start` 的 `quickUin` 路径在 `quickLoginWithUin` **之前**先 `restartTimeout()`，保证挂起时 120s 兜底计时存在；超时 failed 后迟到结果不得复活会话或重复出码。
-- loader 软重登显式传 `quickLoginTimeoutMs: 20000`，固化口径。
 
 ## 二维码交付与生命周期
 

@@ -5,10 +5,11 @@
 
 ## 平台参数与路径解析
 
-- 平台类型按 `process.platform` 映射为 `KLINUX` / `KMAC` / `KWINDOWS`（默认）；`resolveAppidQua()` 优先内置 qua，解析不到才从 `major.node` 扫描并拼接 qua（Linux 用 `_` 连接版本）。
+- 自建宿主使用已选定构件的版本和同目录 `major.node` 中的 appid 与 qua。无法确认与当前平台及版本匹配的嵌入 qua 时终止启动。engine 的 `app_version`、登录和会话的 `clientVer` 使用同一完整版本，`deviceInfo.buildVer` 保留已部署的完整版本格式。
 - `buildEngineConfig` / `buildSessionConfig` 接受显式 `platform` 覆盖；`use_xlog` 在非 Windows 打开。
 - Core 登录和会话激活优先使用显式 `appid`，缺省从 `wrapper.node` 同目录的 `major.node` 解析（路径优先取 wrapper 上下文的 `wrapperPath`，其次取 `NAPUKETTO_WRAPPER_PATH`），解析失败抛 `INVALID_PARAM`。
 - `resolveQqUserDataRoot`：Linux 直接用数据根（`NAPUKETTO_DATA_ROOT` 或 `attachWrapper` 的 `env.dataRoot`）；Windows 走官方 `getNTUserDataInfoConfig()` + `Tencent Files` 兜底。`resolveQqGlobalPath` 统一拼 `<数据根>/nt_qq/global`，不读写 `$HOME`。
+- 自建宿主使用同一个 engine 全局路径作为登录、会话和媒体读取的解析结果，下载位置是其下的 `FileRecv`。
 - 调试入口注入 `NAPUKETTO_SANDBOX_ROOT` 时，Windows 与 Linux 都使用已校验的沙箱数据根。配置、数据和日志路径在写盘前检查真实路径边界：不存在的路径按最近的真实祖先解析，已有的符号链接和 junction 按其目标检查。
 
 ## 事件桥（`src/native/bridge/`）

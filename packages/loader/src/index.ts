@@ -23,6 +23,8 @@ export type {
     QqReleasesFile,
 } from "./artifacts/manifests/releases.js";
 export {
+    compareQqVersions,
+    isQqVersion,
     QQ_RELEASES_SCHEMA,
     releaseArch,
     releasePlatform,
@@ -36,7 +38,13 @@ export {
 } from "./artifacts/releases.js";
 export type { SevenZipResult } from "./artifacts/seven-zip.js";
 export { ensureLinuxSevenZip, findSevenZip, linuxSevenZipUrl } from "./artifacts/seven-zip.js";
-export type { QqFileSource, QqInstallInfo, ResolveQqFilesOptions } from "./artifacts/types.js";
+export type {
+    EnsureQqFilesOptions,
+    QqArtifactOrigin,
+    QqFileSource,
+    QqInstallInfo,
+    ResolveQqFilesOptions,
+} from "./artifacts/types.js";
 export { ENV } from "./boot/env-keys.js";
 export type { LaunchOptions, LaunchResult } from "./boot/launcher.js";
 export { defaultStubDir, launchSelfHost } from "./boot/launcher.js";
@@ -49,7 +57,11 @@ export {
     resolveWinHostNode,
     WIN_NODE_DIR_NAME,
 } from "./boot/win-node.js";
-export { QR_LINE_PREFIX } from "./contract/constants.js";
+export {
+    EXIT_LOGIN_RESTART_REQUIRED,
+    EXIT_RECOVERABLE_HOST_FAILURE,
+    QR_LINE_PREFIX,
+} from "./contract/constants.js";
 export type {
     IpcActionMessage,
     IpcActionPayload,
@@ -148,3 +160,4 @@ export {
     writeAccountStopSentinel,
     writeStopSentinel,
 } from "./lifecycle/shutdown.js";
+export { type QqReadyState, readQqReady } from "./shared/qq-ready-state.js";

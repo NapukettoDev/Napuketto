@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import {
     ChatType,
@@ -24,6 +24,7 @@ import {
     makeWav,
 } from "../../../media/tests/test-support.js";
 import { getFreePort } from "../../../network/tests/test-support.js";
+import { degradeMessage } from "../../src/kurobridge/translate.js";
 import { createOb11ActionRegistry } from "../../src/onebot11/action/index.js";
 import {
     NapukettoOneBot11Adapter,
@@ -63,7 +64,11 @@ function raw(seq: number, elements: RawElement[] = []): RawMessage {
     };
 }
 
-function fixture(messages: RawMessage[] = [], system?: OneBotSystemOptions) {
+function fixture(
+    messages: RawMessage[] = [],
+    system?: OneBotSystemOptions,
+    logger?: OneBotApiOptions["logger"],
+) {
     const state = { submitted: 0, emoji: new Set<string>() };
     const service = stub<NodeIKernelMsgService>({
         sendMsg: async () => {
@@ -104,6 +109,7 @@ function fixture(messages: RawMessage[] = [], system?: OneBotSystemOptions) {
             uidToUin: async () => new Map([["u_resolved", "10004"]]),
         }),
         system,
+        logger,
     });
     const api = new OneBotApi(options, () => "compat");
     const registry = createOb11ActionRegistry({ api });
@@ -330,8 +336,8 @@ it("get_msg 的媒体 file 可按绝对路径、文件名、文件 ID 和 MD5 �
             expect(await readFile(file.file)).toEqual(png);
         }
         expect(await call("get_image", { file: privatePath })).toMatchObject({
-            retcode: 0,
-            data: {},
+            retcode: 102,
+            message: expect.stringContaining("图片不可用"),
         });
         expect(await call("get_image", { file: join(outside, "never-seen.png") })).toMatchObject({
             retcode: 102,
@@ -339,6 +345,157 @@ it("get_msg 的媒体 file 可按绝对路径、文件名、文件 ID 和 MD5 �
     } finally {
         cleanupTempDir(dir);
         cleanupTempDir(outside);
+    }
+});
+
+it("收图 URL 按需下载，并发 get_image 合并为一个已发布的缓存引用", async () => {
+    const dir = makeTempDir("ob11-image-download-");
+    const requests: string[] = [];
+    const server = await listenHttp((req, res) => {
+        requests.push(req.url ?? "");
+        res.setHeader("Content-Type", "image/png");
+        res.end(png);
+    });
+    try {
+        const path = "/image?rkey=fixture%2F%2B";
+        const url = `${server.url}${path}`;
+        const msg = raw(21, [
+            { elementType: ElementType.PIC, picElement: { originImageUrl: url } },
+        ]);
+        const { api, call } = fixture([msg], { cacheDir: dir });
+        const message_id = api.messageUnique.alloc(msg.msgId, peer);
+        expect(await call("get_msg", { message_id })).toMatchObject({
+            retcode: 0,
+            data: { message: [{ type: "image", data: { file: url, url } }] },
+        });
+        expect(requests).toEqual([]);
+        const [a, b] = await Promise.all([
+            call("get_image", { file: url }),
+            call("get_image", { message_id }),
+        ]);
+        expect(requests).toEqual([path]);
+        expect(a).toEqual(b);
+        expect(a).toMatchObject({ retcode: 0, data: { file: expect.any(String), url } });
+        const data = a.data;
+        if (
+            data === null ||
+            typeof data !== "object" ||
+            !("file" in data) ||
+            typeof data.file !== "string"
+        ) {
+            throw new Error("缺少已发布图片");
+        }
+        expect(extname(data.file)).toBe(".png");
+        expect(await readFile(data.file)).toEqual(png);
+    } finally {
+        await server.close();
+        cleanupTempDir(dir);
+    }
+});
+
+it("缺完整链接保留消息；过期链接和非图片响应返回图片不可用且清理文件", async () => {
+    const dir = makeTempDir("ob11-image-expired-");
+    const seen: string[] = [];
+    const warnings: unknown[][] = [];
+    const server = await listenHttp((req, res) => {
+        const destination = req.url ?? "";
+        seen.push(destination);
+        res.statusCode = destination.startsWith("/expired") ? 403 : 200;
+        res.end("no authorized image");
+    });
+    try {
+        const msg = raw(22, [
+            {
+                elementType: ElementType.PIC,
+                picElement: { originImageUrl: "/download?appid=1407&fileid=fixture" },
+            },
+            { elementType: ElementType.TEXT, textElement: { content: "after" } },
+        ]);
+        const expired = raw(23, [
+            {
+                elementType: ElementType.PIC,
+                picElement: { picUrl: `${server.url}/expired?rkey=synthetic-expired-secret` },
+            },
+        ]);
+        const nonImage = raw(24, [
+            { elementType: ElementType.PIC, picElement: { picUrl: `${server.url}/html` } },
+        ]);
+        const { api, call } = fixture(
+            [msg, expired, nonImage],
+            { cacheDir: dir },
+            {
+                warn: (...args) => {
+                    warnings.push(args);
+                },
+                info: () => undefined,
+                debug: () => undefined,
+            },
+        );
+        const id = api.messageUnique.alloc(msg.msgId, peer);
+        expect(await call("get_msg", { message_id: id })).toMatchObject({
+            retcode: 0,
+            data: {
+                message: [
+                    { type: "text", data: { text: "[图片不可用]" } },
+                    { type: "text", data: { text: "after" } },
+                ],
+            },
+        });
+        expect(degradeMessage(msg)).toBe("[图片]after");
+        expect(await call("get_image", { message_id: id })).toMatchObject({
+            retcode: 102,
+            message: expect.stringContaining("图片不可用"),
+        });
+        expect(seen).toEqual([]);
+        for (const target of [expired, nonImage]) {
+            const message_id = api.messageUnique.alloc(target.msgId, peer);
+            const result = await call("get_image", { message_id });
+            expect(result).toMatchObject({
+                retcode: 102,
+                message: expect.stringContaining("图片下载失败"),
+            });
+            expect(JSON.stringify(result)).not.toContain("synthetic-expired-secret");
+        }
+        expect(seen).toEqual(["/expired?rkey=synthetic-expired-secret", "/html"]);
+        expect(warnings).toEqual([["ob11: 入站图片下载失败"], ["ob11: 入站图片下载失败"]]);
+        expect(
+            (await readdir(dir, { recursive: true })).filter((entry) => entry.includes("entry-")),
+        ).toEqual([]);
+    } finally {
+        await server.close();
+        cleanupTempDir(dir);
+    }
+});
+
+it("停止媒体缓存时取消在途 get_image 并清理未完成的条目", async () => {
+    const dir = makeTempDir("ob11-image-abort-");
+    const started = Promise.withResolvers<void>();
+    const server = await listenHttp((_req, res) => {
+        res.writeHead(200, { "Content-Type": "image/png" });
+        res.write(png.subarray(0, 24));
+        started.resolve();
+    });
+    try {
+        const msg = raw(25, [
+            { elementType: ElementType.PIC, picElement: { picUrl: `${server.url}/slow` } },
+        ]);
+        const { api, call } = fixture([msg], { cacheDir: dir });
+        const message_id = api.messageUnique.alloc(msg.msgId, peer);
+        const pending = call("get_image", { message_id });
+        await Promise.race([
+            started.promise,
+            pending.then((result) => {
+                throw new Error(`图片请求未抵达测试服务: ${result.retcode} ${result.message}`);
+            }),
+        ]);
+        api.mediaCache.stop();
+        await expect(pending).resolves.toMatchObject({ retcode: 106, message: "图片查询已取消" });
+        expect(
+            (await readdir(dir, { recursive: true })).filter((entry) => entry.includes("entry-")),
+        ).toEqual([]);
+    } finally {
+        await server.close();
+        cleanupTempDir(dir);
     }
 });
 

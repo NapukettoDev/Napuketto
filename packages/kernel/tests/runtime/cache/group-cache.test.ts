@@ -8,6 +8,8 @@ import type {
     GroupDetailInfo,
     GroupListener,
     GroupMember,
+    NodeIKernelGroupService,
+    NodeIKernelMsgService,
     NodeIQQNTWrapperSession,
 } from "../../../src/types/index.js";
 import { GroupListUpdateType, GroupMemberDataSource } from "../../../src/types/index.js";
@@ -74,7 +76,7 @@ describe("GroupCache 请求生命周期", () => {
     });
 
     it("换代后，旧列表和详情请求结束时保留新一代的去重记录", async () => {
-        const { cache, loadList, loadDetail } = fixture();
+        const { cache, channel, loadList, loadDetail } = fixture();
         const oldList = Promise.withResolvers<Group[]>();
         const newList = Promise.withResolvers<Group[]>();
         const oldDetail = Promise.withResolvers<GroupDetailInfo>();
@@ -102,7 +104,8 @@ describe("GroupCache 请求生命周期", () => {
         expect(loadList).toHaveBeenCalledTimes(2);
         expect(loadDetail).toHaveBeenCalledTimes(2);
 
-        newList.resolve([group("new")]);
+        channel.emit("Group/onGroupListUpdate", GroupListUpdateType.ALL, [group("new")]);
+        newList.resolve([]);
         newDetail.resolve(detail("new"));
         await expect(Promise.all([secondList, sharedList])).resolves.toEqual([
             group("new"),
@@ -121,10 +124,12 @@ describe("GroupCache 请求生命周期", () => {
         loadList.mockReturnValueOnce(pendingList.promise);
         loadMembers.mockReturnValueOnce(pendingMembers.promise);
         const list = cache.getGroup("100");
+        const allMembers = cache.getMembers("100");
         const member = cache.getMember("100", "u_1");
         channel.emit("Group/onGroupListInited", true);
         pendingList.resolve([group("old")]);
         pendingMembers.resolve([]);
+        await expect(allMembers).resolves.toEqual([]);
         await expect(list).resolves.toBeUndefined();
         await expect(member).resolves.toBeUndefined();
         expect(loadMember).not.toHaveBeenCalled();
@@ -135,7 +140,7 @@ describe("GroupCache 请求生命周期", () => {
         const { api, cache, channel, loadMembers, loadMember } = fixture();
         const oldMember = Promise.withResolvers<GroupMember[]>();
         const member = { uid: "u_1", uin: "1", nick: "new" };
-        loadMembers.mockResolvedValueOnce([]).mockResolvedValueOnce([member]);
+        loadMembers.mockResolvedValueOnce([member]);
         loadMember.mockReturnValueOnce(oldMember.promise);
         const first = cache.getMember("100", member.uid);
         await vi.waitFor(() => expect(loadMember).toHaveBeenCalledTimes(1));
@@ -215,12 +220,90 @@ describe("GroupCache 请求生命周期", () => {
         channel.emit("Group/onGroupListInited", true);
         const refresh = Promise.withResolvers<Group[]>();
         loadList.mockReturnValueOnce(refresh.promise);
-        const first = cache.listGroupsRefreshed();
+        const first = cache.listGroupsRefreshed(true);
         cache.unregister();
         cache.register();
         channel.emit("Group/onGroupListUpdate", GroupListUpdateType.ALL, [group("new")]);
         refresh.resolve([group("old")]);
         await expect(first).resolves.toEqual([]);
         expect(cache.listGroups()).toEqual([group("new")]);
+    });
+
+    it("冷列表请求与显式强刷共享一次原生刷新，确认空列表后只在强刷时重查", async () => {
+        const channel = new NTEventChannel<GroupListener, "Group">("Group");
+        const queries: boolean[] = [];
+        const nativeResult = { result: 0, errMsg: "" };
+        let snapshot: Group[] = [];
+        const service: Partial<NodeIKernelGroupService> = {
+            getGroupList: async (force) => {
+                queries.push(force);
+                channel.emit("Group/onGroupListUpdate", GroupListUpdateType.ALL, snapshot);
+                return nativeResult;
+            },
+            getGroupDetailInfo: async () => nativeResult,
+            getAllMemberList: vi.fn(),
+        };
+        const msg: Partial<NodeIKernelMsgService> = { getMsgsByMsgId: vi.fn() };
+        const session: Partial<NodeIQQNTWrapperSession> = {
+            getGroupService: () => service as NodeIKernelGroupService,
+            getMsgService: () => msg as NodeIKernelMsgService,
+        };
+        const groupApi = new GroupApi(session as NodeIQQNTWrapperSession, { channel });
+        using cache = new GroupCache({ channel, groupApi });
+        cache.register();
+
+        const initial = cache.listGroupsRefreshed();
+        const concurrent = cache.listGroupsRefreshed(true);
+        await expect(Promise.all([initial, concurrent])).resolves.toEqual([[], []]);
+        await expect(cache.listGroupsRefreshed()).resolves.toEqual([]);
+        await expect(cache.getGroup("100")).resolves.toBeUndefined();
+        expect(queries).toEqual([true]);
+
+        snapshot = [group("fixture")];
+        await expect(cache.listGroupsRefreshed(true)).resolves.toEqual(snapshot);
+        expect(queries).toEqual([true, true]);
+    });
+
+    it("首条群消息并发回填同一发送者时只查单成员，缓存更新优先于迟到结果", async () => {
+        const channel = new NTEventChannel<GroupListener, "Group">("Group");
+        const initial = { uid: "u_1", uin: "10001", nick: "first" };
+        const updated = { ...initial, nick: "updated" };
+        const response = Promise.withResolvers<{
+            result: number;
+            errMsg: string;
+            infos: Map<string, GroupMember>;
+        }>();
+        const getMemberInfo = vi.fn(() => response.promise);
+        const getAllMemberList = vi.fn();
+        const service: Partial<NodeIKernelGroupService> = {
+            getGroupList: vi.fn(),
+            getGroupDetailInfo: vi.fn(),
+            getMemberInfo,
+            getAllMemberList,
+        };
+        const msg: Partial<NodeIKernelMsgService> = { getMsgsByMsgId: vi.fn() };
+        const session: Partial<NodeIQQNTWrapperSession> = {
+            getGroupService: () => service as NodeIKernelGroupService,
+            getMsgService: () => msg as NodeIKernelMsgService,
+        };
+        using cache = new GroupCache({
+            channel,
+            groupApi: new GroupApi(session as NodeIQQNTWrapperSession, { channel }),
+        });
+        cache.register();
+
+        const first = cache.getMember("100", "u_1");
+        const concurrent = cache.getMember("100", "u_1");
+        channel.emit(
+            "Group/onMemberInfoChange",
+            "100",
+            GroupMemberDataSource.NETWORK,
+            new Map([[updated.uid, updated]]),
+        );
+        response.resolve({ result: 0, errMsg: "", infos: new Map([[initial.uid, initial]]) });
+        await expect(Promise.all([first, concurrent])).resolves.toEqual([updated, updated]);
+        await expect(cache.getMember("100", "u_1")).resolves.toEqual(updated);
+        expect(getMemberInfo).toHaveBeenCalledExactlyOnceWith("100", ["u_1"], true);
+        expect(getAllMemberList).not.toHaveBeenCalled();
     });
 });

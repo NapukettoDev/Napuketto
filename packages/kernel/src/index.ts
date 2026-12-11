@@ -154,6 +154,7 @@ export {
     probeRuntime,
     RecentContactBridge,
     readMachineGuid,
+    receivedImageUrl,
     resolveAppidQua,
     resolveQQVersion,
     resolveQqGlobalPath,

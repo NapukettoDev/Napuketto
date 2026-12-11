@@ -27,6 +27,10 @@ let enabled = false;
  * 直写 fd 等 JS 层拦不住的污染），父进程可主动查询重同步。 */
 let lastStatus: IpcStatusPayload | null = null;
 let eventForwardingEnabled = false;
+const MAX_PENDING_EVENTS = 128;
+let pendingEvents: string[] = [];
+let pendingEventBytes = 0;
+let pendingEventsOverflowed = false;
 
 let onOutputLost: (() => void) | undefined;
 
@@ -61,17 +65,24 @@ export async function flushIpc(): Promise<void> {
     }
 }
 
+function encodeLine(message: IpcMessage): string | undefined {
+    try {
+        return encodeIpcMessage(message);
+    } catch {
+        log("[ipc] 无法编码输出帧");
+        return undefined;
+    }
+}
+
 function sendIpc(message: IpcMessage): boolean {
     if (!enabled || isShuttingDown()) {
         return false;
     }
-    let line: string;
-    try {
-        line = encodeIpcMessage(message);
-    } catch {
-        log("[ipc] 无法编码输出帧");
-        return false;
-    }
+    const line = encodeLine(message);
+    return line !== undefined && writeIpcLine(line);
+}
+
+function writeIpcLine(line: string): boolean {
     try {
         if (onOutputLost === undefined) {
             process.stdout.write(line);
@@ -109,7 +120,7 @@ export function readReadySelf(): SelfInfo | undefined {
 export function sendStatus(
     phase: IpcBootPhase,
     message?: string,
-    error?: { code: string; message: string },
+    error?: IpcStatusPayload["error"],
     selfInfo?: SelfInfo,
 ): void {
     const payload: IpcStatusPayload = {
@@ -119,6 +130,9 @@ export function sendStatus(
         ...(error !== undefined ? { error } : {}),
     };
     eventForwardingEnabled = false;
+    if (phase !== "ready") {
+        clearPendingEvents();
+    }
     lastStatus = payload;
     replayStatus();
 }
@@ -129,6 +143,13 @@ export function replayStatus(): void {
     if (payload !== null && sendIpc({ v: IPC_VERSION, type: "status", payload })) {
         if (payload.phase === "ready") {
             eventForwardingEnabled = true;
+            const events = pendingEvents;
+            clearPendingEvents();
+            for (const line of events) {
+                if (!writeIpcLine(line)) {
+                    break;
+                }
+            }
         }
     }
 }
@@ -170,12 +191,45 @@ export function sendQr(pngBase64: string, qrcodeUrl: string): void {
     sendIpc({ v: IPC_VERSION, type: "qr", payload: { pngBase64, qrcodeUrl } });
 }
 
-/** kernel / OB11 事件统一在 ready 写出后转发。装配期间的事件不积压。 */
-export function sendEvent(service: string, name: string, args: unknown[]): void {
-    if (!eventForwardingEnabled) {
+function clearPendingEvents(): void {
+    pendingEvents = [];
+    pendingEventBytes = 0;
+    pendingEventsOverflowed = false;
+}
+
+function holdPendingEvent(message: IpcMessage): void {
+    if (pendingEventsOverflowed) {
         return;
     }
-    sendIpc({ v: IPC_VERSION, type: "event", payload: { service, name, args } });
+    const line = encodeLine(message);
+    if (line === undefined) {
+        return;
+    }
+    const bytes = Buffer.byteLength(line);
+    if (
+        pendingEvents.length >= MAX_PENDING_EVENTS ||
+        pendingEventBytes + bytes > DEFAULT_MAX_IPC_LINE_BYTES
+    ) {
+        pendingEventsOverflowed = true;
+        log("[ipc] 首批事件缓冲已满，丢弃余下的装配期事件");
+        return;
+    }
+    pendingEvents.push(line);
+    pendingEventBytes += bytes;
+}
+
+/** 原生桥注册期间可能同步交付消息，必须在 ready 写出后再转发。 */
+export function sendEvent(service: string, name: string, args: unknown[]): void {
+    const message: IpcMessage = {
+        v: IPC_VERSION,
+        type: "event",
+        payload: { service, name, args },
+    };
+    if (eventForwardingEnabled) {
+        sendIpc(message);
+    } else if (enabled && lastStatus?.phase === "sessioning" && !isShuttingDown()) {
+        holdPendingEvent(message);
+    }
 }
 
 /** 结构化日志转发（pino level）。 */

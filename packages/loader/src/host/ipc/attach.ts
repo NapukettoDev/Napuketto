@@ -116,16 +116,13 @@ export function attachIpcServices(
             if (event !== "Group/onGroupNotifiesUpdated" || typeof doubt !== "boolean") {
                 return;
             }
-            const self = readReadySelf();
-            if (self?.uin !== services.self.uin) {
-                return;
-            }
-            publishGroupRequests(
-                services,
-                doubt,
-                notifies,
-                () => active && readReadySelf() === self,
-            ).catch((err: unknown) => log(`ipc: 群请求转发失败: ${getErrorMessage(err)}`));
+            const canSend = (): boolean => {
+                const self = readReadySelf();
+                return active && (self === undefined || self.uin === services.self.uin);
+            };
+            publishGroupRequests(services, doubt, notifies, canSend).catch((err: unknown) =>
+                log(`ipc: 群请求转发失败: ${getErrorMessage(err)}`),
+            );
         });
         forwardChannel(services.friendChannel, stops);
         forwardChannel(services.recentContactChannel, stops);

@@ -4,7 +4,7 @@
  * ——回退过期 appid（537237765 属 9.9.31，登录服务已被腾讯下线）会让扫码「请下载最新版」且极难排查。
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { hostname, type as osType, version as osVersionString, platform, release } from "node:os";
 import { kernelError } from "../../infra/index.js";
 import { hasCallableProp } from "../../infra/type-guards.js";
@@ -14,6 +14,7 @@ import type {
     WrapperSessionInitConfig,
 } from "../../types/index.js";
 import { PlatformType as PlatformTypeValue, VendorType } from "../../types/index.js";
+import type { SelectedQqVersion } from "./types.js";
 
 /** app_type=4：桌面端应用类型（engine.initWithDeskTopConfig 契约；移动端为其它值）。 */
 const APP_TYPE_DESKTOP = 4;
@@ -75,7 +76,7 @@ function systemInfo(): { platVer: string; osVersion: string; devType: string } {
 const DIGITS_ONLY_RE = /^\d+$/;
 
 /** major.node 内嵌 qua（如 `V1_LNX_NQ_3.2.35_54395_GW_B`）扫描正则。 */
-const QUA_RE = /V1_(?:WIN|LNX|MAC)_NQ_[A-Za-z0-9._-]+_GW_B/;
+const QUA_RE = /^V1_(?:WIN|LNX|MAC)_NQ_[A-Za-z0-9._-]+_GW_B/;
 
 /** 当前平台 → wrapper PlatformType（未知平台按 Windows 处理，保持旧行为）。 */
 export function detectPlatformType(): PlatformTypeValue {
@@ -112,31 +113,34 @@ export function buildQua(fullVersion: string, platform: PlatformTypeValue): stri
 
 /** 从 major.node 扫描 qua（找不到返回 null；读文件失败同样返回 null）。 */
 export function parseQuaFromMajor(majorPath: string): string | null {
-    if (!existsSync(majorPath)) {
-        return null;
-    }
-    let buf: Buffer;
+    const buffer = readMajor(majorPath);
+    return buffer === null ? null : (scanQuaMarkers(buffer).next().value ?? null);
+}
+
+function readMajor(majorPath: string): Buffer | null {
     try {
-        buf = readFileSync(majorPath);
+        return readFileSync(majorPath);
     } catch {
         return null;
     }
+}
+
+function* scanQuaMarkers(buf: Buffer): Generator<string, void> {
     // 大文件（~110MB）逐段扫描，避免整体转字符串的内存峰值。
     const marker = Buffer.from("V1_", "latin1");
     let pos = 0;
     while (pos < buf.length) {
         const idx = buf.indexOf(marker, pos);
         if (idx === -1) {
-            return null;
+            return;
         }
         const slice = buf.subarray(idx, Math.min(idx + 80, buf.length)).toString("latin1");
         const matched = QUA_RE.exec(slice)?.[0];
         if (matched !== undefined) {
-            return matched;
+            yield matched;
         }
         pos = idx + marker.length;
     }
-    return null;
 }
 
 /**
@@ -145,16 +149,8 @@ export function parseQuaFromMajor(majorPath: string): string | null {
  * 返回 null 表示解析失败（调用方应显式报错，不再回退硬编码 appid）。
  */
 export function parseAppidFromMajor(majorPath: string): string | null {
-    if (!existsSync(majorPath)) {
-        return null;
-    }
-    let buf: Buffer;
-    try {
-        buf = readFileSync(majorPath);
-    } catch {
-        return null;
-    }
-    return scanAppidMarkers(buf);
+    const buffer = readMajor(majorPath);
+    return buffer === null ? null : scanAppidMarkers(buffer);
 }
 
 /** 扫描 buf 中所有 QQAppId/ 标记，返回第一个纯数字串（无则 null）。 */
@@ -167,7 +163,7 @@ function scanAppidMarkers(buf: Buffer): string | null {
             return null;
         }
         const str = readMarkerValue(buf, idx + marker.length);
-        if (DIGITS_ONLY_RE.test(str)) {
+        if (DIGITS_ONLY_RE.test(str) && Number(str) > 0) {
             return str;
         }
         pos = idx + marker.length + str.length + 1;
@@ -195,18 +191,47 @@ export function resolveAppidQua(
     majorPath?: string,
     platform: PlatformTypeValue = detectPlatformType(),
 ): { appid: string; qua: string } {
-    const appid = majorPath !== undefined ? parseAppidFromMajor(majorPath) : null;
-    if (appid === null) {
+    const { appid, qua } = resolveSelectedQqVersion(fullVersion, majorPath, platform, false);
+    return { appid, qua };
+}
+
+export function resolveSelectedQqVersion(
+    fullVersion: string,
+    majorPath: string | undefined,
+    platform: PlatformTypeValue = detectPlatformType(),
+    requireEmbeddedQua = true,
+): SelectedQqVersion {
+    const buffer = majorPath === undefined ? null : readMajor(majorPath);
+    const appid = buffer === null ? null : scanAppidMarkers(buffer);
+    if (buffer === null || appid === null) {
         throw kernelError(
             "无法从 major.node 解析 appid，请确认 wrapper.node/major.node 完整，或更新 releases.json",
             "INVALID_STATE",
         );
     }
-    // qua 优先取 major.node 内嵌值（版本绑定最准）；解析不到再按平台拼接。
-    const scanned = majorPath !== undefined ? parseQuaFromMajor(majorPath) : null;
+    const expectedQua = buildQua(fullVersion, platform);
+    const normalizedQua = expectedQua.replaceAll("-", "_");
+    let embeddedQua: string | undefined;
+    let hasEmbeddedQua = false;
+    for (const embedded of scanQuaMarkers(buffer)) {
+        hasEmbeddedQua = true;
+        if (embedded.replaceAll("-", "_") === normalizedQua) {
+            embeddedQua = embedded;
+            break;
+        }
+    }
+    if (embeddedQua === undefined && hasEmbeddedQua) {
+        throw kernelError("major.node 中的 qua 与所选 QQ 平台或构建版本不一致", "INVALID_STATE");
+    }
+    if (embeddedQua === undefined && requireEmbeddedQua) {
+        throw kernelError("所选 QQ 构件缺少可确认的内嵌 qua", "INVALID_STATE");
+    }
     return {
         appid,
-        qua: scanned ?? buildQua(fullVersion, platform),
+        qua: embeddedQua ?? expectedQua,
+        platform,
+        fullVersion,
+        buildVersion: fullVersion,
     };
 }
 
@@ -217,29 +242,58 @@ export function buildEngineConfig(
     majorPath?: string,
     platform: PlatformTypeValue = detectPlatformType(),
 ): EnginInitDesktopConfig {
-    const { osVersion } = systemInfo();
     const { qua } = resolveAppidQua(fullVersion, majorPath, platform);
-    return {
-        base_path_prefix: "",
-        platform_type: platform,
-        app_type: APP_TYPE_DESKTOP,
-        app_version: fullVersion,
-        os_version: osVersion,
-        use_xlog: true,
+    return createEngineConfig({
+        fullVersion,
         qua,
+        platform,
+        globalPath: dataPathGlobal,
+        useXlog: true,
+    });
+}
+
+interface EngineConfigOptions {
+    fullVersion: string;
+    qua: string;
+    platform: PlatformTypeValue;
+    globalPath: string;
+    basePath?: string | undefined;
+    useXlog: boolean;
+}
+
+export function createEngineConfig(options: EngineConfigOptions): EnginInitDesktopConfig {
+    const { osVersion } = systemInfo();
+    return {
+        base_path_prefix: options.basePath ?? "",
+        platform_type: options.platform,
+        app_type: APP_TYPE_DESKTOP,
+        app_version: options.fullVersion,
+        os_version: osVersion,
+        use_xlog: options.useXlog,
+        qua: options.qua,
         global_path_config: {
-            desktopGlobalPath: dataPathGlobal,
+            desktopGlobalPath: options.globalPath,
         },
         thumb_config: THUMB_CONFIG,
     };
 }
 
 /** 生成登录初始化配置（externalVersion: false 与 NapCat 同款，扫码兼容关键）。 */
+export interface WrapperLoginConfig {
+    machineId: string;
+    appid: string;
+    platVer: string;
+    commonPath: string;
+    clientVer: string;
+    hostName: string;
+    externalVersion: boolean;
+}
+
 export function buildLoginConfig(
     appid: string,
     fullVersion: string,
     commonPath: string,
-): Record<string, unknown> {
+): WrapperLoginConfig {
     const { platVer } = systemInfo();
     return {
         machineId: "",
@@ -256,6 +310,7 @@ export function buildLoginConfig(
 export interface SessionConfigOptions {
     appid: string;
     fullVersion: string;
+    buildVersion?: string | undefined;
     selfUin: string;
     selfUid: string;
     accountPath: string;
@@ -275,7 +330,7 @@ export function buildSessionConfig(options: SessionConfigOptions): WrapperSessio
     const deviceInfo: DeviceInfo = {
         // 设备指纹 guid：loginService.getMachineGuid()（wrapper 探测确认，无 getMachineId 方法）。
         guid: machineGuid ?? "",
-        buildVer: fullVersion,
+        buildVer: options.buildVersion ?? fullVersion,
         localId: ZH_CN_LOCALE_ID,
         devName: hostname(),
         devType,

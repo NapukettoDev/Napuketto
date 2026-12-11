@@ -44,3 +44,6 @@ OneBot 11 和 Satori 的传输用例在回环地址请求系统分配端口，�
 - **版本和错误响应**：`get_impl_info` 默认使用 adapter 包的构建版本，装配时可显式指定。未知 API 返回 HTTP 404 与 Milky JSON 错误信封。
 - **资源链接与上传错误**：`get_resource_temp_url` 对非链接形态的资源返回 `-404`，错误文案省略调用方提供的资源标识。`upload_private_file` 的媒体解析和闪传错误保留错误码，对外文案省略文件路径。
 - **索引与空转**：接收链路维护双向 `seq ↔ msgId` 索引（FIFO 4096，未命中扫近段历史 60 条）与转发索引 `resId → 位置`。`enabled = false` 时完全空转，热更新停止后按新配置重建；WebHook 按配置序号记录失败，不打凭据与正文。
+## 群列表查询
+
+OneBot 11、Satori 与 Milky 的群列表动作从同一会话的群缓存读取。冷缓存与 IPC 共用在途刷新，已知空列表可直接返回。OneBot 11 的 `no_cache` 显式请求刷新，Satori 的 `guild.get` 复用群详情缓存。

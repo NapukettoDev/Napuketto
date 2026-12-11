@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { access, lstat, readdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import process from "node:process";
-import { getErrorCode } from "@napuketto/kernel";
+import { errorMessage, getErrorCode, resolveQqGlobalPath } from "@napuketto/kernel";
 import {
     checkInstanceLock,
     defaultStubDir,
@@ -10,6 +10,13 @@ import {
     resolveQqFiles,
     STOP_SENTINEL_FILENAME,
 } from "@napuketto/loader";
+import {
+    bundledQqVersion,
+    compareQqArtifact,
+    competingQqScope,
+    mostRecentQqReady,
+    qqArtifactSource,
+} from "./qq-artifact.js";
 
 export interface DoctorFinding {
     id: string;
@@ -183,28 +190,89 @@ export async function inspectStub(stubDir?: string): Promise<DoctorFinding> {
 export async function inspectLocalQq(
     dataRoot: string | undefined,
     qqPath?: string,
-): Promise<DoctorFinding> {
+): Promise<DoctorFinding[]> {
     const id = "qq-native";
+    const platform = `${process.platform}/${process.arch}`;
+    const previous = dataRoot === undefined ? undefined : mostRecentQqReady(dataRoot);
+    const fix =
+        "安装当前平台的 QQ，设置 NAPUKETTO_QQ_FILES，或运行 napuketto qq update 准备受管缓存。";
     try {
         const result = await resolveQqFiles({
             ...(dataRoot === undefined ? {} : { dataRoot }),
             ...(qqPath === undefined ? {} : { qqPath }),
             autoDownload: false,
         });
-        if ((await stat(result.wrapperPath)).isFile()) {
-            return {
+        const comparison = compareQqArtifact(result, previous);
+        return [
+            {
                 id,
                 status: "pass",
-                message: `找到 QQ 原生文件（${result.source}）：${result.wrapperPath}`,
-            };
-        }
-    } catch {
-        // The loader can fail on a missing, unreadable or incompatible local artifact.
+                message: `选中 QQ ${result.version}（${platform}，${qqArtifactSource(result)}）：${result.wrapperPath}`,
+            },
+            {
+                id: "qq-known-version",
+                status: "pass",
+                message: `包内已知版本（${platform}）：${comparison.bundledVersion ?? "无条目"}。`,
+            },
+            {
+                id: "qq-last-ready",
+                status: comparison.downgrade ? "warn" : "pass",
+                message: comparison.downgrade
+                    ? `选中 QQ ${result.version} 低于上次就绪版本 ${comparison.previousVersion}。`
+                    : `上次就绪版本：${comparison.previousVersion ?? "暂无记录"}。`,
+                ...(comparison.downgrade ? { fix: "核对显式固定路径、本机安装和受管缓存。" } : {}),
+            },
+        ];
+    } catch (error) {
+        return [
+            { id, status: "warn", message: errorMessage(error), fix },
+            {
+                id: "qq-known-version",
+                status: "pass",
+                message: `包内已知版本（${platform}）：${bundledQqVersion() ?? "无条目"}。`,
+            },
+        ];
     }
-    return {
-        id,
-        status: "warn",
-        message: "未找到可用的本机 QQ 原生文件。",
-        fix: "安装当前平台的 QQ，或设置 NAPUKETTO_QQ_FILES 指向已准备的 QQ 文件根目录。",
-    };
+}
+
+export function inspectQqDataPaths(dataRoot: string, hasQqArtifact: boolean): DoctorFinding[] {
+    const previous = mostRecentQqReady(dataRoot);
+    const deterministic =
+        process.platform === "linux" || Boolean(process.env["NAPUKETTO_SANDBOX_ROOT"]);
+    const globalPath = deterministic ? resolveQqGlobalPath(dataRoot) : previous?.globalPath;
+    const downloadPath =
+        deterministic && globalPath !== undefined
+            ? join(globalPath, "FileRecv")
+            : previous?.downloadPath;
+    const findings: DoctorFinding[] = [
+        {
+            id: "qq-lock-scope",
+            status: "pass",
+            message: `实例锁按启动入口隔离：${join(dataRoot, "<账号入口>", INSTANCE_LOCK_FILE)}。`,
+        },
+    ];
+    if (globalPath !== undefined && downloadPath !== undefined) {
+        findings.push({
+            id: "qq-data-paths",
+            status: "pass",
+            message: `QQ 全局目录${deterministic ? "" : "（上次就绪）"}：${globalPath}；下载目录：${downloadPath}。`,
+        });
+    } else if (hasQqArtifact) {
+        findings.push({
+            id: "qq-data-paths",
+            status: "warn",
+            message: "尚无 Windows 宿主就绪时记录的 QQ 全局目录和下载目录。",
+        });
+    }
+    const defaultLock = checkInstanceLock(join(dataRoot, "default"));
+    const other = defaultLock.occupied ? competingQqScope(dataRoot, "default") : undefined;
+    if (other !== undefined) {
+        findings.push({
+            id: "qq-data-contention",
+            status: "warn",
+            message: `default 与 ${other} 的实例锁同时被占用，可能争用同一 QQ 原生目录。`,
+            fix: "正常停止旧实例，通过 napuketto status 确认退出后再切换账号入口。",
+        });
+    }
+    return findings;
 }

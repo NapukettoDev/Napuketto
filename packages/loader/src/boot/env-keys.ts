@@ -91,13 +91,6 @@ const CONTROL_ENV_KEYS = [
     "NAPUKETTO_DIAG",
 ] as const;
 
-/**
- * 闭源 stub 硬编码读取的原生契约键（与规范前缀一致）：只透传，不翻译。
- * 改名必须与 stub 重编同批发布，否则已发布 DLL 会读不到。
- * 仅在调用方未用强类型 `nativeMediaPatch` 覆盖时保留父进程值。
- */
-const NATIVE_CONTRACT_ENV_KEYS = ["NAPUKETTO_DISABLE_MEDIA_PATCH"] as const;
-
 /** 子进程环境变量名（self-host.cjs 与 kernel 引导读取）。前缀统一 `NAPUKETTO_*`。 */
 export const ENV = {
     QQ_PATH: "NAPUKETTO_QQ_PATH",
@@ -130,6 +123,8 @@ export const ENV = {
      * ⚠️ 原生契约：闭源 stub 硬编码读取 `NAPUKETTO_DISABLE_MEDIA_PATCH`，改名须与 stub 重编同批发布。
      */
     MEDIA_PATCH_DISABLE: "NAPUKETTO_DISABLE_MEDIA_PATCH",
+    /** Windows stub 确认跳过后在当前宿主进程中设置。 */
+    MEDIA_PATCH_SKIPPED: "NAPUKETTO_MEDIA_PATCH_SKIPPED",
     /**
      * 入站图片自动下载补丁状态文件路径（stub 后台线程写 JSON，self-host 读后记日志）。
      * ⚠️ 原生契约：闭源 stub 硬编码读取 `NAPUKETTO_MEDIA_PATCH_STATUS`，改名须与 stub 重编同批发布。
@@ -174,11 +169,6 @@ export function logEnvKeys(): readonly string[] {
 /** 用户控制标记键。 */
 export function controlEnvKeys(): readonly string[] {
     return CONTROL_ENV_KEYS;
-}
-
-/** 闭源 stub 原生契约键（只透传）。 */
-export function nativeContractEnvKeys(): readonly string[] {
-    return NATIVE_CONTRACT_ENV_KEYS;
 }
 
 /** 大小写不敏感读取（Windows 的 `Path` / `PATH` 是同一个变量）。 */

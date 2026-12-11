@@ -3,19 +3,12 @@
  * 下载 / 解包 / 缓存管线在 locate.ts，它单向依赖本模块。
  */
 import { execFileSync } from "node:child_process";
-import {
-    closeSync,
-    existsSync,
-    openSync,
-    readdirSync,
-    readFileSync,
-    readSync,
-    statSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import process from "node:process";
-import { isRecord } from "../shared/type-guards.js";
-import type { QqFileSource, QqInstallInfo } from "./types.js";
+import { cachedVersionInfo, readPackageVersion, validateQqArtifact } from "./artifact-info.js";
+import { compareQqVersions, isQqVersion } from "./manifests/releases.js";
+import type { QqArtifactOrigin, QqFileSource, QqInstallInfo } from "./types.js";
 
 /** 注册表 UninstallString 查询（QQ 官方安装路径）。 */
 const REG_QUERY_RE = /"([^"]+)"/;
@@ -104,114 +97,105 @@ export function locateQqPath(): string {
     throw new Error("未找到 QQ.exe（请先安装 QQ，或通过 NAPUKETTO_QQ_PATH 指定）");
 }
 
-/** ELF 魔数（Linux 原生 wrapper.node 校验，防误用 Windows PE 文件）。 */
-const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
-
-/** 读文件头判断是否 ELF（仅读 4 字节，失败返回 false）。 */
-function isElfFile(path: string): boolean {
-    let fd: number | null = null;
-    try {
-        fd = openSync(path, "r");
-        const head = Buffer.alloc(ELF_MAGIC.length);
-        const read = readSync(fd, head, 0, head.length, 0);
-        return read === head.length && head.equals(ELF_MAGIC);
-    } catch {
-        return false;
-    } finally {
-        if (fd !== null) {
-            closeSync(fd);
+/** 从文件根按版本倒序选择首个完整且兼容的构件组。 */
+export function resolveFromRoot(
+    rootDir: string,
+    source: QqFileSource,
+    origin: QqArtifactOrigin = "pinned",
+): QqInstallInfo {
+    const versionsDir = join(rootDir, "versions");
+    let latestFailure: unknown;
+    for (const version of orderedVersionDirs(versionsDir)) {
+        try {
+            return validateQqArtifact({ ...cachedVersionInfo(rootDir, version), source, origin });
+        } catch (error) {
+            latestFailure ??= error;
         }
     }
+    const reason =
+        latestFailure instanceof Error ? `。最后版本失败原因：${latestFailure.message}` : "";
+    throw new Error(`QQ 版本目录没有完整且兼容的构件组：${versionsDir}${reason}`, {
+        cause: latestFailure,
+    });
 }
 
-/** 从文件根定位最新版本 wrapper.node（local/cached 共用）。 */
-export function resolveFromRoot(rootDir: string, source: QqFileSource): QqInstallInfo {
-    const versionsDir = join(rootDir, "versions");
-    if (!existsSync(versionsDir)) {
-        throw new Error(`QQ 版本目录不存在: ${versionsDir}`);
+export function orderedVersionDirs(path: string): string[] {
+    if (statSync(path, { throwIfNoEntry: false })?.isDirectory() !== true) {
+        return [];
     }
-    const versions = readdirSync(versionsDir)
-        .filter((v) => statSync(join(versionsDir, v)).isDirectory())
-        .sort()
-        .reverse();
-    const [first] = versions;
-    if (first === undefined) {
-        throw new Error(`QQ 版本目录为空: ${versionsDir}`);
-    }
-    const wrapperPath = join(versionsDir, first, "resources", "app", "wrapper.node");
-    if (!existsSync(wrapperPath)) {
-        throw new Error(`未找到 wrapper.node: ${wrapperPath}`);
-    }
-    // Linux 只认 ELF（ADR-027 起 Wine 退役，PE wrapper 在 Linux 上没有任何加载路径）：
-    // WSL 下容易误指向 /mnt/c 的 Windows 安装，原生 node dlopen 会报 invalid ELF
-    // header，这里提前给出可读错误。
-    if (process.platform === "linux" && !isElfFile(wrapperPath)) {
-        throw new Error(
-            `wrapper.node 不是 ELF（Linux 宿主不接受 Windows PE 安装）: ${wrapperPath}\n` +
-                "请指向 Linux deb 解包产物（官方 deb 或 /opt/QQ），或改用 NAPUKETTO_QQ_DIR",
-        );
-    }
-    return {
-        qqPath: join(rootDir, "QQ.exe"),
-        installDir: rootDir,
-        version: first,
-        wrapperPath,
-        source,
-    };
+    return readdirSync(path, { withFileTypes: true })
+        .filter(
+            (entry) => isQqVersion(entry.name) && (entry.isDirectory() || entry.isSymbolicLink()),
+        )
+        .map((entry) => entry.name)
+        .sort((a, b) => compareQqVersions(b, a));
 }
 
-/** 从 QQ.exe 路径推导安装目录，并探测当前版本（L1：本机安装）。 */
+/** 从安装入口、安装根或固定的 wrapper.node 探测构件。 */
 export function resolveQqInstall(qqPath?: string): QqInstallInfo {
-    const qq = qqPath ?? process.env["NAPUKETTO_QQ_PATH"] ?? locateQqPath();
-    // Windows 安装结构：<installDir>/versions/<版本>/resources/app/wrapper.node
-    // ⚠️ dirname 跨平台：Linux/WSL 路径用正斜杠（lastIndexOf("\\") 会切错）；
-    // 反斜杠 Windows 路径在 posix dirname 下不切分（切错目录），非 win32 先归一化——
-    // win32 不动原串，保持返回值分隔符与调用方输入一致（精确比对场景）
-    const installDir = dirname(process.platform === "win32" ? qq : qq.replaceAll("\\", "/"));
-    return resolveFromRoot(installDir, "local");
+    const explicit = qqPath ?? process.env["NAPUKETTO_QQ_PATH"];
+    const requested = explicit || locateQqPath();
+    const qq = resolve(wslMappedPath(requested));
+    if (basename(qq).toLowerCase() === "wrapper.node") {
+        return resolvePinnedWrapper(qq);
+    }
+    const root = statSync(qq, { throwIfNoEntry: false })?.isDirectory() ? qq : dirname(qq);
+    const origin = explicit ? "pinned" : "installed";
+    if (process.platform === "linux" && !existsSync(join(root, "versions"))) {
+        return resolveFlatInstall(root, origin);
+    }
+    return resolveFromRoot(root, "local", origin);
 }
 
 /** Linux 官方 deb 的默认安装根（扁平布局：`<根>/qq` + `<根>/resources/app/wrapper.node`）。 */
 export const LINUX_QQ_INSTALL_DIR = "/opt/QQ";
 
-/** 读 package.json 的 version（缺失 / 解析失败 / 非字符串 → null）。 */
-function readPackageVersion(packageJsonPath: string): string | null {
+function resolvePinnedWrapper(wrapperPath: string): QqInstallInfo {
+    const appDir = dirname(wrapperPath);
+    const versionDir = dirname(dirname(appDir));
+    const version = basename(versionDir);
+    const versionsDir = dirname(versionDir);
+    if (basename(versionsDir) === "versions" && isQqVersion(version)) {
+        return validateQqArtifact({
+            ...cachedVersionInfo(dirname(versionsDir), version),
+            wrapperPath,
+            source: "local",
+            origin: "pinned",
+        });
+    }
+    return resolveFlatInstall(versionDir, "pinned", wrapperPath);
+}
+
+function resolveFlatInstall(
+    installDir: string,
+    origin: QqArtifactOrigin,
+    wrapperPath = join(installDir, "resources", "app", "wrapper.node"),
+    platform = process.platform,
+): QqInstallInfo {
+    const version = readPackageVersion(dirname(wrapperPath));
+    if (version === undefined) {
+        throw new Error(`QQ 安装目录缺少版本 package.json：${dirname(wrapperPath)}`);
+    }
+    return validateQqArtifact(
+        {
+            qqPath: join(installDir, platform === "win32" ? "QQ.exe" : "qq"),
+            installDir,
+            version,
+            wrapperPath,
+            source: "local",
+            origin,
+        },
+        platform,
+        version,
+    );
+}
+
+export function resolveLinuxQqInstall(installDir: string): QqInstallInfo | null {
     try {
-        const parsed: unknown = JSON.parse(readFileSync(packageJsonPath, "utf8"));
-        if (!isRecord(parsed)) {
-            return null;
-        }
-        const version = parsed["version"];
-        return typeof version === "string" && version !== "" ? version : null;
+        return resolveFlatInstall(resolve(installDir), "installed", undefined, "linux");
     } catch {
         return null;
     }
-}
-
-/**
- * 解析 Linux deb 安装的 QQ（扁平布局，与 Windows `versions/<版本>/` 结构不同）。
- *
- * 结构：`<installDir>/qq`（Electron 主程序）+ `<installDir>/resources/app/{wrapper.node,
- * package.json,...}`。校验 ELF 魔数（防止把 WSL 里的 Windows 安装当成 Linux 安装）、
- * 版本号取自 `resources/app/package.json`。任一不满足返回 null（调用方继续兜底）。
- */
-export function resolveLinuxQqInstall(installDir: string): QqInstallInfo | null {
-    const appDir = join(installDir, "resources", "app");
-    const wrapperPath = join(appDir, "wrapper.node");
-    if (!existsSync(wrapperPath) || !isElfFile(wrapperPath)) {
-        return null;
-    }
-    const version = readPackageVersion(join(appDir, "package.json"));
-    if (version === null) {
-        return null;
-    }
-    return {
-        qqPath: join(installDir, "qq"),
-        installDir,
-        version,
-        wrapperPath,
-        source: "local",
-    };
 }
 
 /**

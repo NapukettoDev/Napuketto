@@ -6,6 +6,7 @@
 import { kernelError, raceWithTimeout } from "../../infra/index.js";
 import { hasFunctionProp, hasStringProp, isRecord } from "../../infra/type-guards.js";
 import type { WrapperContext } from "../../native/wrapper/lifecycle.js";
+import { LoginFailure } from "./failure.js";
 import {
     ensureLoginConnected,
     NETWORK_READY_TIMEOUT_MS,
@@ -65,11 +66,15 @@ function isLoginAccountInfo(val: unknown): val is LoginAccountInfo {
 
 /** getLoginList 返回 → 登录列表（形状异常返回空数组，不抛裸 TypeError）。 */
 function extractLoginAccounts(list: unknown): LoginAccountInfo[] {
-    if (!isRecord(list)) {
-        return [];
+    if (!isRecord(list) || list["result"] !== 0 || !Array.isArray(list["LocalLoginInfoList"])) {
+        throw new LoginFailure("LOGIN_VERIFICATION_REQUIRED", "原生历史账号查询未成功");
     }
     const items = list["LocalLoginInfoList"];
-    return Array.isArray(items) ? items.filter(isLoginAccountInfo) : [];
+    const accounts = items.filter(isLoginAccountInfo);
+    if (accounts.length !== items.length) {
+        throw new LoginFailure("LOGIN_VERIFICATION_REQUIRED", "原生历史账号查询返回无效账号");
+    }
+    return accounts;
 }
 
 /** quickLoginWithUin 返回 → errMsg（结构缺失按「未知登录错误」处理）。 */
@@ -152,7 +157,7 @@ async function loginWithNetworkRetry(
     ctx: WrapperContext,
     loginService: LoginServiceShape,
     target: LoginAccountInfo,
-    opts: { uin?: string | undefined; timeoutMs?: number | undefined },
+    opts: QuickLoginOptions,
     quickTimeoutMs: number,
 ): Promise<LoginResult> {
     let lastErrMsg = "";
@@ -160,8 +165,14 @@ async function loginWithNetworkRetry(
         const attemptResult = await raceWithTimeout(
             attemptQuickLogin(loginService, target),
             quickTimeoutMs,
-            (): AttemptResult => ({ ok: false, errMsg: QUICK_LOGIN_TIMEOUT_MESSAGE }),
+            () => {
+                throw new LoginFailure(
+                    "LOGIN_TIMEOUT",
+                    `快速登录失败: ${QUICK_LOGIN_TIMEOUT_MESSAGE}`,
+                );
+            },
         );
+        opts.signal?.throwIfAborted();
         if (attemptResult.ok) {
             return attemptResult.result;
         }
@@ -176,8 +187,15 @@ async function loginWithNetworkRetry(
         if (!ready) {
             break;
         }
+        opts.signal?.throwIfAborted();
     }
-    throw kernelError(`快速登录失败: ${lastErrMsg}`, "NOT_LOGIN");
+    if (isNetworkError(lastErrMsg)) {
+        throw new LoginFailure("LOGIN_NETWORK", `快速登录失败: ${lastErrMsg}`);
+    }
+    throw new LoginFailure(
+        "LOGIN_VERIFICATION_REQUIRED",
+        "快速登录未获确认，请检查原生客户端的登录结果",
+    );
 }
 
 /** 单次快速登录尝试（成功带结果，失败带错误消息）。 */
@@ -187,7 +205,7 @@ async function attemptQuickLogin(
 ): Promise<AttemptResult> {
     const result: unknown = await loginService.quickLoginWithUin(target.uin);
     const errMsg = extractLoginErrMsg(result);
-    if (errMsg) {
+    if (errMsg || !isRecord(result) || (result["result"] !== "0" && result["result"] !== 0)) {
         return { ok: false, errMsg };
     }
     return {
@@ -213,32 +231,34 @@ export interface QuickLoginOptions {
     timeoutMs?: number | undefined;
     /** 单步快速登录超时（毫秒，挂起兜底），默认 {@link QUICK_LOGIN_TIMEOUT_MS}。 */
     quickLoginTimeoutMs?: number | undefined;
+    signal?: AbortSignal | undefined;
 }
 
 /**
  * 快速登录：遍历历史登录列表尝试。
  * 失败且错误为网络异常（1006511）时，等网络就绪后重试（最多 NETWORK_RETRY_MAX 次）。
  * getLoginList 与每次 quickLoginWithUin 均包超时竞速（默认 20s）——服务端
- * 已有会话时底层 promise 永久挂起，超时按登录失败（「快速登录失败: 快速登录超时」）
- * 抛出，上层 catch/qrFallback 语义自动生效。
+ * 已有会话时底层 promise 可能挂起，超时后由宿主关停。
  */
 export async function quickLogin(
     ctx: WrapperContext,
     opts: QuickLoginOptions = {},
 ): Promise<LoginResult> {
+    opts.signal?.throwIfAborted();
     const loginService = requireLoginService(ctx.loginService);
     const quickTimeoutMs = opts.quickLoginTimeoutMs ?? QUICK_LOGIN_TIMEOUT_MS;
-    // 连接登录服务（自建宿主必需：不 connect 则「登录系统连接异常」）
+    const list: unknown = await raceWithTimeout(loginService.getLoginList(), quickTimeoutMs, () => {
+        throw new LoginFailure("LOGIN_TIMEOUT", `快速登录失败: ${QUICK_LOGIN_TIMEOUT_MESSAGE}`);
+    });
+    opts.signal?.throwIfAborted();
+    const items = extractLoginAccounts(list);
+    if (items.length === 0) {
+        throw new LoginFailure("LOGIN_NO_HISTORY", "无历史登录账号");
+    }
+    const target = pickLoginTarget(items, opts.uin);
     await ensureLoginConnected(ctx, {
         ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
     });
-    const list: unknown = await raceWithTimeout(loginService.getLoginList(), quickTimeoutMs, () => {
-        throw kernelError(`快速登录失败: ${QUICK_LOGIN_TIMEOUT_MESSAGE}`, "NOT_LOGIN");
-    });
-    const items = extractLoginAccounts(list);
-    if (items.length === 0) {
-        throw kernelError("无历史登录账号", "NOT_LOGIN");
-    }
-    const target = pickLoginTarget(items, opts.uin);
+    opts.signal?.throwIfAborted();
     return loginWithNetworkRetry(ctx, loginService, target, opts, quickTimeoutMs);
 }

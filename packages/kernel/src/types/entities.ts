@@ -45,6 +45,7 @@ export interface TextElement {
 export interface PicElement {
     picPath?: string | null;
     picUrl?: string | null;
+    originImageUrl?: string | null;
     picType?: number | null;
     picWidth?: number | null;
     picHeight?: number | null;

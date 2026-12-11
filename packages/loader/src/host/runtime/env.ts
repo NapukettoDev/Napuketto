@@ -48,6 +48,7 @@ const env = {
      * 属性名与环境变量名一致：闭源 stub 硬编码读同名键，改名须与 stub 重编同批发布。
      */
     NAPUKETTO_MEDIA_PATCH_STATUS: process.env["NAPUKETTO_MEDIA_PATCH_STATUS"],
+    NAPUKETTO_DISABLE_MEDIA_PATCH: process.env["NAPUKETTO_DISABLE_MEDIA_PATCH"],
 };
 
 /**
@@ -65,7 +66,7 @@ export function isEnvEnabled(val: string | undefined): boolean {
  * 重试或同一宿主内其他代码再次读到，也减少该标记在原生子进程环境中的停留时间。
  */
 export function consumeQrOnlyMarker(): boolean {
-    const enabled = isEnvEnabled(env.NAPUKETTO_QR_ONLY);
+    const enabled = isEnvEnabled(process.env["NAPUKETTO_QR_ONLY"]);
     delete process.env["NAPUKETTO_QR_ONLY"];
     return enabled;
 }

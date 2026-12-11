@@ -21,10 +21,16 @@ import {
     type ConfigSource,
     inlineConfigEnvName,
     parseInlineConfig,
+    parseInlineNativeMediaPatch,
     readInlineConfigText,
 } from "./inline.js";
 import { validateSandboxConfigPaths } from "./sandbox.js";
-import { type CliConfig, parseCliConfig } from "./schema.js";
+import {
+    type CliConfig,
+    DEFAULT_NATIVE_MEDIA_PATCH,
+    parseCliConfig,
+    parseNativeMediaPatch,
+} from "./schema.js";
 import { renderConfig } from "./template.js";
 
 /** 主配置默认值（dataRoot 为当前解析的数据根 = 项目根/.napuketto）。 */
@@ -33,7 +39,7 @@ export function defaultCliConfig(dataRoot: string): CliConfig {
         dataDir: dataRoot,
         autoRestart: true,
         restartDelayMs: 2000,
-        nativeMediaPatch: true,
+        nativeMediaPatch: DEFAULT_NATIVE_MEDIA_PATCH,
         accounts: [],
     };
 }
@@ -130,6 +136,25 @@ export function resolveCliConfigSource(opts: { dataDir?: string } = {}): Resolve
     }
     const dataRoot = resolveDataRoot(opts.dataDir);
     return { source: "file", path: resolveConfigPath({ dataRoot }), dataRoot };
+}
+
+/** 直启只读补丁设置。没有主配置时沿用默认值，也不生成模板。 */
+export async function readLaunchMediaPatch(source: ResolvedCliConfigSource): Promise<boolean> {
+    if (source.source === "inline") {
+        return parseInlineNativeMediaPatch(source.text);
+    }
+    let text: string;
+    try {
+        text = await readFile(source.path, "utf8");
+    } catch (err) {
+        if (getErrorCode(err) === "ENOENT") return DEFAULT_NATIVE_MEDIA_PATCH;
+        throw configError(`读取配置文件失败: ${source.path}`, { cause: err });
+    }
+    return new ConfigBase({
+        path: source.path,
+        schema: { parse: parseNativeMediaPatch },
+        defaults: DEFAULT_NATIVE_MEDIA_PATCH,
+    }).parseText(text);
 }
 
 /** 「配置来源」日志每进程至多一行（autoStart 与 runSupervisor 各加载一次）。 */

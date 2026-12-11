@@ -216,24 +216,25 @@ describe("Milky HTTP API", () => {
         });
     });
 
-    it.each(["http://example.test/media", "https://example.test/media", "base64://YQ=="])(
-        "资源临时链接查询原样返回链接 %s",
-        async (resourceId) => {
-            await set.adapters[0]?.open();
-            const res = await post(
-                PORT,
-                "get_resource_temp_url",
-                { ...JSON_HEADERS, authorization: `Bearer ${TOKEN}` },
-                JSON.stringify({ resource_id: resourceId }),
-            );
-            expect(res.status).toBe(200);
-            expect(await res.json()).toEqual({
-                status: "ok",
-                retcode: 0,
-                data: { url: resourceId },
-            });
-        },
-    );
+    it.each([
+        "http://example.test/media",
+        "HTTPS://example.test/media?fixture=%2F%2B",
+        "base64://YQ==",
+    ])("资源临时链接查询原样返回链接 %s", async (resourceId) => {
+        await set.adapters[0]?.open();
+        const res = await post(
+            PORT,
+            "get_resource_temp_url",
+            { ...JSON_HEADERS, authorization: `Bearer ${TOKEN}` },
+            JSON.stringify({ resource_id: resourceId }),
+        );
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({
+            status: "ok",
+            retcode: 0,
+            data: { url: resourceId },
+        });
+    });
 
     it("POST /api/get_impl_info：200 信封 {status,retcode,data}", async () => {
         await set.adapters[0]?.open();

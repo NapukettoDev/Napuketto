@@ -6,7 +6,7 @@
 import type { ChildProcess } from "node:child_process";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { configError, errorMessage, resolveConfigPath, resolveDataRoot } from "@napuketto/kernel";
+import { configError, errorMessage, resolveDataRoot } from "@napuketto/kernel";
 import {
     checkInstanceLock,
     defaultStubDir,
@@ -19,10 +19,16 @@ import {
     watchStopSentinel,
     writeAccountStopSentinel,
 } from "@napuketto/loader";
-import { isInlineConfigActive } from "../../config/inline.js";
+import { readLaunchMediaPatch, resolveCliConfigSource } from "../../config/store.js";
 import { effectiveConsoleEnv, logger, resolveCliLogConfig } from "../../logger.js";
 import { QR_LINE_PREFIX, renderQrLine } from "../console/qr.js";
 import { CONSOLE_CHILD_ENV, shouldEnableConsole, TerminalConsole } from "../console/terminal.js";
+import {
+    compareQqArtifact,
+    competingQqScope,
+    mostRecentQqReady,
+    qqArtifactSource,
+} from "../diagnostics/qq-artifact.js";
 import {
     type AccountRuntime,
     accountDir,
@@ -159,8 +165,16 @@ function ensureInstanceLockFree(cfgDir: string): boolean {
 /** 启动信息走结构化日志（时间戳 + 级别 + pid + 元数据，与 kernel 子进程格式一致）。
  * 引导细节降 debug（banner 之外的定位/路径细节对运行状态无信息量），
  * 致命错误与登录/退出生命周期保持 info 及以上。 */
-function logBootInfo(qq: QqInstallInfo, cfgDir: string): void {
-    logger.debug({ qqVersion: qq.version, qqPath: qq.qqPath, source: qq.source }, "QQ 文件来源");
+function logBootInfo(qq: QqInstallInfo, cfgDir: string, dataRoot: string): void {
+    const comparison = compareQqArtifact(qq, mostRecentQqReady(dataRoot));
+    const platform = `${process.platform}/${process.arch}`;
+    logger.info(
+        { wrapperPath: qq.wrapperPath },
+        `QQ 构件 ${qq.version}（${platform}，${qqArtifactSource(qq)}）；包内已知版本 ${comparison.bundledVersion ?? "无"}；上次就绪 ${comparison.previousVersion ?? "无"}`,
+    );
+    if (comparison.downgrade) {
+        logger.warn("选中的 QQ 构件早于上次完成装配的版本，请核对构件来源");
+    }
     logger.debug({ dataDir: cfgDir }, "数据目录");
     logger.debug("自建宿主引导（标准 node + stub QQNT.dll）");
 }
@@ -184,8 +198,13 @@ interface SelfHostLaunchContext {
  *   数据根（NAPUKETTO_DATA_ROOT，self-host 停止哨兵目录）。
  * cwd：子进程 cwd 指向数据根——QQ 原生层 fallback 落盘（guild1.db 等）落在专门
  *   的数据目录，不污染项目根。 */
-function buildLaunchOptions(ctx: SelfHostLaunchContext): LaunchOptions {
+async function buildLaunchOptions(ctx: SelfHostLaunchContext): Promise<LaunchOptions> {
     const { opts, qq, cfgDir, dataRoot, entries, stubDir } = ctx;
+    const config = resolveCliConfigSource({ dataDir: dataRoot });
+    const nativeMediaPatch = await readLaunchMediaPatch(config);
+    if (process.platform === "win32" && nativeMediaPatch) {
+        logger.warn("已显式启用旧版入站图片兼容补丁。补丁依赖 QQ 版本，并修改进程内存。");
+    }
     return {
         qq,
         kernelEntry: entries.kernelEntry,
@@ -193,7 +212,8 @@ function buildLaunchOptions(ctx: SelfHostLaunchContext): LaunchOptions {
         networkEntry: entries.networkEntry,
         cfgDir,
         cwd: dataRoot,
-        ...(isInlineConfigActive() ? {} : { configPath: resolveConfigPath({ dataRoot }) }),
+        ...(config.source === "file" ? { configPath: config.path } : {}),
+        nativeMediaPatch,
         selfHost: true,
         stdio: [ctx.ignoreStdin ? "ignore" : "inherit", "pipe", "pipe"],
         extraEnv: {
@@ -216,10 +236,17 @@ async function startSelfHost(
 ): Promise<LaunchResult> {
     const entries = await resolvePackageEntries();
     const stubDir = resolveStubDir(opts);
-    logBootInfo(qq, cfgDir);
-    return await launchSelfHost(
-        buildLaunchOptions({ opts, qq, cfgDir, dataRoot, entries, stubDir, ignoreStdin }),
-    );
+    logBootInfo(qq, cfgDir, dataRoot);
+    const launchOptions = await buildLaunchOptions({
+        opts,
+        qq,
+        cfgDir,
+        dataRoot,
+        entries,
+        stubDir,
+        ignoreStdin,
+    });
+    return await launchSelfHost(launchOptions);
 }
 
 /** 接管子进程 stdout/stderr：过滤 MMKV / 符号查找失败等原生噪音，其余转发。 */
@@ -474,6 +501,13 @@ export async function runSingleAccount(opts: BootOptions = {}): Promise<void> {
     }
     if (!ensureInstanceLockFree(cfgDir)) {
         return;
+    }
+    const competing = competingQqScope(dataRoot, account);
+    if (competing !== undefined) {
+        logger.warn(
+            { account, competing },
+            "账号入口可能争用同一 QQ 原生目录。切换入口前请正常停止旧实例并确认退出",
+        );
     }
     const interactive = shouldEnableConsole(opts.noInteractive, opts.dataDir);
     const ignoreStdin =

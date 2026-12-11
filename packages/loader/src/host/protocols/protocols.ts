@@ -31,10 +31,7 @@ export async function startProtocols(
     loginResult: LoginResultLike,
     logCfg?: LogConfigLike,
 ): Promise<KernelServices | null> {
-    const services = await createKernelServices(kernel, session, loginResult, logCfg);
-    if (services === null) {
-        return null;
-    }
+    const services = createKernelServices(kernel, session, loginResult, logCfg);
     if (isShuttingDown()) {
         services.dispose();
         return null;

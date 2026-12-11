@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { Peer, RawElement, RawMessage } from "@napuketto/kernel";
+import { type Peer, type RawElement, type RawMessage, receivedImageUrl } from "@napuketto/kernel";
 
 export type MediaKind = "image" | "record";
 
@@ -40,7 +40,7 @@ export class Ob11MediaIndex {
 }
 
 export function mediaKey(file: string): string {
-    if (file.startsWith("https://") || file.startsWith("http://")) return file;
+    if (/^https?:\/\//i.test(file)) return file;
     const normalized = file.replaceAll("\\", "/");
     return /^[a-f0-9]{32}$/i.test(normalized) ||
         (process.platform === "win32" && normalized.includes("/"))
@@ -54,7 +54,7 @@ export function mediaKeys(kind: MediaKind, element: RawElement): string[] {
         if (pic == null) return [];
         return normalizeKeys([
             pic.fileName,
-            pic.picUrl,
+            receivedImageUrl(pic),
             pic.fileUuid,
             pic.fileSubId,
             pic.md5,

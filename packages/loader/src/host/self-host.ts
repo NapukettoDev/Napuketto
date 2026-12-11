@@ -25,7 +25,7 @@ import {
 } from "./ipc/sender.js";
 import { type IpcServerOptions, startIpcServer } from "./ipc/server.js";
 import { env, isEnvEnabled } from "./runtime/env.js";
-import { bootstrapExitCode } from "./runtime/errors.js";
+import { bootFailureReason, bootstrapExitCode } from "./runtime/errors.js";
 
 const ACCOUNT_PATH_SEPARATOR = /[\\/]/;
 const ipcMode = isEnvEnabled(env.NAPUKETTO_IPC);
@@ -113,6 +113,6 @@ void main().catch(async (err: unknown) => {
     await failBoot(
         `bootstrap 失败: ${getErrorMessage(err)}`,
         code,
-        code === 78 ? "INVALID_PARAM" : "UNKNOWN",
+        code === 78 ? "INVALID_PARAM" : (bootFailureReason(err) ?? "UNKNOWN"),
     );
 });

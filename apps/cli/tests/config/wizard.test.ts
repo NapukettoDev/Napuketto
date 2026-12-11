@@ -116,6 +116,7 @@ describe("向导监听配置", () => {
 
 describe("向导配置预览", () => {
     const previous = parseCliConfig({
+        nativeMediaPatch: true,
         accounts: [
             {
                 qq: "20002",

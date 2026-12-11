@@ -194,11 +194,12 @@ export function startSession(ctx: WrapperContext): void {
  */
 export function startNapuketto(options: StartNapukettoOptions): WrapperContext {
     const { env, engineConfig, sessionConfig, wrapperExports, qqSession, qqLoginService } = options;
-    const versionInfo: QqVersionContext = {
+    const versionInfo: QqVersionContext = env?.selectedVersion ?? {
         fullVersion: env?.qqVersion ?? "",
         buildVersion: env?.qqVersion ?? "",
     };
     const ctx = createWrapper(wrapperExports, versionInfo);
+    ctx.selectedVersion = env?.selectedVersion;
     const hasCapturedSession = captureSession(ctx, qqSession);
     // session 创建时机：**自建宿主（标准 node）必须在 engine init 之前创建**——SSW.create +
     // getNTWrapperSession("nt_1") 要在 engine.initWithDeskTopConfig 前；顺序反了则登录后
@@ -206,7 +207,9 @@ export function startNapuketto(options: StartNapukettoOptions): WrapperContext {
     // QQ 主进程（browser）保持 engine 先建的原顺序（已验证）。
     const isSelfHost = electronProcessType() === undefined;
     prepareSession(ctx, hasCapturedSession, isSelfHost);
-    initEngine(ctx, resolveEngineConfig(ctx, env, engineConfig));
+    const desktopConfig = resolveEngineConfig(ctx, env, engineConfig);
+    ctx.qqGlobalPath = desktopConfig.global_path_config.desktopGlobalPath || undefined;
+    initEngine(ctx, desktopConfig);
     resolveLoginService(ctx, qqLoginService);
     ctx.wrapperPath = env?.wrapperPath ?? process.env["NAPUKETTO_WRAPPER_PATH"];
     // 自建宿主必须激活 O3MiscService（三要素之二）：不激活则 getLoginList 永不

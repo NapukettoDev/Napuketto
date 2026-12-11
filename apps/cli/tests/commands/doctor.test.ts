@@ -3,23 +3,41 @@ import { chmod, mkdir, readdir, readFile, stat, utimes, writeFile } from "node:f
 import { createServer } from "node:net";
 import { join } from "node:path";
 import process from "node:process";
+import { latestRelease, loadQqReleases } from "@napuketto/loader";
 import { expect } from "vitest";
 import { cliTest, ttyArgs } from "./support.js";
 
 const FIRST_ACCOUNT = "10001";
 const SECOND_ACCOUNT = "10002";
 const CONFIG = `[[accounts]]\nqq = "${FIRST_ACCOUNT}"\n`;
+const FIXTURE_VERSION = "9.9.8-12";
+const WINDOWS_UNOBSERVED_PATH = process.platform === "win32" ? 1 : 0;
+
+function nativeHeader(): Buffer {
+    const header = Buffer.alloc(70);
+    if (process.platform === "win32") {
+        header.writeUInt16LE(0x5a4d);
+        header.writeUInt32LE(64, 0x3c);
+        header.writeUInt32LE(0x4550, 64);
+        header.writeUInt16LE(process.arch === "arm64" ? 0xaa64 : 0x8664, 68);
+    } else {
+        header.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
+        header.writeUInt16LE(process.arch === "arm64" ? 0xb7 : 0x3e, 18);
+    }
+    return header;
+}
 
 async function localArtifacts(root: string): Promise<NodeJS.ProcessEnv> {
     const stub = join(root, "stub");
     const qq = join(root, "qq");
-    const app = join(qq, "versions", "test", "resources", "app");
+    const app = join(qq, "versions", FIXTURE_VERSION, "resources", "app");
     await mkdir(stub);
     await mkdir(app, { recursive: true });
     await writeFile(join(stub, "QQNT.dll"), "fixture");
     const linuxStub = join(stub, "libnapuketto_stub.so");
     await writeFile(linuxStub, "fixture");
-    await writeFile(join(app, "wrapper.node"), Buffer.from([0x7f, 0x45, 0x4c, 0x46]));
+    await writeFile(join(app, "wrapper.node"), nativeHeader());
+    await writeFile(join(app, "major.node"), nativeHeader());
     return { NAPUKETTO_STUB_DIR: stub, NAPUKETTO_LINUX_STUB: linuxStub, NAPUKETTO_QQ_FILES: qq };
 }
 
@@ -77,7 +95,7 @@ port = ${address.port}
             const report: unknown = JSON.parse(result.stdout);
             expect(report).toMatchObject({
                 status: "fail",
-                summary: { fail: 5, warn: 0 },
+                summary: { fail: 5, warn: WINDOWS_UNOBSERVED_PATH },
                 checks: expect.arrayContaining([
                     expect.objectContaining({ id: "node-version", status: "pass" }),
                     expect.objectContaining({ id: "config", status: "fail" }),
@@ -166,7 +184,7 @@ cliTest(
         const report: unknown = JSON.parse(result.stdout);
         expect(report).toMatchObject({
             status: "warn",
-            summary: { warn: 2, fail: 0 },
+            summary: { warn: 2 + WINDOWS_UNOBSERVED_PATH, fail: 0 },
             checks: expect.arrayContaining([
                 expect.objectContaining({
                     id: "config",
@@ -192,7 +210,89 @@ cliTest(
         const tty = await cli.run(["doctor"], inline, ttyArgs);
         expect(tty.code, tty.stderr).toBe(0);
         expect(tty.stdout).toContain("数据目录与残留状态");
-        expect(tty.stdout).toMatch(/2 warn \/ 0 fail/);
+        expect(tty.stdout).toContain(`${2 + WINDOWS_UNOBSERVED_PATH} warn / 0 fail`);
+    },
+);
+
+cliTest(
+    "doctor reports selected QQ, previous ready version and native paths offline",
+    async ({ cli }) => {
+        const env = await localArtifacts(cli.root);
+        const cfgDir = join(cli.dataDir, FIRST_ACCOUNT);
+        const defaultDir = join(cli.dataDir, "default");
+        const globalPath = join(cli.dataDir, "nt_qq", "global");
+        const downloadPath = join(globalPath, "FileRecv");
+        await mkdir(cfgDir, { recursive: true });
+        await mkdir(defaultDir);
+        for (const dir of [cfgDir, defaultDir]) {
+            await writeFile(
+                join(dir, "instance.lock"),
+                JSON.stringify({
+                    pid: process.pid,
+                    startedAt: Date.now(),
+                }),
+            );
+        }
+        await writeFile(cli.configPath, CONFIG, { mode: 0o600 });
+        await writeFile(
+            join(cfgDir, "qq-ready.json"),
+            JSON.stringify({
+                readyAt: Date.now(),
+                version: "9.9.10-1",
+                platform: process.platform,
+                arch: process.arch,
+                globalPath,
+                downloadPath,
+            }),
+        );
+        const result = await cli.run(["doctor", "--json"], env);
+        expect(result.code, result.stderr).toBe(0);
+        const report: unknown = JSON.parse(result.stdout);
+        expect(report).toMatchObject({
+            status: "warn",
+            checks: expect.arrayContaining([
+                expect.objectContaining({
+                    id: "qq-native",
+                    message: expect.stringContaining(`QQ ${FIXTURE_VERSION}`),
+                }),
+                expect.objectContaining({
+                    id: "qq-known-version",
+                    message: expect.stringContaining(`${process.platform}/${process.arch}`),
+                }),
+                expect.objectContaining({
+                    id: "qq-last-ready",
+                    status: "warn",
+                    message: expect.stringContaining("9.9.10-1"),
+                }),
+                expect.objectContaining({
+                    id: "qq-data-paths",
+                    message: expect.stringContaining(downloadPath),
+                }),
+                expect.objectContaining({
+                    id: "qq-lock-scope",
+                    message: expect.stringContaining("instance.lock"),
+                }),
+                expect.objectContaining({
+                    id: "qq-data-contention",
+                    status: "warn",
+                }),
+            ]),
+        });
+    },
+);
+
+cliTest.runIf(process.arch === "x64")(
+    "qq update reuses a complete cached bundled release without loading config",
+    async ({ cli }) => {
+        const version = latestRelease(loadQqReleases()).version;
+        const app = join(cli.dataDir, "qq-files", version, "versions", version, "resources", "app");
+        await mkdir(app, { recursive: true });
+        await writeFile(join(app, "wrapper.node"), nativeHeader());
+        await writeFile(join(app, "major.node"), nativeHeader());
+        const result = await cli.run(["qq", "update"]);
+        expect(result.code, result.stderr).toBe(0);
+        expect(result.stdout).toContain(`已准备 QQ ${version}`);
+        expect(await readdir(cli.dataDir)).toEqual(["qq-files"]);
     },
 );
 

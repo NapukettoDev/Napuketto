@@ -72,6 +72,7 @@ export function canonicalToIncomingSegments(
 
 /** canonical image → image 段（resource_id = 本地路径优先，url 兜底）。 */
 function imageToIncoming(el: Extract<CanonicalElement, { type: "image" }>): IncomingSegment {
+    if (el.path === "" && !el.url) return { type: "text", data: { text: "[图片不可用]" } };
     return {
         type: "image",
         data: {

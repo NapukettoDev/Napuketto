@@ -3,7 +3,8 @@
  * 类型层（`types/message-element.ts`）保持纯声明，本文件承担运行时转换与本地路径存在性校验；
  * kernel 只做一次 NT ↔ canonical 转换，各协议只写薄映射 canonical ↔ 协议格式。
  */
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { errorMessage, isRecord, kernelError } from "../infra/index.js";
 // 运行时枚举走叶子模块/子域 barrel（不经 types/index.js）：types/index 反向
 // re-export 本文件的转换函数，值依赖须避免 codec ↔ types/index 环。
@@ -123,23 +124,18 @@ function emptyToUndefined(value: string | null | undefined): string | undefined 
     return value == null || value === "" ? undefined : value;
 }
 
-/** 取第一个非空字符串（跨平台字段名不一致时的兜底链）。 */
-function firstNonEmpty(...values: (string | null | undefined)[]): string | undefined {
-    for (const value of values) {
-        const hit = emptyToUndefined(value);
-        if (hit !== undefined) {
-            return hit;
-        }
-    }
-    return undefined;
-}
-
 /** CDN/HTTP 前缀（URL 不是本地路径，不参与存在性校验）。 */
 const HTTP_URL_RE = /^https?:\/\//i;
+const NETWORK_OR_DEVICE_PATH_RE = /^[\\/]{2}/;
 
-/** 非 CDN/HTTP 的候选路径（本地路径形态）。 */
-function isLocalPathCandidate(value: string): boolean {
-    return !HTTP_URL_RE.test(value);
+/** 保留原生交付的完整地址，包括地址自带的签名。相对地址无法独立访问。 */
+export function receivedImageUrl(pic: PicElement): string | undefined {
+    for (const candidate of [pic.picUrl, pic.originImageUrl]) {
+        if (candidate == null || !HTTP_URL_RE.test(candidate)) continue;
+        const parsed = URL.parse(candidate);
+        if (parsed !== null && !parsed.username && !parsed.password) return candidate;
+    }
+    return undefined;
 }
 
 /**
@@ -156,7 +152,12 @@ export function picLocalCandidates(pic: PicElement | null | undefined): string[]
     const out: string[] = [];
     for (const raw of [pic.picPath, pic.sourcePath]) {
         const value = emptyToUndefined(raw);
-        if (value !== undefined && isLocalPathCandidate(value) && !seen.has(value)) {
+        if (
+            value !== undefined &&
+            isAbsolute(value) &&
+            !NETWORK_OR_DEVICE_PATH_RE.test(value) &&
+            !seen.has(value)
+        ) {
             seen.add(value);
             out.push(value);
         }
@@ -164,24 +165,22 @@ export function picLocalCandidates(pic: PicElement | null | undefined): string[]
     return out;
 }
 
+function isAvailablePicFile(path: string): boolean {
+    try {
+        return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+    } catch {
+        // 权限错误和异常文件状态不应阻塞同批消息。
+        return false;
+    }
+}
+
 /** PIC 元素 → canonical image。 */
 function picToCanonical(pic: PicElement | null | undefined): CanonicalElement {
     if (pic == null) {
         return { type: "image", path: "" };
     }
-    // 字段随平台不同（Linux 原生 wrapper 实测）：
-    //  - Windows：picPath（本地路径）/ picUrl（CDN 链接）；
-    //  - Linux：两者都不存在，原图落 sourcePath（绝对本地路径），originImageUrl
-    //    是相对路径（/download?appid=…&fileid=…，无 host，不能当 url 用）。
-    //
-    // 本地路径存在性防御：候选链上取第一个真实存在的本地路径；全部缺失时回退
-    // picUrl（URL 可供下游下载）——严禁把不存在的本地路径暴露给协议层（下游
-    // AstrBot 一类直接 stat 的消费者会 FileNotFoundError）。
-    const url = firstNonEmpty(pic.picUrl);
-    let path = picLocalCandidates(pic).find((candidate) => existsSync(candidate));
-    if (path === undefined) {
-        path = url ?? "";
-    }
+    const url = receivedImageUrl(pic);
+    const path = picLocalCandidates(pic).find(isAvailablePicFile) ?? url ?? "";
     if (url === undefined) {
         return { type: "image", path };
     }

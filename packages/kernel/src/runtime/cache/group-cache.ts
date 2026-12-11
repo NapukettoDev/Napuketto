@@ -1,5 +1,5 @@
 import type { GroupApi } from "../../apis/index.js";
-import { kernelError, waitFor } from "../../infra/index.js";
+import { kernelError, raceWithTimeout } from "../../infra/index.js";
 import type { GroupEventChannel } from "../../native/bridge/index.js";
 import type { Group, GroupDetailInfo, GroupMember } from "../../types/index.js";
 import { GroupListUpdateType } from "../../types/index.js";
@@ -12,16 +12,18 @@ export interface GroupCacheOptions {
 
 const ALL_MEMBERS = Symbol("all members");
 
+interface GroupListRequest {
+    acknowledged: Promise<Group[]>;
+    snapshot: Promise<void>;
+    finishSnapshot(): void;
+}
+
 interface GroupState {
     detail?: GroupDetailInfo;
     members: Map<string, GroupMember>;
     membersLoaded?: boolean;
     detailRequest?: Promise<GroupDetailInfo>;
     memberRequests: Map<string | typeof ALL_MEMBERS, Promise<GroupMember[]>>;
-}
-
-interface ListRequest {
-    promise?: Promise<void>;
 }
 
 /** 群/成员缓存：事件主动维护 + 查询惰性回填。 */
@@ -31,7 +33,8 @@ export class GroupCache {
     private readonly membership = new GroupMembership();
     private readonly groups = new Map<string, GroupState>();
     private readonly groupList = new Map<string, Group>();
-    private listRequest: ListRequest = {};
+    private listRevision = 0;
+    private listRequest: GroupListRequest | undefined;
     private lifetime = new AbortController();
     private unsubscribes: Array<() => void> | null = null;
 
@@ -83,7 +86,6 @@ export class GroupCache {
                 this.membership.leave(groupCode);
                 this.groups.delete(groupCode);
                 this.groupList.delete(groupCode);
-                this.listRequest = {};
             }
         });
         if (offQuit !== undefined) {
@@ -100,7 +102,9 @@ export class GroupCache {
         this.membership.clear();
         this.groupList.clear();
         this.groups.clear();
-        this.listRequest = {};
+        this.listRevision = 0;
+        this.listRequest?.finishSnapshot();
+        this.listRequest = undefined;
     }
 
     dispose(): void {
@@ -112,14 +116,9 @@ export class GroupCache {
     }
 
     private updateGroupList(type: GroupListUpdateType, groups: Group[]): void {
-        if (
-            type === GroupListUpdateType.ALL ||
-            groups.some((group) => !this.membership.allows(group.groupCode))
-        ) {
-            this.listRequest = {};
-        }
         this.membership.update(type, groups);
         if (type === GroupListUpdateType.ALL) {
+            this.listRevision += 1;
             this.groupList.clear();
             for (const groupCode of this.groups.keys()) {
                 if (!this.membership.allows(groupCode)) {
@@ -129,6 +128,9 @@ export class GroupCache {
         }
         for (const group of groups) {
             this.groupList.set(group.groupCode, group);
+        }
+        if (type === GroupListUpdateType.ALL) {
+            this.listRequest?.finishSnapshot();
         }
     }
 
@@ -167,30 +169,49 @@ export class GroupCache {
         return [...this.groupList.values()];
     }
 
-    /**
-     * 群列表为空时主动触发刷新，等待原生事件回填。
-     * 登录后原生 MMKV 已有缓存时不会重复首推；只有 getGroupList(true) 会重新拉取。
-     */
-    async listGroupsRefreshed(): Promise<Group[]> {
+    /** 原生 getGroupList 只确认请求，列表（含空快照）由事件回填。 */
+    async listGroupsRefreshed(forceFetch = false): Promise<Group[]> {
         const { signal } = this.lifetime;
-        if (signal.aborted || this.groupList.size > 0) {
+        if (signal.aborted || (!forceFetch && this.listRevision > 0)) {
             return this.listGroups();
         }
-        await this.groupApi.getGroupList(true);
-        await waitFor(() => signal.aborted || this.groupList.size > 0, 5_000, 200);
+        await this.requestGroupList().snapshot;
         return signal.aborted ? [] : this.listGroups();
+    }
+
+    private requestGroupList(): GroupListRequest {
+        if (this.listRequest !== undefined) {
+            return this.listRequest;
+        }
+        const acknowledged = Promise.withResolvers<Group[]>();
+        const snapshot = Promise.withResolvers<void>();
+        const request: GroupListRequest = {
+            acknowledged: acknowledged.promise,
+            snapshot: acknowledged.promise.then(() =>
+                raceWithTimeout(snapshot.promise, 5_000, () => undefined),
+            ),
+            finishSnapshot: snapshot.resolve,
+        };
+        this.listRequest = request;
+        const release = (): void => {
+            if (this.listRequest === request) {
+                this.listRequest = undefined;
+            }
+        };
+        void request.snapshot.then(release, release);
+        void this.groupApi.getGroupList(true).then(acknowledged.resolve, acknowledged.reject);
+        return request;
     }
 
     async getGroup(groupCode: string): Promise<Group | undefined> {
         const { signal } = this.lifetime;
-        if (signal.aborted) {
-            return undefined;
-        }
         const cached = this.groupList.get(groupCode);
         if (cached !== undefined) {
             return cached;
         }
-        await this.loadGroupList();
+        if (!signal.aborted && this.listRevision === 0) {
+            await this.requestGroupList().acknowledged;
+        }
         return signal.aborted ? undefined : this.groupList.get(groupCode);
     }
 
@@ -260,59 +281,56 @@ export class GroupCache {
         }
         const state = this.stateFor(groupCode);
         if (state === undefined) {
-            const members = await this.groupApi.getGroupMemberList(groupCode, true);
-            return signal.aborted
-                ? undefined
-                : (members.find((member) => member.uid === uid) ??
-                      (await this.groupApi.getGroupMemberInfo(groupCode, [uid]))[0]);
+            let members = await this.groupApi.getGroupMemberInfo(groupCode, [uid]);
+            if (!signal.aborted && !members.some((member) => member.uid === uid)) {
+                members = await this.groupApi.getGroupMemberList(groupCode, true);
+            }
+            return signal.aborted ? undefined : members.find((member) => member.uid === uid);
         }
         const known = state.members.get(uid);
         if (known !== undefined) {
             return known;
         }
-        await this.loadMembers(groupCode, state);
-        if (this.groups.get(groupCode) !== state) {
-            return undefined;
-        }
-        const cached = state.members.get(uid);
-        if (cached !== undefined) {
-            return cached;
-        }
-        const [member] = await this.dedupe(state.memberRequests, uid, async () => {
-            const snapshot = state.members;
-            const members = await this.groupApi.getGroupMemberInfo(groupCode, [uid]);
-            const [member] = members;
-            if (
-                member !== undefined &&
-                this.groups.get(groupCode) === state &&
-                state.members === snapshot
-            ) {
-                state.members.set(member.uid, member);
+        await this.dedupe(state.memberRequests, uid, async () => {
+            const pendingList = state.memberRequests.get(ALL_MEMBERS);
+            if (pendingList !== undefined) {
+                await pendingList;
+                if (this.groups.get(groupCode) !== state || state.members.has(uid)) {
+                    return [];
+                }
+            }
+            const members = await this.groupApi
+                .getGroupMemberInfo(groupCode, [uid])
+                .catch(async (cause: unknown) => {
+                    // 单查失败时保留已有的事件回填，并兼容仅支持全量查询的构件。
+                    if (this.groups.get(groupCode) !== state) {
+                        return [];
+                    }
+                    const current = state.members.get(uid);
+                    if (current !== undefined) {
+                        return [current];
+                    }
+                    const fallback = state.membersLoaded
+                        ? [...state.members.values()]
+                        : await this.loadMembers(groupCode, state);
+                    if (!fallback.some((member) => member.uid === uid)) {
+                        throw cause;
+                    }
+                    return fallback;
+                });
+            if (this.groups.get(groupCode) !== state || state.members.has(uid)) {
+                return members;
+            }
+            const member = members.find((item) => item.uid === uid);
+            if (member !== undefined) {
+                state.members.set(uid, member);
+            } else if (!state.membersLoaded) {
+                // 部分构件只确认单查请求，成员数据经事件或全量列表返回。
+                return await this.loadMembers(groupCode, state);
             }
             return members;
         });
-        return member;
-    }
-
-    private async loadGroupList(): Promise<void> {
-        const request = this.listRequest;
-        request.promise ??= this.groupApi
-            .getGroupList(false)
-            .then((groups) => {
-                if (this.listRequest === request) {
-                    for (const group of groups) {
-                        if (this.membership.allows(group.groupCode)) {
-                            this.groupList.set(group.groupCode, group);
-                        }
-                    }
-                }
-            })
-            .finally(() => {
-                if (this.listRequest === request) {
-                    this.listRequest = {};
-                }
-            });
-        await request.promise;
+        return this.groups.get(groupCode) === state ? state.members.get(uid) : undefined;
     }
 
     private async dedupe(

@@ -12,6 +12,7 @@ import {
     type DoctorFinding,
     inspectDataRoot,
     inspectLocalQq,
+    inspectQqDataPaths,
     inspectStub,
 } from "../runtime/diagnostics/doctor-state.js";
 import {
@@ -230,7 +231,17 @@ export async function cmdDoctor(opts: DoctorOptions): Promise<void> {
             fix: "检查 --data-dir、NAPUKETTO_DATA 和沙箱路径限制。",
         });
     }
-    add("native", await inspectStub(opts.stubDir), await inspectLocalQq(dataRoot, opts.qqPath));
+    const qq = await inspectLocalQq(dataRoot, opts.qqPath);
+    if (dataRoot !== undefined) {
+        add(
+            "data",
+            ...inspectQqDataPaths(
+                dataRoot,
+                qq.some((finding) => finding.id === "qq-native" && finding.status === "pass"),
+            ),
+        );
+    }
+    add("native", await inspectStub(opts.stubDir), ...qq);
 
     const summary = { pass: 0, warn: 0, fail: 0 };
     for (const { status } of checks) {

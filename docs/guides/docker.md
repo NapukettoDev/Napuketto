@@ -15,6 +15,7 @@ entrypoint(sh) → setpriv node → CLI(supervisor) → 每账号 boot 进程 �
 - 配置仍是单个 `napuketto.toml`，数据根 `.napuketto/`（容器内 `/app/.napuketto`）；登录仍是扫码，二维码 PNG 在 `<数据根>/<uin>/cache/qr/qrcode.png`。
 - 停容器 = `SIGTERM` → supervisor 停止全部账号 → 8s 兜底强杀（compose 给 30s）。
 - **镜像不内置腾讯二进制**：`wrapper.node` 由 loader 首启从官方 CDN 下载、解包进数据卷。
+- **保留完整数据根**：示例将宿主机 `./.napuketto` 挂载到 `/app/.napuketto`。重建容器时沿用这个挂载，保留原生数据 `nt_qq/`、下载目录、受管 `home/`、账号目录及构件缓存；单挂载账号子目录无法保留完整登录状态。切换启动框架或账号入口前先正常停止旧实例、确认进程已退出，再核对新旧框架的原生数据路径与存储兼容性。使用 `napuketto doctor` 查看选中的构件、数据根、下载目录及实例锁作用域。
 
 ## 前置条件
 

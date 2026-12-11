@@ -240,6 +240,29 @@ describe("其余 IPC 消息 wire 格式（登录/二维码/事件/日志/动作�
         }
     });
 
+    it("原生监听注册期的同步推送在 ready 之后交付，失败代的推送被清除", async () => {
+        const sender = await freshSender();
+        const lines = captureStdout();
+        try {
+            sender.enableIpc();
+            sender.sendStatus("sessioning");
+            sender.sendEvent("Msg", "onRecvMsg", ["failed generation"]);
+            sender.sendStatus("failed");
+            sender.sendStatus("sessioning");
+            sender.sendEvent("Group", "onGroupListInited", [true]);
+            expect(lines).toHaveLength(3);
+            sender.sendStatus("ready");
+            sender.sendEvent("Msg", "onRecvMsg", ["online"]);
+            expect(lines.slice(3).map((line) => JSON.parse(line))).toMatchObject([
+                { type: "status", payload: { phase: "ready" } },
+                { type: "event", payload: { service: "Group", args: [true] } },
+                { type: "event", payload: { service: "Msg", args: ["online"] } },
+            ]);
+        } finally {
+            vi.restoreAllMocks();
+        }
+    });
+
     it("stdout 写异常 → 静默（不阻塞引导）", async () => {
         const sender = await freshSender();
         const spy = vi.spyOn(process.stdout, "write").mockImplementation(() => {

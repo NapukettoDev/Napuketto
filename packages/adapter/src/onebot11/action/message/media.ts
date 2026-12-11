@@ -1,8 +1,14 @@
 /** 图片和语音只能经当前账号的消息元素定位，再导出受控快照。 */
 import { stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
-import { errorMessage, kernelError, type Peer, type RawElement } from "@napuketto/kernel";
-import { AUDIO_FORMATS, type AudioFormat, transcodeAudio } from "@napuketto/media";
+import {
+    errorMessage,
+    kernelError,
+    type Peer,
+    type RawElement,
+    receivedImageUrl,
+} from "@napuketto/kernel";
+import { AUDIO_FORMATS, type AudioFormat, detectFileType, transcodeAudio } from "@napuketto/media";
 import { z } from "zod";
 import { cacheProtocolDownload } from "../../../internal/domain/media.js";
 import { exportQqMedia } from "../../../internal/infra/local-media.js";
@@ -76,36 +82,85 @@ async function locateMedia(
     return { msgId, peer, element, firstOfKind: element === elements?.[0] };
 }
 
-async function getImage(payload: GetMediaPayload, api: OneBotApi): Promise<MediaInfoResult> {
+interface ImageDownload {
+    signal: AbortSignal;
+    result: Promise<string>;
+}
+
+async function downloadImage(
+    url: string,
+    api: OneBotApi,
+    signal: AbortSignal,
+    downloads: Map<string, ImageDownload>,
+): Promise<string> {
+    const outboundPolicy = api.getMediaOutboundPolicy?.() ?? "public-only";
+    const key = JSON.stringify([outboundPolicy, url]);
+    const existing = downloads.get(key);
+    if (existing?.signal === signal) return await existing.result;
+    const result = api.mediaCache.publishSharedReference(() =>
+        cacheProtocolDownload(
+            api.cacheDir ?? MEDIA_TEMP_ROOT,
+            url,
+            {
+                outboundPolicy,
+                signal,
+                validate: async (path) => {
+                    const type = await detectFileType(path, { signal });
+                    if (!type.mime.startsWith("image/")) {
+                        throw kernelError("下载内容不是图片", "NOT_FOUND");
+                    }
+                },
+            },
+            "reference",
+        ),
+    );
+    const download = { signal, result };
+    downloads.set(key, download);
+    try {
+        return await result;
+    } finally {
+        if (downloads.get(key) === download) downloads.delete(key);
+    }
+}
+
+async function getImage(
+    payload: GetMediaPayload,
+    api: OneBotApi,
+    downloads: Map<string, ImageDownload>,
+): Promise<MediaInfoResult> {
+    const signal = api.mediaCache.downloadSignal;
     const { element } = await locateMedia(payload, "image", api);
     const pic = element.picElement;
     if (pic == null) throw kernelError("消息不包含图片", "NOT_FOUND");
 
+    const url = receivedImageUrl(pic);
     const result: MediaInfoResult = {
         ...(pic.fileSize != null ? { file_size: pic.fileSize } : {}),
         ...(pic.fileName != null ? { file_name: pic.fileName } : {}),
-        ...(pic.picUrl ? { url: pic.picUrl } : {}),
+        ...(url === undefined ? {} : { url }),
     };
+    assertImageQueryActive(signal);
     for (const source of [pic.sourcePath, pic.picPath]) {
         if (!source) continue;
         const local = await exportQqMedia(source, api.mediaBaseDir, api.cacheDir);
+        assertImageQueryActive(signal);
         if (local !== undefined) return { ...result, file: local };
     }
-    if (result.url && api.cacheDir) {
-        try {
-            result.file = await cacheProtocolDownload(
-                api.cacheDir,
-                result.url,
-                {
-                    outboundPolicy: api.getMediaOutboundPolicy?.(),
-                },
-                "reference",
-            );
-        } catch (err) {
-            api.logger?.warn({ error: errorMessage(err) }, "ob11: 图片主动下载失败，返回原始 URL");
-        }
+    if (url === undefined) throw kernelError("图片不可用，原生未提供可用文件或链接", "NOT_FOUND");
+    try {
+        const file = await downloadImage(url, api, signal, downloads);
+        assertImageQueryActive(signal);
+        return { ...result, file };
+    } catch {
+        assertImageQueryActive(signal);
+        // 下载链的网络错误可能包含授权 URL，动作和日志只返回固定提示。
+        api.logger?.warn("ob11: 入站图片下载失败");
+        throw kernelError("图片下载失败，链接可能已失效", "NOT_FOUND");
     }
-    return result;
+}
+
+function assertImageQueryActive(signal: AbortSignal): void {
+    if (signal.aborted) throw kernelError("图片查询已取消", "INVALID_STATE");
 }
 
 async function downloadPttFallback(
@@ -169,11 +224,12 @@ async function formatRecord(
 }
 
 export function createMediaActions(api: OneBotApi): Ob11Action[] {
+    const downloads = new Map<string, ImageDownload>();
     return [
         defineOb11Action({
             name: "get_image",
             schema: getMediaSchema,
-            handle: (payload) => getImage(payload, api),
+            handle: (payload) => getImage(payload, api, downloads),
         }),
         defineOb11Action({
             name: "get_record",

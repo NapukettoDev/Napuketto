@@ -7,6 +7,7 @@ import { kernelError } from "../../infra/index.js";
 import { hasMethodSurface } from "../../infra/type-guards.js";
 import { createLoginListener } from "../../native/wrapper/wrapper-adapters.js";
 import type { KernelLoginListener } from "../../types/index.js";
+import { LoginFailure, type LoginFailureReason } from "./failure.js";
 import { extractLoginErrMsg } from "./quick-login.js";
 
 /** 登录状态。 */
@@ -58,6 +59,7 @@ function isLoginServiceLike(val: unknown): val is LoginServiceLike {
 /** 二维码过期错误码（errType=1 errCode=3，实测）。 */
 const QR_EXPIRED_ERR_TYPE = 1;
 const QR_EXPIRED_ERR_CODE = 3;
+const MAX_QR_REQUESTS = 6;
 
 /** 登录超时上限（毫秒；参考项目按 60 次 × 2s = 120s 计算）。 */
 export const QR_LOGIN_TIMEOUT_MS = 120_000;
@@ -87,6 +89,11 @@ export class QrLoginSession {
     private failureReasonValue: string | null = null;
     /** 超时上限（毫秒，默认 QR_LOGIN_TIMEOUT_MS）。 */
     private readonly timeoutMs: number;
+    private started = false;
+    private active = false;
+    private picturePending = false;
+    private pictureRequests = 0;
+    private failureReasonCode: LoginFailureReason = "LOGIN_REJECTED";
 
     constructor(loginService: unknown, options: { timeoutMs?: number } = {}) {
         if (!isLoginServiceLike(loginService)) {
@@ -111,6 +118,10 @@ export class QrLoginSession {
         return this.failureReasonValue;
     }
 
+    get failure(): LoginFailure {
+        return new LoginFailure(this.failureReasonCode, this.failureReasonValue ?? "QR 登录失败");
+    }
+
     /** 订阅二维码（png base64 + url）。返回退订函数。 */
     onQrCode(cb: (qr: QrCodeData) => void): () => void {
         this.qrCodeHandlers.add(cb);
@@ -125,16 +136,18 @@ export class QrLoginSession {
 
     /** 开始登录：注册监听 → connect → 快速登录（指定账号）或触发二维码。 */
     start(opts: { quickUin?: string } = {}): void {
-        if (this.state !== "idle") {
+        if (this.started) {
             return;
         }
+        this.started = true;
+        this.active = true;
         this.listenerId = this.loginService.addKernelLoginListener(this.buildListener());
         this.loginService.connect();
+        this.restartTimeout();
         if (opts.quickUin !== undefined && opts.quickUin !== "") {
             // 快速登录可能永久挂起（服务端已有同账号会话）——先启动超时计时，
             // 挂起 → 超时 failed。此前挂起时连兜底计时都不启动（定时器只在 refresh
             // 里重启），ready 态软重登完全无兜底。
-            this.restartTimeout();
             this.loginService
                 .quickLoginWithUin(opts.quickUin)
                 .then((result) => {
@@ -165,52 +178,89 @@ export class QrLoginSession {
         }
     }
 
-    /** 刷新二维码（手动 / 过期自动）。每次出码重启超时计时。 */
-    refresh(): void {
-        this.failureReasonValue = null;
+    /** 手动与过期刷新共用一份在途请求及整轮预算。 */
+    refresh(): boolean {
+        if (!this.acceptsCallbacks) {
+            return false;
+        }
+        if (this.picturePending) {
+            return true;
+        }
+        if (this.pictureRequests >= MAX_QR_REQUESTS) {
+            this.fail("LOGIN_TIMEOUT", QR_LOGIN_TIMEOUT_MESSAGE);
+            return false;
+        }
+        this.picturePending = true;
+        this.pictureRequests += 1;
         this.setState("waiting_scan");
-        this.loginService.getQRCodePicture();
-        this.restartTimeout();
+        try {
+            if (!this.loginService.getQRCodePicture()) {
+                this.fail("LOGIN_REJECTED", "原生服务拒绝生成登录二维码");
+                return false;
+            }
+        } catch {
+            this.fail("LOGIN_REJECTED", "原生服务无法生成登录二维码");
+            return false;
+        }
+        return true;
+    }
+
+    private get acceptsCallbacks(): boolean {
+        return this.active && this.state !== "logged_in" && this.state !== "failed";
     }
 
     /** 构建登录监听（普通 JS 对象，NAPI 反射）。 */
     private buildListener(): KernelLoginListener {
         const listener = createLoginListener();
         listener.onQRCodeGetPicture = ({ pngBase64QrcodeData, qrcodeUrl }) => {
+            if (!this.acceptsCallbacks || !this.picturePending) {
+                return;
+            }
+            this.picturePending = false;
             const realBase64 = pngBase64QrcodeData.replace(DATA_URI_PREFIX_RE, "");
             this.emitQrCode({ pngBase64: realBase64, qrcodeUrl });
         };
         listener.onQRCodeLoginPollingStarted = () => {
-            this.setState("waiting_scan");
+            if (this.acceptsCallbacks && this.state === "idle") {
+                this.setState("waiting_scan");
+            }
         };
         listener.onQRCodeSessionUserScaned = () => {
-            this.setState("scanned");
+            if (this.acceptsCallbacks) {
+                this.setState("scanned");
+            }
         };
         listener.onQRCodeLoginSucceed = (result) => {
+            if (!this.acceptsCallbacks) {
+                return;
+            }
             this.clearTimeoutTimer();
             this.self = { uin: result.uin, uid: result.uid, nick: result.nick ?? "" };
             this.setState("logged_in");
         };
         listener.onQRCodeSessionFailed = (errType, errCode) => {
+            if (!this.acceptsCallbacks) {
+                return;
+            }
             if (isQrCodeExpired(errType, errCode)) {
                 // 二维码过期 → 自动刷新（自动刷新 + 手动刷新按钮两条路径都保留）
                 this.refresh();
                 return;
             }
-            this.clearTimeoutTimer();
-            this.failureReasonValue = null;
-            this.setState("failed");
+            this.fail("LOGIN_VERIFICATION_REQUIRED", "扫码登录失败，请检查原生客户端的登录结果");
         };
         listener.onLoginFailed = () => {
-            this.clearTimeoutTimer();
-            this.failureReasonValue = null;
-            this.setState("failed");
+            if (this.acceptsCallbacks) {
+                this.fail("LOGIN_VERIFICATION_REQUIRED", "登录失败，请检查原生客户端的登录结果");
+            }
         };
         return listener;
     }
 
     /** 停止：注销监听（登录成功后调用，防重复回调）。 */
     stop(): void {
+        this.active = false;
+        this.picturePending = false;
         this.clearTimeoutTimer();
         if (this.listenerId !== null) {
             this.loginService.removeKernelLoginListener(this.listenerId);
@@ -223,9 +273,15 @@ export class QrLoginSession {
         this.clearTimeoutTimer();
         this.timeoutTimer = setTimeout(() => {
             this.timeoutTimer = null;
-            this.failureReasonValue = QR_LOGIN_TIMEOUT_MESSAGE;
-            this.setState("failed");
+            this.fail("LOGIN_TIMEOUT", QR_LOGIN_TIMEOUT_MESSAGE);
         }, this.timeoutMs);
+    }
+
+    private fail(reason: LoginFailureReason, message: string): void {
+        this.clearTimeoutTimer();
+        this.failureReasonCode = reason;
+        this.failureReasonValue = message;
+        this.setState("failed");
     }
 
     /** 清理超时计时器（幂等）。 */

@@ -17,3 +17,6 @@ export type ProtocolKey = (typeof PROTOCOL_KEYS)[number];
  * cli 解析后终端渲染二维码；loader 与 apps/cli 共享单一来源）。
  */
 export const QR_LINE_PREFIX = "NAPUTO_QR ";
+
+export const EXIT_RECOVERABLE_HOST_FAILURE = 75;
+export const EXIT_LOGIN_RESTART_REQUIRED = 79;

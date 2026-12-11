@@ -6,7 +6,12 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import process from "node:process";
 import { configError, EXIT_CONFIG_INVALID, resolveDataRoot } from "@napuketto/kernel";
-import { watchStopSentinel, writeAccountStopSentinel, writeStopSentinel } from "@napuketto/loader";
+import {
+    EXIT_RECOVERABLE_HOST_FAILURE,
+    watchStopSentinel,
+    writeAccountStopSentinel,
+    writeStopSentinel,
+} from "@napuketto/loader";
 import { validateProtocolSections } from "../../config/protocol-validate.js";
 import { validateSandboxConfigPaths } from "../../config/sandbox.js";
 import {
@@ -48,14 +53,9 @@ import { diffSupervisorAccounts } from "./supervisor-config.js";
 const EXIT_POLL_MS = 100;
 /** 子进程优雅退出时限（毫秒）：哨兵/信号后子进程自行停止，超时强杀兜底。 */
 const FORCE_EXIT_MS = 8000;
-/**
- * 短生命周期崩溃阈值（毫秒）：运行不足该时长的退出视为「连续秒退」，
- * 重启延迟按 `restartDelayMs * 2^n` 指数退避，避免登录后立刻崩溃时高频循环重登
- * 触发 QQ 风控；稳定运行超过该时长后退避计数清零。
- */
-const SHORT_LIVED_CRASH_MS = 30_000;
-/** 指数退避延迟上限（毫秒）：连续秒退时单次重启最多等 60s。 */
+/** 指数退避延迟上限（毫秒）。 */
 const MAX_RESTART_DELAY_MS = 60_000;
+const MAX_CONSECUTIVE_RESTARTS = 3;
 
 /**
  * 计算下一次守护重启延迟。
@@ -125,7 +125,7 @@ interface SupervisorCtx {
     terminal?: TerminalConsole;
     /** 每账号守护重启计数（写 runtime.json 用）。 */
     restartCounts: Map<string, number>;
-    /** 每账号连续短生命周期崩溃计数（指数退避用，稳定运行后清零）。 */
+    /** 每账号连续可恢复失败计数（人工重启时清零）。 */
     crashCounts: Map<string, number>;
     /** 待执行的重启定时器（stopAll / 空闲收尾时统一 clearTimeout）。 */
     pendingRestarts: Map<string, NodeJS.Timeout>;
@@ -227,10 +227,7 @@ function writeAccountExited(
     );
 }
 
-/**
- * 守护重启编排：短生命周期崩溃按指数退避，稳定运行超过阈值后
- * 计数清零（恢复配置的基础延迟）。日志始终带连续失败次数与下次重启延迟。
- */
+/** 已确认可恢复的启动故障按指数退避。 */
 function scheduleRestart(
     ctx: SupervisorCtx,
     acct: CliAccountConfig,
@@ -240,13 +237,9 @@ function scheduleRestart(
     restartCount: number,
 ): void {
     const uptimeMs = Date.now() - startedAtMs;
-    const shortLived = uptimeMs < SHORT_LIVED_CRASH_MS;
-    const consecutiveFailures = shortLived ? (ctx.crashCounts.get(acct.qq) ?? 0) + 1 : 0;
+    const consecutiveFailures = (ctx.crashCounts.get(acct.qq) ?? 0) + 1;
     ctx.crashCounts.set(acct.qq, consecutiveFailures);
-    const delayMs =
-        consecutiveFailures > 0
-            ? computeRestartDelayMs(ctx.restartDelayMs, consecutiveFailures)
-            : ctx.restartDelayMs;
+    const delayMs = computeRestartDelayMs(ctx.restartDelayMs, consecutiveFailures);
     const fields = {
         qq: acct.qq,
         code,
@@ -255,11 +248,7 @@ function scheduleRestart(
         consecutiveFailures,
         nextDelayMs: delayMs,
     };
-    if (shortLived) {
-        logger.warn(fields, "账号启动后短时间内退出，指数退避后重启");
-    } else {
-        logger.info(fields, "账号退出，准备重启");
-    }
+    logger.warn(fields, "账号启动遇到可恢复故障，退避后重启");
     ctx.restartCounts.set(acct.qq, restartCount + 1);
     const timer = setTimeout(() => {
         ctx.pendingRestarts.delete(acct.qq);
@@ -273,7 +262,7 @@ function scheduleRestart(
     ctx.pendingRestarts.set(acct.qq, timer);
 }
 
-/** 账号子进程退出编排：配置失败免重启（78）/ 守护重启 / 落 runtime exited。 */
+/** 只对有明确可恢复标记的退出安排守护重启。 */
 function handleAccountExit(
     ctx: SupervisorCtx,
     acct: CliAccountConfig,
@@ -306,12 +295,16 @@ function handleAccountExit(
     if (
         !ctx.isStopping() &&
         ctx.autoRestart &&
+        code === EXIT_RECOVERABLE_HOST_FAILURE &&
         replacement !== undefined &&
         !ctx.manuallyStopped.has(acct.qq)
     ) {
-        // 关闭信号到达前无限重试，由 SIGINT/SIGTERM 终止
-        scheduleRestart(ctx, acct, code, signal, startedAtMs, restartCount);
-        return;
+        const failures = ctx.crashCounts.get(acct.qq) ?? 0;
+        if (failures < MAX_CONSECUTIVE_RESTARTS) {
+            scheduleRestart(ctx, acct, code, signal, startedAtMs, restartCount);
+            return;
+        }
+        logger.error({ qq: acct.qq, failures }, "账号已达到连续自动重启上限");
     }
     writeAccountExited(ctx, acct, child, code, restartCount);
     if (replacement !== undefined) {
@@ -352,7 +345,6 @@ function startAccount(ctx: SupervisorCtx, acct: CliAccountConfig): void {
             ...ctx.childEnv,
         },
     });
-    // 生命周期起点：exit 时据此判定「秒退」（短生命周期崩溃）还是稳定运行。
     const startedAtMs = Date.now();
     forwardPrefixed(child.stdout, acct.qq, ctx);
     forwardPrefixed(child.stderr, acct.qq, ctx);
@@ -533,7 +525,7 @@ async function reloadFromConsole(ctx: SupervisorCtx, opts: SupervisorOptions): P
     }
     ctx.autoRestart = config.autoRestart;
     ctx.restartDelayMs = resolveRestartDelay(opts, config);
-    ctx.childEnv = supervisorChildEnv(opts, config);
+    ctx.childEnv = supervisorChildEnv(opts);
     const next = new Map(accounts.map((acct) => [acct.qq, acct]));
     ctx.accounts = next;
     writeSupervisorState(ctx);
@@ -553,11 +545,8 @@ function writeSupervisorState(ctx: SupervisorCtx): void {
     });
 }
 
-function supervisorChildEnv(opts: SupervisorOptions, config: CliConfig): Record<string, string> {
-    return {
-        ...effectiveConsoleEnv(resolveCliLogConfig(opts.dataDir)),
-        ...(config.nativeMediaPatch === false ? { NAPUKETTO_DISABLE_MEDIA_PATCH: "1" } : {}),
-    };
+function supervisorChildEnv(opts: SupervisorOptions): Record<string, string> {
+    return effectiveConsoleEnv(resolveCliLogConfig(opts.dataDir));
 }
 
 function supervisorController(
@@ -698,9 +687,7 @@ export async function runSupervisor(opts: SupervisorOptions = {}): Promise<void>
         exitedCodes,
         onSettled: maybeFinish,
         isFinished: () => finished,
-        // 入站图片自动下载补丁 killswitch：config.nativeMediaPatch=false
-        // 时注入（子进程 -q 直跑继承，launchSelfHost 不再覆盖——同名 env 优先级见 launcher）。
-        childEnv: supervisorChildEnv(opts, config),
+        childEnv: supervisorChildEnv(opts),
         prefixEnabled: effectiveConsoleFormat(logCfg) === "pretty",
         isStopping: () => stopping,
     };

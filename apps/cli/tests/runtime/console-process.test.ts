@@ -3,6 +3,7 @@ import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
 import { stripVTControlCharacters } from "node:util";
+import { EXIT_RECOVERABLE_HOST_FAILURE } from "@napuketto/loader";
 import { expect } from "vitest";
 import {
     isPidAlive,
@@ -17,8 +18,8 @@ const SECOND = "10002";
 const THIRD = "10003";
 const QR_TITLE = `│ QQ ${FIRST} │`;
 
-function config(accounts: string): string {
-    return `autoRestart = true\nrestartDelayMs = 1500\n[log]\nbanner = false\ncolorize = false\n${accounts}`;
+function config(accounts: string, restartDelayMs = 1500): string {
+    return `autoRestart = true\nrestartDelayMs = ${restartDelayMs}\n[log]\nbanner = false\ncolorize = false\n${accounts}`;
 }
 
 function account(uin: string, enabled = true): string {
@@ -145,11 +146,11 @@ cliTest(
             const second = accountRuntime(SECOND);
             expect(firstStart).toBeDefined();
             expect(second).toBeDefined();
-            await writeFile(join(cli.dataDir, `crash-${FIRST}`), "");
-            await waitFor(stdout).toContain("指数退避后重启");
+            await writeFile(join(cli.dataDir, `recoverable-${FIRST}`), "");
+            await waitFor(stdout).toContain("账号启动遇到可恢复故障，退避后重启");
             child.stdin.write(`stop ${FIRST}\r`);
             await waitFor(stdout).toContain("并取消守护重启");
-            await unlink(join(cli.dataDir, `crash-${FIRST}`));
+            await unlink(join(cli.dataDir, `recoverable-${FIRST}`));
             await new Promise((resolve) => setTimeout(resolve, 1650));
             expect(accountRuntime(FIRST)?.startedAt).toBe(firstStart);
             const beforeStart = stdout().length;
@@ -218,4 +219,28 @@ cliTest(
         }
     },
     20_000,
+);
+
+cliTest(
+    "守护只重试可恢复退出，连续最多重启三次",
+    async ({ cli }) => {
+        await writeFile(cli.configPath, config(account(FIRST), 10));
+        for (const [exitCode, attempts] of [
+            [1, 1],
+            [EXIT_RECOVERABLE_HOST_FAILURE, 4],
+        ] as const) {
+            const result = await cli.run(["supervisor", "--no-interactive"], {
+                ...env,
+                TEST_CONSOLE_ACCOUNT_EXIT: String(exitCode),
+            });
+            expect(result.code).toBe(1);
+            expect(result.stdout.split(`ready-${FIRST}`).length - 1).toBe(attempts);
+            expect(readAccountRuntime(cli.dataDir, FIRST)).toMatchObject({
+                status: "exited",
+                restartCount: attempts - 1,
+                exitCode,
+            });
+        }
+    },
+    15_000,
 );

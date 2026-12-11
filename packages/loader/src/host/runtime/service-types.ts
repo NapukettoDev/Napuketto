@@ -66,6 +66,10 @@ export interface KernelServices {
     /** NT 相对媒体路径的基准目录。 */
     mediaBaseDir(): string | undefined;
     diagnostics(): ReadonlyMap<string, HostDiagnosticAction>;
+    /** 在协议及 IPC 消费者挂载后注册原生事件桥。 */
+    startListeners(): void;
+    /** 就绪后每代装配启动一次在线状态上报。 */
+    reportOnlineStatus(): void;
     /**
      * 释放 kernel 服务资源（软重登重装配前清理）：注销三条桥 +
      * 群缓存退订 + 消息日志退订。幂等（桥/缓存 unregister 自身判空）。

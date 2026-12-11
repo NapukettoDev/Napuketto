@@ -3,7 +3,7 @@
  * `resolveQqUserDataRoot` / `electronProcessType`（QQ 数据根与进程类型探测）、
  * `defaultEngineConfig` / `resolveBootQqGlobalPath`（engine 装配所需的平台配置）。
  */
-import { homedir, version as osVersion } from "node:os";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import {
@@ -15,7 +15,13 @@ import {
 import type { EnginInitDesktopConfig, WrapperNodeApi } from "../../types/index.js";
 import { PlatformType } from "../../types/index.js";
 import { extractDataRoot, resolveQqGlobalPath } from "./qq-data-path.js";
-import { buildQua, detectPlatformType, parseQuaFromMajor } from "./wrapper-config.js";
+import type { SelectedQqVersion } from "./types.js";
+import {
+    buildQua,
+    createEngineConfig,
+    detectPlatformType,
+    parseQuaFromMajor,
+} from "./wrapper-config.js";
 import { getElectronProcessType, isWrapperNodeApi } from "./wrapper-guards.js";
 
 /** startNapuketto 的引导环境（由 loader launcher 注入环境变量，boot.cjs 透传）。 */
@@ -35,6 +41,7 @@ export interface BootEnv {
      * 缺省回退 `NAPUKETTO_WRAPPER_PATH` 环境变量。
      */
     wrapperPath?: string | undefined;
+    selectedVersion?: SelectedQqVersion | undefined;
 }
 
 /**
@@ -46,25 +53,29 @@ export interface BootEnv {
  * 拿不到版本/major.node 时保底。
  */
 export function defaultEngineConfig(env: BootEnv, qqDataPath?: string): EnginInitDesktopConfig {
+    const selected = env.selectedVersion;
+    if (selected !== undefined) {
+        return createEngineConfig({
+            ...selected,
+            globalPath: qqDataPath ?? env.dataDir ?? "",
+            basePath: env.dataDir,
+            useXlog: selected.platform !== PlatformType.KWINDOWS,
+        });
+    }
     const platform = detectPlatformType();
     const fullVersion = env.qqVersion ?? "";
     const wrapperPath = env.wrapperPath ?? process.env["NAPUKETTO_WRAPPER_PATH"] ?? "";
     const majorPath = wrapperPath !== "" ? join(dirname(wrapperPath), "major.node") : "";
     const scanned = majorPath !== "" ? parseQuaFromMajor(majorPath) : null;
     const qua = scanned ?? (fullVersion !== "" ? buildQua(fullVersion, platform) : "");
-    return {
-        base_path_prefix: env.dataDir ?? "",
-        platform_type: platform,
-        app_type: 4,
-        app_version: fullVersion,
-        os_version: osVersion() || process.platform,
-        use_xlog: platform !== PlatformType.KWINDOWS,
+    return createEngineConfig({
+        fullVersion,
+        platform,
+        basePath: env.dataDir,
+        useXlog: platform !== PlatformType.KWINDOWS,
         qua,
-        global_path_config: {
-            desktopGlobalPath: qqDataPath ?? env.dataDir ?? "",
-        },
-        thumb_config: { maxSide: 324, minSide: 48, longLimit: 6, density: 2 },
-    };
+        globalPath: qqDataPath ?? env.dataDir ?? "",
+    });
 }
 
 /**
