@@ -8,11 +8,10 @@
 # 支持绝对路径、~/ 前缀（用户主目录）和相对启动目录的路径。
 #? dataDir = ".napuketto"
 
-# 多账号模式下，账号进程崩溃后是否自动重启以及重启延迟（毫秒）。
+# 多账号模式下，可恢复故障后是否自动重启（连续最多三次）以及初始重启延迟（毫秒）。
 autoRestart = true
 restartDelayMs = 2000
 
-# 在无头宿主中放行 QQ 原生收图管线。补丁只作用于内存，版本特征失配时自动降级。
-# 多账号模式下设为 false 可关闭补丁。使用 -q 直跑时用 NAPUKETTO_DISABLE_MEDIA_PATCH=1。
-# 关闭后 QQ 入站图片不自动落盘，协议层只暴露可用 URL 或空路径。
-nativeMediaPatch = true
+# Windows 原生收图兼容补丁默认关闭，普通启动和 -q 使用相同设置。
+# 仅兼容既有部署时显式启用。补丁修改进程内存，兼容性取决于 QQ 版本。
+nativeMediaPatch = false

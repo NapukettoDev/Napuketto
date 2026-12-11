@@ -4,14 +4,11 @@
  * exports 无 NodeI*Adapter/Listener 构造器（实测 89 键），adapter 与 listener 一律传普通 JS 对象。
  */
 
-import { kernelError, waitFor } from "../../infra/index.js";
-import type { WrapperContext } from "../../native/wrapper/lifecycle.js";
-import {
-    createSessionListener,
-    DependsAdapter,
-    DispatcherAdapter,
-} from "../../native/wrapper/wrapper-adapters.js";
+import { kernelError, raceWithTimeout, waitFor } from "../../infra/index.js";
+import { initSession, startSession, type WrapperContext } from "../../native/wrapper/lifecycle.js";
+import { createSessionListener } from "../../native/wrapper/wrapper-adapters.js";
 import type { NodeIKernelSessionListener, WrapperSessionInitConfig } from "../../types/index.js";
+import { LoginFailure } from "./failure.js";
 
 export { waitForNetworkConnection } from "./msf-connection.js";
 export type { LoginAccountInfo, LoginResult, QuickLoginOptions } from "./quick-login.js";
@@ -36,7 +33,7 @@ const SESSION_READY_POLL_MS = 1000;
  */
 export async function waitSessionReady(
     ctx: WrapperContext,
-    opts: { timeoutMs?: number | undefined } = {},
+    opts: { timeoutMs?: number | undefined; signal?: AbortSignal | undefined } = {},
 ): Promise<void> {
     const { session } = ctx;
     if (session === null || session === undefined) {
@@ -44,6 +41,9 @@ export async function waitSessionReady(
     }
     const ok = await waitFor(
         () => {
+            if (opts.signal?.aborted || ctx.session !== session) {
+                return true;
+            }
             try {
                 const svc = session.getMsgService();
                 return svc !== null && svc !== undefined;
@@ -54,6 +54,10 @@ export async function waitSessionReady(
         opts.timeoutMs ?? SESSION_READY_TIMEOUT_MS,
         SESSION_READY_POLL_MS,
     );
+    opts.signal?.throwIfAborted();
+    if (ctx.session !== session) {
+        throw new LoginFailure("SESSION_START_FAILED", "等待期间原生会话已替换");
+    }
     if (!ok) {
         throw kernelError("等待 QQ session 就绪超时（QQ 未完成 init）", "TIMEOUT");
     }
@@ -66,91 +70,91 @@ export async function initAndStartSession(
     ctx: WrapperContext,
     config: WrapperSessionInitConfig,
     listener: NodeIKernelSessionListener = createSessionListener(),
-    opts: { timeoutMs?: number | undefined } = {},
+    opts: {
+        timeoutMs?: number | undefined;
+        readyTimeoutMs?: number | undefined;
+        waitForServices?: boolean | undefined;
+        signal?: AbortSignal | undefined;
+    } = {},
 ): Promise<void> {
     const { session } = ctx;
     if (session === null || session === undefined) {
         throw kernelError("session 未创建", "INVALID_STATE");
     }
 
-    // adapter / listener 全部用普通 JS 对象（实测 exports 89 键无 NodeI*Adapter/Listener
-    // 构造器；NAPI 反射读取对象方法回调）。
-    const depends = new DependsAdapter();
-    const dispatcher = new DispatcherAdapter();
-
-    const initComplete = watchInitSignal(listener);
-    session.init(config, depends, dispatcher, listener);
-    startSessionBestEffort(ctx, session);
-
-    const ok = await Promise.race([
-        initComplete.then(() => true),
-        waitFor(() => false, opts.timeoutMs ?? DEFAULT_INIT_TIMEOUT_MS).then(() => false),
-    ]);
-    if (!ok) {
-        throw kernelError("session init 超时", "TIMEOUT");
-    }
-}
-
-/** 监听 init 完成信号：onOpentelemetryInit(is_init) 为主，onSessionInitComplete(0) 为辅。 */
-function watchInitSignal(listener: NodeIKernelSessionListener): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-        const onOpentelemetry = listener.onOpentelemetryInit;
-        listener.onOpentelemetryInit = (info) => {
-            if (info.is_init) {
-                resolve();
-            }
-            if (typeof onOpentelemetry === "function") {
-                onOpentelemetry(info);
-            }
-        };
-        const onInitComplete = listener.onSessionInitComplete;
-        listener.onSessionInitComplete = (r) => {
-            if (r === 0 || r === "0") {
-                resolve();
-            } else {
-                reject(kernelError(`session init 失败: ${String(r)}`, "UNKNOWN"));
-            }
-            if (typeof onInitComplete === "function") {
-                onInitComplete(r);
-            }
-        };
+    const initialized = Promise.withResolvers<void>();
+    const failed = Promise.withResolvers<never>();
+    const controller = new AbortController();
+    const signal =
+        opts.signal === undefined
+            ? controller.signal
+            : AbortSignal.any([controller.signal, opts.signal]);
+    const abort = (): void => failed.reject(signal.reason);
+    const onOpentelemetry = listener.onOpentelemetryInit;
+    const onInitComplete = listener.onSessionInitComplete;
+    listener.onOpentelemetryInit = (info) => {
+        if (signal.aborted) {
+            return;
+        }
+        if (info.is_init) {
+            initialized.resolve();
+        }
+        onOpentelemetry?.(info);
+    };
+    listener.onSessionInitComplete = (result) => {
+        if (signal.aborted) {
+            return;
+        }
+        if (result === 0 || result === "0") {
+            initialized.resolve();
+        } else {
+            controller.abort(
+                new LoginFailure("SESSION_START_FAILED", `session init 失败: ${String(result)}`),
+            );
+        }
+        onInitComplete?.(result);
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    const start = Promise.resolve().then(async () => {
+        signal.throwIfAborted();
+        initSession(ctx, config, listener);
+        signal.throwIfAborted();
+        startSession(ctx);
+        await raceWithTimeout(
+            initialized.promise,
+            opts.timeoutMs ?? DEFAULT_INIT_TIMEOUT_MS,
+            () => {
+                throw new LoginFailure("SESSION_START_FAILED", "session init 超时");
+            },
+        );
+        signal.throwIfAborted();
+        if (opts.waitForServices === true) {
+            await waitSessionReady(ctx, { timeoutMs: opts.readyTimeoutMs, signal });
+        }
+        if (ctx.session !== session) {
+            throw new LoginFailure("SESSION_START_FAILED", "原生会话已替换");
+        }
     });
-}
-
-/**
- * 启动会话（best effort，失败不致命）：**必须先 session.init 后 start**。
- * 自建宿主实测：顺序颠倒（先 start 后 init）业务 service 不挂载（getMsgService null）；
- * init 后用 startNT（非 startupSession.start）也失败。NapCat initializeSession 同款：
- * 有 startupSession 用 start()，否则 startNT(0)。
- */
-function startSessionBestEffort(
-    ctx: WrapperContext,
-    session: NonNullable<WrapperContext["session"]>,
-): void {
-    if (startupSessionStart(ctx)) {
-        return;
-    }
     try {
-        session.startNT(0);
-    } catch {
-        try {
-            session.startNT();
-        } catch {
-            // 无 startNT（9.9.31）：忽略，等 init 完成信号
+        await Promise.race([start, failed.promise]);
+    } catch (cause) {
+        if (cause instanceof LoginFailure) {
+            throw cause;
+        }
+        throw new LoginFailure("SESSION_START_FAILED", "原生会话启动失败", { cause });
+    } finally {
+        signal.removeEventListener("abort", abort);
+        controller.abort();
+        initialized.resolve();
+        if (onOpentelemetry === undefined) {
+            delete listener.onOpentelemetryInit;
+        } else {
+            listener.onOpentelemetryInit = onOpentelemetry;
+        }
+        if (onInitComplete === undefined) {
+            delete listener.onSessionInitComplete;
+        } else {
+            listener.onSessionInitComplete = onInitComplete;
         }
     }
-}
-
-/** 有 startupSession 则 start()（失败不致命），返回是否已处理。 */
-function startupSessionStart(ctx: WrapperContext): boolean {
-    const { startupSession } = ctx;
-    if (startupSession === null || typeof startupSession.start !== "function") {
-        return false;
-    }
-    try {
-        startupSession.start();
-    } catch {
-        // start 失败不致命，靠 onOpentelemetryInit/onSessionInitComplete 信号判断
-    }
-    return true;
 }

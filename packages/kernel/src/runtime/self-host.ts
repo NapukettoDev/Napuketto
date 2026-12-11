@@ -13,28 +13,18 @@ import {
     startListenerRecording,
 } from "../native/probe/probe-listener.js";
 import { activateO3MiscService, type WrapperContext } from "../native/wrapper/lifecycle.js";
-import { dlopenWrapper, resolveQqUserDataRoot } from "../native/wrapper/loader.js";
-import { resolveQqGlobalPath } from "../native/wrapper/qq-data-path.js";
-import {
-    buildSessionConfig,
-    readMachineGuid,
-    resolveAppidQua,
-} from "../native/wrapper/wrapper-config.js";
+import { dlopenWrapper } from "../native/wrapper/loader.js";
+import { resolveSelectedQqVersion } from "../native/wrapper/wrapper-config.js";
 import type { MsgListener } from "../types/index.js";
 import { type CoreLoginOptions, NapukettoCore, type NapukettoCoreOptions } from "./core.js";
+import { resolveSessionAccountPath } from "./core-helpers.js";
 import {
     createKernelRuntime,
     type KernelRuntime,
     type KernelRuntimeOptions,
     registerSessionBridges,
 } from "./lifecycle.js";
-import {
-    initAndStartSession,
-    type LoginAccountInfo,
-    type LoginResult,
-    listLoginAccounts,
-    waitSessionReady,
-} from "./login/index.js";
+import type { LoginResult } from "./login/index.js";
 
 interface SelfHostIdentity {
     uin: string;
@@ -52,6 +42,7 @@ export interface SelfHostEnvironment {
 interface SelfHostCore {
     login(options: CoreLoginOptions): Promise<LoginResult>;
     refreshQr(): boolean;
+    stop(): void;
 }
 
 interface SelfHostMessageServices {
@@ -67,9 +58,7 @@ type SelfHostRuntime = Omit<
 > & { startServices(): void };
 
 interface SelfHostSession {
-    listLoginAccounts(): Promise<LoginAccountInfo[]>;
     activate(login: SelfHostIdentity, appid: string): Promise<void>;
-    waitReady(): Promise<void>;
     mediaBaseDir(): string | undefined;
     createRuntime(login: SelfHostIdentity, logger: KernelRuntimeOptions["logger"]): SelfHostRuntime;
     createMessageServices(): SelfHostMessageServices;
@@ -79,12 +68,17 @@ interface SelfHostSession {
 }
 
 export interface PreparedSelfHost {
+    lifecycleVersion: 1;
     resolveAppid(): string;
     createCore(options: NapukettoCoreOptions): { core: SelfHostCore; attach(): SelfHostSession };
 }
 
 /** O3 分发须在 engine 和登录服务装配之前激活。 */
 export function prepareSelfHost(env: SelfHostEnvironment): PreparedSelfHost {
+    const selectedVersion = resolveSelectedQqVersion(
+        env.qqVersion,
+        join(dirname(env.wrapperPath), "major.node"),
+    );
     const exports = dlopenWrapper(env.wrapperPath);
     if (!activateO3MiscService(exports)) {
         throw kernelError(
@@ -93,31 +87,36 @@ export function prepareSelfHost(env: SelfHostEnvironment): PreparedSelfHost {
         );
     }
     return {
-        resolveAppid: () =>
-            resolveAppidQua(env.qqVersion, join(dirname(env.wrapperPath), "major.node")).appid,
+        lifecycleVersion: 1,
+        resolveAppid: () => selectedVersion.appid,
         createCore(options: NapukettoCoreOptions) {
             const core = NapukettoCore.create(options);
             return {
                 core: {
                     login: (options) => core.login(options),
                     refreshQr: () => core.refreshQr(),
+                    stop: () => core.stop(),
                 },
-                attach: () => createHostSession(core.attachWrapper(exports, env), env),
+                attach: () =>
+                    createHostSession(
+                        core,
+                        core.attachWrapper(exports, { ...env, selectedVersion }),
+                    ),
             };
         },
     };
 }
 
-function createHostSession(ctx: WrapperContext, env: SelfHostEnvironment): SelfHostSession {
+function createHostSession(core: NapukettoCore, ctx: WrapperContext): SelfHostSession {
     return {
-        listLoginAccounts: () => listLoginAccounts(ctx),
-        activate: (login: SelfHostIdentity, appid: string) =>
-            activateHostSession(ctx, env, login, appid),
-        waitReady: () => waitSessionReady(ctx),
-        mediaBaseDir: () => {
-            const root = resolveQqUserDataRoot(ctx.exports);
-            return root === null ? undefined : resolveQqGlobalPath(root);
+        async activate(login, appid) {
+            const boundLogin = core.ctx.login;
+            if (boundLogin?.uin !== login.uin || boundLogin.uid !== login.uid) {
+                throw kernelError("会话初始化要求匹配当前登录身份", "INVALID_STATE");
+            }
+            await core.activateSession({ appid, timeoutMs: 20_000 });
         },
+        mediaBaseDir: () => resolveSessionAccountPath(core.ctx, ctx),
         createRuntime: (login: SelfHostIdentity, logger: KernelRuntimeOptions["logger"]) =>
             createHostRuntime(ctx, login, logger),
         createMessageServices: () => createMessageServices(ctx),
@@ -158,17 +157,12 @@ function createHostRuntime(
         autoRegister: false,
         logger,
     });
-    try {
-        runtime.msgBridge.register();
-    } catch (err) {
-        runtime.dispose();
-        throw err;
-    }
     return Object.assign(runtime, {
         startServices() {
-            registerSessionBridges(runtime);
             runtime.groupCache.register();
             runtime.buddyCache.register();
+            registerSessionBridges(runtime);
+            runtime.msgBridge.register();
         },
     });
 }
@@ -192,46 +186,4 @@ function createMessageServices(ctx: WrapperContext): SelfHostMessageServices {
             }
         },
     };
-}
-
-/** 自建宿主复用与 startupSession 配套的 session，先 init 再 start。 */
-async function activateHostSession(
-    ctx: WrapperContext,
-    env: SelfHostEnvironment,
-    login: SelfHostIdentity,
-    appid: string,
-): Promise<void> {
-    const session = requireSession(ctx);
-    if (hasMessageService(session)) {
-        return;
-    }
-    const root = resolveQqUserDataRoot(
-        ctx.exports,
-        env.dataRoot !== "" ? { dataRoot: env.dataRoot } : {},
-    );
-    const accountPath = root !== null ? resolveQqGlobalPath(root) : env.dataDir || ".";
-    await initAndStartSession(
-        ctx,
-        buildSessionConfig({
-            appid,
-            fullVersion: env.qqVersion,
-            selfUin: login.uin,
-            selfUid: login.uid,
-            accountPath,
-            downloadPath: join(accountPath, "NapCat", "temp"),
-            machineGuid: readMachineGuid(ctx.loginService),
-        }),
-        undefined,
-        { timeoutMs: 20_000 },
-    );
-}
-
-function hasMessageService(session: NonNullable<WrapperContext["session"]>): boolean {
-    try {
-        const service = session.getMsgService();
-        return service !== null && service !== undefined;
-    } catch {
-        // 原生会话初始化前调用 getter 可能抛异常。
-        return false;
-    }
 }

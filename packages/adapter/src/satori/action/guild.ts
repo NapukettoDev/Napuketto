@@ -45,7 +45,8 @@ export function createGuildActions(deps: GuildActionDeps): SatoriActionHandler[]
             schema: z.object({ guild_id: groupCodeSchema }),
             handle: async (payload): Promise<Guild> => {
                 const { guild_id: guildId } = payload;
-                const detail = await deps.groupApi.getGroupInfo(guildId);
+                const detail = await (deps.groupCache?.getGroupDetail(guildId) ??
+                    deps.groupApi.getGroupInfo(guildId));
                 return toGuild(detail.groupCode, detail.groupName);
             },
         }),

@@ -31,6 +31,7 @@ import type { AdapterLoggerLike } from "../infra/log.js";
 import { cacheMediaFile, MEDIA_TEMP_ROOT } from "../infra/media-cache.js";
 
 interface ProtocolDownloadOptions {
+    signal?: AbortSignal | undefined;
     outboundPolicy?: MediaOutboundPolicy | undefined;
     headers?: Record<string, string> | undefined;
     maxBytes?: number | undefined;
@@ -53,6 +54,7 @@ export async function downloadProtocolMedia(
 ): Promise<void> {
     try {
         await mediaDownloader(options.outboundPolicy)(url, filePath, {
+            signal: options.signal,
             headers: options.headers,
             maxBytes: options.maxBytes,
             ...(options.onExtension === undefined ? {} : { onExtension: options.onExtension }),
@@ -73,7 +75,9 @@ export async function downloadProtocolMedia(
 export async function cacheProtocolDownload(
     root: string,
     url: string,
-    options: Omit<ProtocolDownloadOptions, "onExtension">,
+    options: Omit<ProtocolDownloadOptions, "onExtension"> & {
+        validate?: (path: string) => Promise<void>;
+    },
     lifetime?: "temporary" | "reference",
 ): Promise<string> {
     return await cacheMediaFile(
@@ -87,6 +91,8 @@ export async function cacheProtocolDownload(
                     extension = value;
                 },
             });
+            await options.validate?.(path);
+            options.signal?.throwIfAborted();
             if (extension === ".bin") return path;
             const output = `${path.slice(0, -4)}${extension}`;
             await rename(path, output);

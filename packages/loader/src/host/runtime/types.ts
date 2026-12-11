@@ -134,13 +134,6 @@ export interface LoginResultLike {
     nick?: string;
 }
 
-/** 登录账号（kernel listLoginAccounts 返回项）。 */
-export interface LoginAccountLike {
-    uin: string;
-    nickName?: string | undefined;
-    isQuickLogin?: boolean | undefined;
-}
-
 /** 登录进度（QR 流程：二维码数据 + 状态变化）。 */
 export interface LoginProgressLike {
     state: string;
@@ -165,6 +158,7 @@ export interface CoreLoginOptionsLike {
 export interface CoreLike {
     login(options: CoreLoginOptionsLike): Promise<LoginResultLike | null>;
     refreshQr?: () => boolean;
+    stop(): void;
 }
 
 /** kernel startListenerRecording 逐服务注册结果（batch-3 前置探测，milky.md §0.8.1）。 */
@@ -235,9 +229,7 @@ export interface HostRuntimeLike extends HostMessageServicesLike {
 }
 
 export interface HostSessionLike {
-    listLoginAccounts(): Promise<LoginAccountLike[]>;
     activate(login: LoginResultLike, appid: string): Promise<void>;
-    waitReady(): Promise<void>;
     mediaBaseDir(): string | undefined;
     createRuntime(login: LoginResultLike, logger: LoggerLike | undefined): HostRuntimeLike;
     createMessageServices(): HostMessageServicesLike & { channel: EventChannelLike };
@@ -247,6 +239,7 @@ export interface HostSessionLike {
 }
 
 export interface PreparedHostLike {
+    lifecycleVersion: 1;
     resolveAppid(): string;
     createCore(options: HostCoreOptions): { core: CoreLike; attach(): HostSessionLike };
 }

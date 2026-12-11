@@ -1,27 +1,23 @@
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { isShuttingDown, registerShutdownHook } from "../../lifecycle/shutdown.js";
 import { log } from "../../shared/boot-log.js";
+import { recordQqReady } from "../../shared/qq-ready-state.js";
 import { getErrorMessage } from "../../shared/type-guards.js";
-import { doLogin, type LoginTargetRef, pickLoginAccount } from "../auth/login.js";
-import {
-    buildLoginOpts,
-    createLoginControlHandler,
-    LoginControl,
-    type LoginPreemptRef,
-} from "../auth/relogin.js";
+import { buildLoginOpts } from "../auth/login.js";
+import { requestLoginRestart } from "../auth/relogin.js";
 import { attachIpcServices, createIpcActionsForCore } from "../ipc/attach.js";
 import { attachOb11IpcBridge } from "../ipc/ob11-bridge.js";
 import { sendLogin, sendStatus } from "../ipc/sender.js";
 import { type IpcServerOptions, startIpcServer } from "../ipc/server.js";
 import { startProtocols } from "../protocols/protocols.js";
 import { consumeQrOnlyMarker, env, isEnvEnabled } from "../runtime/env.js";
+import { HostBootError } from "../runtime/errors.js";
 import { resolveLoaderLogConfig, resolveLogFilePath } from "../runtime/log-config.js";
 import type {
     BootstrapEnv,
     CoreLike,
     HostCoreOptions,
     KernelLike,
-    LoginResultLike,
     PreparedHostLike,
 } from "../runtime/types.js";
 import { createAssemblyLifecycle } from "./assembly-lifecycle.js";
@@ -100,33 +96,10 @@ export async function bootstrapWithCore(
     // 子进程不读 stdin → 指令不可达；同时心跳 ping（15s）提前启动，
     // 防扫码耗时超过 45s 被 driver 误判失联强杀。
     const ipc = hostIpc ?? (isEnvEnabled(env.NAPUKETTO_IPC) ? { actions: new Map() } : undefined);
-    // control login 抢占：初始登录竞速——doLogin 与 control login
-    // 先 settle 者胜。快速登录风控挂起时「强制扫码」control login 成功的结果
-    // 接管引导链（否则 doLogin 永远不 settle，出码登录成功也到不了 ready）。
-    const preempt: LoginPreemptRef = { resolve: null };
-    const preemptLogin = new Promise<LoginResultLike>((resolve) => {
-        preempt.resolve = resolve;
-    });
-    // 登录控制相位机（relogin.ts）：登录竞速 → 装配 → ready（软重登窗口）
-    const control = new LoginControl(preempt);
-    // 软重登延迟绑定：IPC 服务端先于 attachWrapper 启动（登录期 control 指令
-    // 可达优先），softRelogin 闭包依赖 ctx，就绪后注入。相位机保证 ready 态
-    // （装配完成后）才会触达软重登路径，届时必已绑定。
-    const reassembleRef: {
-        current: ((loginResult: LoginResultLike) => Promise<boolean>) | null;
-    } = { current: null };
     if (ipc !== undefined) {
-        mountIpcLogin(
-            ipc,
-            core,
-            createLoginControlHandler(core, appid, control, {
-                reassemble: (loginResult) =>
-                    reassembleRef.current?.(loginResult) ?? Promise.resolve(false),
-            }),
-            hostIpc === undefined,
-        );
+        mountIpcLogin(ipc, core, requestLoginRestart, hostIpc === undefined);
     }
-    registerShutdownHook(() => control.abort(), "intake");
+    registerShutdownHook(() => core.stop(), "intake");
 
     const session = attach();
     log("bootstrap: kernel 会话已装配");
@@ -145,110 +118,74 @@ export async function bootstrapWithCore(
                 : attachOb11IpcBridge(ipc.actions, newServices),
     });
 
-    async function prepareSession(loginResult: LoginResultLike, initial: boolean): Promise<void> {
-        try {
-            await session.activate(loginResult, appid);
-        } catch (e) {
-            log(`bootstrap: 激活 session init 失败: ${getErrorMessage(e)}`);
-        }
-        if (isShuttingDown()) {
-            return;
-        }
-        try {
-            await session.waitReady();
-        } catch (e) {
-            log(`bootstrap: 等待 session 就绪失败: ${getErrorMessage(e)}`);
-        }
-        if (initial && !isShuttingDown()) {
-            if (ipc !== undefined) {
-                sendStatus("sessioning");
-            }
-            await runSmokeIfEnabled(kernel, session, loginResult);
-        }
-    }
-
-    /** 初次引导：准备 session 后挂载装配面；关停期间不发布新的装配结果。 */
-    const runAssembly = (loginResult: LoginResultLike, initial: boolean): Promise<boolean> =>
-        assembly.mount(loginResult, () => prepareSession(loginResult, initial));
-
-    /**
-     * 软重登重装配（ready 态 control login 成功，relogin.ts 经 deps 调用）：
-     * 先停旧装配面（协议消费方 → 缓存服务），再准备 session 并重跑装配链。
-     * 失败返回 false（上报退出）。
-     */
-    const softRelogin = async (loginResult: LoginResultLike): Promise<boolean> => {
-        sendStatus("sessioning");
-        log(`bootstrap: 软重登 uin=${loginResult.uin}——清理旧装配并重跑装配链`);
-        return await assembly.reassemble(loginResult, () => prepareSession(loginResult, false));
-    };
-    reassembleRef.current = softRelogin;
-
-    // NAPUKETTO_QR_ONLY 强制扫码：跳过快速登录直接 QR——
-    // koishi 面板「扫码登录」的重启路径（qrOnly 一次性，登录后 env 不再生效）。
-    // 打印可用快速登录账号（启动横幅）
-    const forcedUin = env.NAPUKETTO_QUICK_UIN;
-    // 一次性扫码标记：读取即消费（从 process.env 删除），软重登/重试不被残留标记强制扫码。
-    const qrOnly = consumeQrOnlyMarker();
-    const ref: LoginTargetRef = { targetUin: undefined };
-    await pickLoginAccount(session, ref, forcedUin);
     if (isShuttingDown()) {
         return false;
     }
     if (ipc !== undefined) {
         sendStatus("logging");
     }
-    const loginResult = await Promise.race([
-        doLogin(
-            core,
-            buildLoginOpts(
-                appid,
-                forcedUin,
-                ref,
-                qrOnly,
-                () => control.currentPhase === "login-race" && !isShuttingDown(),
-            ),
+    const loginResult = await core.login(
+        buildLoginOpts(
+            appid,
+            env.NAPUKETTO_QUICK_UIN,
+            consumeQrOnlyMarker(),
+            () => !isShuttingDown(),
         ),
-        preemptLogin,
-    ]);
-    // 竞速结束：关抢占口进入装配期（后续 control login 走 ready 态软重登
-    // 或按相位忽略，见 relogin.ts 相位机——迟到结果不得误导上报）
+    );
     if (isShuttingDown()) {
         return false;
     }
-    control.beginAssembly();
     if (loginResult === null) {
-        control.abort();
-        log("bootstrap: 登录失败，引导中止");
-        sendStatus("failed", "登录失败", { code: "NOT_LOGIN", message: "登录失败" });
-        return false;
+        throw new HostBootError("LOGIN_REJECTED", "登录失败");
     }
     log(
         `bootstrap: 登录成功 uin=${loginResult.uin} uid=${loginResult.uid} nick=${loginResult.nick}`,
     );
-    if (isEnvEnabled(env.NAPUKETTO_IPC)) {
-        sendLogin("logged_in", {
-            uin: loginResult.uin,
-            uid: loginResult.uid,
-            nick: loginResult.nick ?? "",
-        });
+    if (ipc !== undefined) {
+        sendStatus("sessioning");
     }
-
-    if (!(await runAssembly(loginResult, true))) {
-        control.abort();
+    if (
+        !(await assembly.mount(loginResult, async () => {
+            try {
+                await session.activate(loginResult, appid);
+            } catch (cause) {
+                throw new HostBootError("SESSION_START_FAILED", "会话启动失败", { cause });
+            }
+            if (!isShuttingDown()) {
+                await runSmokeIfEnabled(kernel, session, loginResult);
+            }
+        }))
+    ) {
         return false;
     }
-    // 装配完成：开启软重登窗口（control login 原地重登 + 重装配）
-    control.markReady();
+    try {
+        const globalPath = session.mediaBaseDir();
+        recordQqReady({
+            cfgDir: bootEnv.dataDir,
+            version: bootEnv.qqVersion,
+            ...(globalPath === undefined
+                ? {}
+                : {
+                      globalPath,
+                      downloadPath: join(globalPath, "FileRecv"),
+                  }),
+        });
+    } catch (e) {
+        log(`bootstrap: 无法记录已就绪构件: ${getErrorMessage(e)}`);
+    }
     // listener 录制模式先挂到当前已登录会话
     runListenerRecordingPhase(session);
     // 探测模式
     runProbePhase(session);
     if (ipc !== undefined) {
-        sendStatus("ready", undefined, undefined, {
+        const identity = {
             uin: loginResult.uin,
             uid: loginResult.uid,
             nick: loginResult.nick ?? "",
-        });
+        };
+        sendLogin("logged_in", identity);
+        sendStatus("ready", undefined, undefined, identity);
     }
+    assembly.reportOnlineStatus();
     return true;
 }

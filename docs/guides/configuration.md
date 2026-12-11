@@ -41,7 +41,7 @@ KuroBridge 等嵌入式宿主把整份配置作为 JSON 文本经环境变量传
 | `dataDir` | string | `<项目根>/.napuketto` | 数据根，支持 `~` 与相对路径 |
 | `autoRestart` | boolean | `true` | supervisor 是否自动重启崩溃账号 |
 | `restartDelayMs` | 正整数 | `2000` | 重启延迟（毫秒） |
-| `nativeMediaPatch` | boolean | `true` | 是否启用原生收图补丁（`NAPUKETTO_DISABLE_MEDIA_PATCH=1` 可禁用） |
+| `nativeMediaPatch` | boolean | `false` | Windows 旧配置可显式启用原生收图兼容补丁。普通启动与 `-q` 均从生效配置读取 |
 | `accounts` | 数组 | 必填 | 至少一个账号，见「账号」 |
 
 ## 日志段

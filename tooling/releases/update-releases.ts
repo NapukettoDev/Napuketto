@@ -19,6 +19,7 @@ import type {
     QqReleasesFile,
 } from "../../packages/loader/src/artifacts/manifests/releases.ts";
 import {
+    compareQqVersions,
     normalizeDownloadUrl,
     releasePlatform,
 } from "../../packages/loader/src/artifacts/manifests/releases.ts";
@@ -173,27 +174,11 @@ async function resolveVersion(installerPath: string, marketing: string): Promise
     return scanVersionInFile(installerPath, marketing);
 }
 
-function compareVersions(a: string, b: string): number {
-    const parse = (v: string) => {
-        const [m = "", bld = "0"] = v.split("-");
-        return {
-            p: m.split(".").map((x) => Number.parseInt(x, 10) || 0),
-            b: Number.parseInt(bld, 10) || 0,
-        };
-    };
-    const [pa, pb] = [parse(a), parse(b)];
-    for (let i = 0; i < Math.max(pa.p.length, pb.p.length); i += 1) {
-        const diff = (pa.p[i] ?? 0) - (pb.p[i] ?? 0);
-        if (diff !== 0) return diff;
-    }
-    return pa.b - pb.b;
-}
-
 function sortEntries(entries: QqReleaseEntry[]): QqReleaseEntry[] {
     return [...entries].sort(
         (a, b) =>
             Number(releasePlatform(a) === "linux") - Number(releasePlatform(b) === "linux") ||
-            compareVersions(a.version, b.version) ||
+            compareQqVersions(a.version, b.version) ||
             Number((a.arch ?? "x64") === "arm64") - Number((b.arch ?? "x64") === "arm64"),
     );
 }
@@ -216,7 +201,7 @@ function skipReason(
 ): string | null {
     if (!cur) return null;
     if (cur.url === url) return `${label} 已是最新（${cur.version}），URL 未变，跳过`;
-    if (compareVersions(marketing, cur.version.split("-")[0] ?? cur.version) < 0) {
+    if (compareQqVersions(marketing, cur.version.split("-")[0] ?? cur.version) < 0) {
         return `${label} 官方配置为 ${marketing}，低于清单 ${cur.version}，跳过（防降级）`;
     }
     return null;

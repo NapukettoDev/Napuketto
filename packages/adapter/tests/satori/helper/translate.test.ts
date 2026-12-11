@@ -75,7 +75,7 @@ describe("toSatoriMessage 本地媒体与文件物理路径降级", () => {
         },
     );
 
-    it("不可导出的真实本地图片（位于 mediaBaseDir 之外）省略 src，不泄露物理路径", async () => {
+    it("不可导出的真实本地图片（位于 mediaBaseDir 之外）使用占位，不泄露物理路径", async () => {
         const base = mkdtempSync(join(tmpdir(), "napuketto-satori-translate-"));
         const mediaDir = join(base, "qq-media");
         const cacheDir = join(base, "cache");
@@ -122,7 +122,7 @@ describe("toSatoriMessage 本地媒体与文件物理路径降级", () => {
             if (!isMessage(result)) throw new Error("预期返回 Satori Message");
             expect(result).toMatchObject({
                 id: raw.msgId,
-                content: '<img/><file title="doc.txt"/>',
+                content: '[图片不可用]<file title="doc.txt"/>',
             });
             expect(result.content).not.toContain(outsidePic);
             expect(result.content).not.toContain(outsideDir);
@@ -148,7 +148,10 @@ describe("toSatoriMessage 本地媒体与文件物理路径降级", () => {
 
             const baseStub = stubSatoriApi();
             const raw = makeMsg([
-                { elementType: ElementType.PIC, picElement: { sourcePath: picPath } },
+                {
+                    elementType: ElementType.PIC,
+                    picElement: { sourcePath: picPath, picUrl: "https://example.invalid/a.png" },
+                },
                 { elementType: ElementType.PTT, pttElement: { filePath: pttPath } },
                 { elementType: ElementType.VIDEO, videoElement: { filePath: videoPath } },
                 {
@@ -204,6 +207,10 @@ describe("toSatoriMessage 本地媒体与文件物理路径降级", () => {
                 picElement: { picUrl: "https://cdn.example.com/a.png?size=100&fmt=webp" },
             },
             {
+                elementType: ElementType.PIC,
+                picElement: { originImageUrl: "/download?fileid=fixture" },
+            },
+            {
                 elementType: ElementType.VIDEO,
                 videoElement: { videoUrl: "http://cdn.example.com/v.mp4" },
             },
@@ -222,7 +229,7 @@ describe("toSatoriMessage 本地媒体与文件物理路径降级", () => {
         });
         expect(publishLocalAsset).not.toHaveBeenCalled();
         expect(msg.content).toBe(
-            `<img src="https://cdn.example.com/a.png?size=100&amp;fmt=webp"/>` +
+            `<img src="https://cdn.example.com/a.png?size=100&amp;fmt=webp"/>[图片不可用]` +
                 `<video src="http://cdn.example.com/v.mp4"/>` +
                 `<file src="internal:qq/${SELF_UIN}/_tmp/entry-1-00000000-0000-0000-0000-000000000000/a.bin" title="a.bin"/>`,
         );

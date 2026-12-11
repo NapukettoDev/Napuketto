@@ -51,6 +51,27 @@ export function releaseArch(entry: QqReleaseEntry): QqReleaseArch {
     return entry.arch ?? "x64";
 }
 
+const QQ_VERSION = /^\d+(?:\.\d+){2,3}(?:-\d+)?$/;
+
+export function isQqVersion(version: string): boolean {
+    return QQ_VERSION.test(version);
+}
+
+/** Compare the marketing version first and its optional numeric build second. */
+export function compareQqVersions(a: string, b: string): number {
+    const [baseA = "", buildA = "0"] = a.split("-");
+    const [baseB = "", buildB = "0"] = b.split("-");
+    const partsA = baseA.split(".").map(Number);
+    const partsB = baseB.split(".").map(Number);
+    for (let index = 0; index < Math.max(partsA.length, partsB.length); index += 1) {
+        const difference = (partsA[index] ?? 0) - (partsB[index] ?? 0);
+        if (difference !== 0) {
+            return difference;
+        }
+    }
+    return Number(buildA) - Number(buildB);
+}
+
 /**
  * 被 CDN 边缘 WAF 大小写敏感拦截的路径段（全局匹配，仅用于 String.replace——
  * replace 会复位 lastIndex，无跨调用状态残留）。语义见 normalizeDownloadUrl。

@@ -22,12 +22,13 @@
 ```text
 L0 NAPUKETTO_QQ_FILES：显式文件根（含 versions/ 结构）
 L1 本机安装：NAPUKETTO_QQ_PATH → Linux NAPUKETTO_QQ_DIR > /opt/QQ → 注册表 / 常见路径
-L2 <数据根>/qq-files/<版本>/：下载解包产物，扫描最新可用版本
+L2 <数据根>/qq-files/：下载解包产物，扫描当前平台/架构的最新完整版本
 L0–L2 全失败 → 自动下载解包；autoDownload=false 时直接报错
 ```
 
-- **版本选择与下载**：`latestRelease` 按 `platform`/`arch` 过滤取末条，`version` 作缓存目录名与 `app_version`。Node 内置 `https` + `crypto` 流式计算 SHA-256，302 最多 5 跳、60s 无数据超时，收到 HTTP 200 才打开目标文件。`NAPUKETTO_QQ_URL` 覆盖清单 URL，`normalizeDownloadUrl` 将 `/QQNTV2/` 降为小写 `/qqntv2/`（CDN 边缘对该段大小写敏感，大写必 403）。
-- **Windows / Linux 解包**：Windows 官方 exe 为 NSIS，须完整版 `7z`（`7za` 不支持），提取 `resources/app` 顶层 `*.node` + `*.dll`。Linux 官方 deb 三层解包（deb → data.tar.xz → data.tar），提取白名单原生库与 `sharp-lib/`（跳过 `avsdk/`、`resource/`、`application.asar`）。两者缓存布局同构为 `<版本>/versions/<版本>/resources/app/`。
+- **版本选择**：本机安装、缓存和包内清单都比较各段版本号及构建号的数值。显式文件根或安装路径选定后，校验失败会报告错误。目录候选要求同组 `wrapper.node` 与 `major.node` 是当前平台、架构的原生文件，并核对可读的包版本。旧缓存允许缺少 `package.json`，清单中的 `appid = 0` 表示未记录。
+- **下载与发布**：Node 内置 `https` + `crypto` 流式计算 SHA-256。自动下载和显式更新均要求包内清单提供摘要，`NAPUKETTO_QQ_URL` 覆盖下载地址时仍须匹配该摘要。下载和解包在每次尝试独有的临时目录进行，复制和校验结束后记录运行文件清单，通过同一文件系统上的目录重命名发布。并发失败各自清理未发布的临时目录，读取时依据清单跳过缺文件或大小变化的受管缓存。
+- **Windows / Linux 解包**：Windows 官方 exe 为 NSIS，须完整版 `7z`（`7za` 不支持），提取 `resources/app` 顶层 `*.node`、`*.dll` 与存在的 `package.json`。Linux 官方 deb 三层解包（deb → data.tar.xz → data.tar），提取白名单原生库与 `sharp-lib/`（跳过 `avsdk/`、`resource/`、`application.asar`）。新缓存位于 `qq-files/<平台>-<架构>/<版本>/versions/<版本>/resources/app/`，仍可读取旧版 `qq-files/<版本>/versions/<版本>/resources/app/`。
 - **7-Zip 校验**：Windows 按 `NAPUKETTO_7Z_PATH`、内置资产、系统 PATH 顺序；Linux x64 优先内置 `7zz`，缺失时复用校验过 SHA-256 的 `runtime/7zip/7zz` 或从 `NAPUKETTO_7Z_URL`（仅限 HTTPS 且逐字节同摘要）下载。非 x64 Linux 使用系统 PATH。
 
 ## 平台分支
@@ -35,7 +36,7 @@ L0–L2 全失败 → 自动下载解包；autoDownload=false 时直接报错
 - **Windows**：
   - stub 校验：`native/prebuilt/win32-x64/QQNT.dll`（`--stub-dir` / `NAPUKETTO_STUB_DIR` 覆盖），缺失在 spawn 前抛错。
   - 环境：PATH 前置 stub 目录与 `wrapper.node` 目录，并注入 `NAPUKETTO_STUB_DIR`。
-  - 入站图片补丁：stub 在加载后运行期动态解析 MSVC RTTI 放行收图管线（零磁盘篡改，失配自动降级）；由 `LaunchOptions.nativeMediaPatch`（缺省 `true`）控制，状态写入 `<账号目录>/media-patch-status.json`。
+  - 入站图片补丁默认关闭。调用方显式传 `LaunchOptions.nativeMediaPatch: true` 才启用兼容行为。Windows stub 在创建后台线程前读取禁用标记，通过进程内环境变量回报已跳过。旧 stub 在后台线程读取同一禁用标记，跳过补丁操作后写入 `<账号目录>/media-patch-status.json`。
   - 宿主 node：非 Node 宿主（如 Bun）按 `NAPUKETTO_WIN_NODE_PATH` > `where node` > `ensureWinNode` 下载缓存解析真 `node.exe`。
 - **Linux（ADR-027 唯一原生路线）**：
   - stub：`native/prebuilt/linux-x64/libnapuketto_stub.so`（`NAPUKETTO_LINUX_STUB` 覆盖），独占写入 `LD_PRELOAD=<stub>:<libgnutls.so.30>`（父进程 `LD_*` 不透传）。
@@ -61,7 +62,8 @@ L0–L2 全失败 → 自动下载解包；autoDownload=false 时直接报错
 | `NAPUKETTO_CONFIG_JSON` / `NAPUKETTO_CONFIG` / `NAPUKETTO_DATA` / `NAPUKETTO_DATA_ROOT` | 否 | 内联配置、配置文件路径与数据根 |
 | `NAPUKETTO_SANDBOX_ROOT` / `NAPUKETTO_LISTENER_RECORD` | 否 | 调试沙箱根目录与原生 listener 录制路径 |
 | `NAPUKETTO_QUICK_UIN` / `NAPUKETTO_QR_ONLY` | 否 | 强制快速登录 UIN 与一次性强制扫码 |
-| `NAPUKETTO_DISABLE_MEDIA_PATCH` / `NAPUKETTO_MEDIA_PATCH_STATUS` | 否 | 收图补丁禁用开关与状态文件路径 |
+| `NAPUKETTO_DISABLE_MEDIA_PATCH` / `NAPUKETTO_MEDIA_PATCH_STATUS` | Windows | loader 按强类型启动选项生成，覆盖同名继承值及 `extraEnv`。关闭时注入 `1`，显式启用时清除禁用标记 |
+| `NAPUKETTO_MEDIA_PATCH_SKIPPED` | Windows | loader 在启动子进程前清除。stub 确认禁用后在本进程写入 `1`，供宿主诊断 |
 
 ## 发布物与原生信任边界
 

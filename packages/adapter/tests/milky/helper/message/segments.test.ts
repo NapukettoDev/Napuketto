@@ -110,6 +110,7 @@ describe("canonicalToIncomingSegments：reply / 媒体 / 文件", () => {
                 size: { width: 8, height: 9 },
             },
             { type: "image", path: "", url: "http://x/b.png" },
+            { type: "image", path: "" },
         ]);
         expect(out[0]?.data).toEqual({
             resource_id: "/local/a.png",
@@ -119,7 +120,11 @@ describe("canonicalToIncomingSegments：reply / 媒体 / 文件", () => {
             summary: "",
             sub_type: "normal",
         });
-        expect(out[1]?.data).toMatchObject({ resource_id: "http://x/b.png" });
+        expect(out[1]?.data).toMatchObject({
+            resource_id: "http://x/b.png",
+            temp_url: "http://x/b.png",
+        });
+        expect(out[2]).toEqual({ type: "text", data: { text: "[图片不可用]" } });
     });
 
     it("voice：durationMs 取整秒；缺省 0", () => {

@@ -33,6 +33,8 @@ export type MediaOutboundPolicy = "public-only" | "compat";
 
 /** 下载选项。 */
 export interface DownloadUrlOptions {
+    /** 取消下载及临时文件构建。 */
+    signal?: AbortSignal | undefined;
     /** 超时毫秒（正安全整数，最多 2,147,483,647，缺省 15s）。 */
     timeoutMs?: number | undefined;
     /** 大小上限字节（正安全整数，缺省 30MB）。 */
@@ -363,17 +365,16 @@ async function download(
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const signal =
+        options.signal === undefined
+            ? controller.signal
+            : AbortSignal.any([controller.signal, options.signal]);
     // 下载未完成不影响进程自然退出
     timer.unref?.();
     const temp = `${dest}.part-${process.pid}-${randomUUID()}`;
     let body: DownloadResponse["body"] = null;
     try {
-        const response = await requestFollowingRedirects(
-            url,
-            request,
-            controller.signal,
-            options.headers,
-        );
+        const response = await requestFollowingRedirects(url, request, signal, options.headers);
         body = response.body;
         if (response.status < 200 || response.status >= 300) {
             throw new MediaError(`HTTP ${response.status}`);
@@ -386,19 +387,21 @@ async function download(
             throw new MediaError("响应无 body");
         }
         await mkdir(dirname(dest), { recursive: true });
-        const written = await writeCapped(body, temp, maxBytes, controller.signal);
+        const written = await writeCapped(body, temp, maxBytes, signal);
         if (written === 0) {
             throw new MediaError("下载内容为空");
         }
         if (options.onExtension !== undefined) {
-            const extension = await resolveDownloadExtension(response, temp, controller.signal);
-            controller.signal.throwIfAborted();
+            const extension = await resolveDownloadExtension(response, temp, signal);
             options.onExtension(extension);
         }
+        signal.throwIfAborted();
         await rename(temp, dest);
         return written;
     } catch (err) {
-        const error = toMediaError(err, timeoutMs, controller.signal.aborted);
+        const error = options.signal?.aborted
+            ? new MediaError("下载已取消", { cause: err })
+            : toMediaError(err, timeoutMs, controller.signal.aborted);
         await rm(temp, { force: true }).catch(() => undefined);
         throw error;
     } finally {

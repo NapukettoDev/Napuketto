@@ -157,6 +157,41 @@ describe("toCanonicalElements", () => {
         ]);
     });
 
+    it("PIC 目录和相对下载地址不作为可用来源，保留后续文本", () => {
+        expect(
+            toCanonicalElements(
+                makeMsg([
+                    {
+                        elementType: ElementType.PIC,
+                        picElement: {
+                            sourcePath: picTmpDir,
+                            originImageUrl: "/download?appid=1407&fileid=fixture",
+                            fileUuid: "fixture",
+                        },
+                    },
+                    { elementType: ElementType.TEXT, textElement: { content: "after" } },
+                ]),
+            ),
+        ).toEqual([
+            { type: "image", path: "" },
+            { type: "text", text: "after" },
+        ]);
+    });
+
+    it("PIC 原生完整 originImageUrl 保留查询字符串", () => {
+        const url = "https://example.invalid/download?fileid=fixture&rkey=%2F%2B%3D";
+        expect(
+            toCanonicalElements(
+                makeMsg([
+                    {
+                        elementType: ElementType.PIC,
+                        picElement: { picUrl: "/download?fileid=fixture", originImageUrl: url },
+                    },
+                ]),
+            ),
+        ).toEqual([{ type: "image", path: url, url }]);
+    });
+
     it("PIC Linux 形态：无 picPath/picUrl，原图走 sourcePath（originImageUrl 相对路径不冒充 url）", () => {
         const picElement = {
             fileName: "A.png",

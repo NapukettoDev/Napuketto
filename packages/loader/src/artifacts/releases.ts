@@ -8,7 +8,13 @@ import process from "node:process";
 import { packageRoot } from "../shared/package.js";
 import { isRecord } from "../shared/type-guards.js";
 import type { QqReleaseEntry, QqReleasesFile } from "./manifests/releases.js";
-import { QQ_RELEASES_SCHEMA, releaseArch, releasePlatform } from "./manifests/releases.js";
+import {
+    compareQqVersions,
+    isQqVersion,
+    QQ_RELEASES_SCHEMA,
+    releaseArch,
+    releasePlatform,
+} from "./manifests/releases.js";
 
 /** 清单解析失败。 */
 export class QqReleasesError extends Error {
@@ -25,16 +31,24 @@ function parseReleaseEntry(raw: unknown): QqReleaseEntry | null {
     }
     if (
         typeof raw["version"] !== "string" ||
-        raw["version"] === "" ||
+        !isQqVersion(raw["version"]) ||
         typeof raw["url"] !== "string" ||
         typeof raw["sha256"] !== "string" ||
         typeof raw["appid"] !== "number" ||
+        !Number.isSafeInteger(raw["appid"]) ||
+        raw["appid"] < 0 ||
         typeof raw["source"] !== "string"
     ) {
         return null;
     }
     const platform = raw["platform"];
     const arch = raw["arch"];
+    if (platform !== undefined && platform !== "win32" && platform !== "linux") {
+        return null;
+    }
+    if (arch !== undefined && arch !== "x64" && arch !== "arm64") {
+        return null;
+    }
     return {
         version: raw["version"],
         url: raw["url"],
@@ -95,7 +109,7 @@ export interface LatestReleaseOptions {
 }
 
 /**
- * 取该平台/架构最新已知可用版本（known 按录入顺序，末项即最新）。
+ * 取该平台/架构最新已知可用版本，按数值比较版本号与构建号。
  * 清单混装 Windows/Linux 条目，必须按 platform/arch 过滤后再取末项，否则会选中异平台安装包。
  */
 export function latestRelease(
@@ -104,10 +118,10 @@ export function latestRelease(
 ): QqReleaseEntry {
     const platform = opts.platform ?? process.platform;
     const arch = opts.arch ?? process.arch;
-    const matching = releases.known.filter(
-        (entry) => releasePlatform(entry) === platform && releaseArch(entry) === arch,
-    );
-    const [latest] = matching.slice(-1);
+    const matching = releases.known
+        .filter((entry) => releasePlatform(entry) === platform && releaseArch(entry) === arch)
+        .sort((a, b) => compareQqVersions(b.version, a.version));
+    const [latest] = matching;
     if (latest === undefined) {
         throw new QqReleasesError(
             `版本清单无 ${platform}/${arch} 条目（共 ${releases.known.length} 条）`,

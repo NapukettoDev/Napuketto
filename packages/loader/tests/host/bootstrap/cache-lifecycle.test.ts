@@ -21,6 +21,8 @@ function servicesFixture(calls: string[], uin: string): KernelServices {
         dispose: () => {
             calls.push(`services-${uin}`);
         },
+        startListeners: () => undefined,
+        reportOnlineStatus: () => undefined,
         stopAdapters: async () => {
             calls.push(`adapters-${uin}`);
         },

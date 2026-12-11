@@ -16,7 +16,7 @@ import { type ProtocolName, qqInvalidReason } from "./template.js";
 /** 默认自动重启。 */
 const DEFAULT_AUTO_RESTART = true;
 /** 默认入站图片自动下载补丁开关（stub 私有组件）。 */
-const DEFAULT_NATIVE_MEDIA_PATCH = true;
+export const DEFAULT_NATIVE_MEDIA_PATCH = false;
 /** 默认重启延迟（毫秒；supervisor 显式 -q 场景复用，避免两处常量漂移）。 */
 export const DEFAULT_RESTART_DELAY_MS = 2000;
 
@@ -53,16 +53,13 @@ export interface CliAccountConfig {
 export interface CliConfig {
     /** 数据根目录（绝对路径）。 */
     dataDir: string;
-    /** supervisor 是否自动重启崩溃账号。 */
+    /** supervisor 是否自动重启遇到可恢复故障的账号。 */
     autoRestart: boolean;
-    /** 崩溃后重启延迟（毫秒）。 */
+    /** 可恢复故障后的初始重启延迟（毫秒）。 */
     restartDelayMs: number;
     /** 账号列表（至少一个，qq 必填）。 */
     accounts: CliAccountConfig[];
-    /**
-     * 入站图片自动下载补丁开关（stub 私有组件）。缺省 true；false 时 supervisor 向账号子进程
-     * 注入 NAPUKETTO_DISABLE_MEDIA_PATCH=1；-q 直跑不经 supervisor，用同名环境变量显式禁用。
-     */
+    /** Windows 入站图片兼容补丁，缺省关闭。 */
     nativeMediaPatch: boolean;
     /** [log] 日志配置段（kernel parseLogConfig 解析；未配置段时 undefined = 全缺省）。 */
     log?: LogConfig;
@@ -124,15 +121,19 @@ function parseRestartDelayMs(raw: Record<string, unknown>): number {
     return raw["restartDelayMs"];
 }
 
-/** 解析 nativeMediaPatch（缺省 true；显式给值必须是布尔）。 */
-function parseNativeMediaPatch(raw: Record<string, unknown>): boolean {
-    if (raw["nativeMediaPatch"] === undefined) {
+/** 独立启动仅读取全局补丁开关，无需校验账号。 */
+export function parseNativeMediaPatch(input: unknown): boolean {
+    if (!isRecord(input)) {
+        throw configError("主配置必须是对象");
+    }
+    const value = input["nativeMediaPatch"];
+    if (value === undefined) {
         return DEFAULT_NATIVE_MEDIA_PATCH;
     }
-    if (typeof raw["nativeMediaPatch"] !== "boolean") {
+    if (typeof value !== "boolean") {
         throw configError("主配置 nativeMediaPatch 必须是布尔值");
     }
-    return raw["nativeMediaPatch"];
+    return value;
 }
 
 /** 解析 accounts（必须至少一个账号，qq 必填）。 */

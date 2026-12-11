@@ -6,6 +6,9 @@
 /** QQ 文件来源。 */
 export type QqFileSource = "local" | "cached";
 
+/** 启动选择该构件的来源。 */
+export type QqArtifactOrigin = "pinned" | "installed" | "managed-cache";
+
 /** QQ 安装目录探测结果。 */
 export interface QqInstallInfo {
     /** QQ.exe 绝对路径（cached 来源为语义占位——缓存目录无 QQ.exe，当前无消费方）。 */
@@ -18,6 +21,8 @@ export interface QqInstallInfo {
     wrapperPath: string;
     /** 来源：local = 本机安装；cached = NAPUKETTO_QQ_FILES / 数据根缓存。 */
     source: QqFileSource;
+    /** 选定来源，兼容只提供启动所需字段的 loader 调用方。 */
+    origin?: QqArtifactOrigin;
 }
 
 /** resolveQqFiles 选项。 */
@@ -34,4 +39,13 @@ export interface ResolveQqFilesOptions {
     sevenZipPath?: string;
     /** 阶段回调（下载/校验/解包/提取提示）：313MB 下载全程静默会让人以为流程没生效，调用方接 logger.info。 */
     onStage?: (message: string) => void;
+}
+
+/** 准备受管 QQ 构件缓存。 */
+export interface EnsureQqFilesOptions {
+    dataRoot?: string;
+    sevenZipPath?: string;
+    onStage?: (message: string) => void;
+    /** 验证并准备包内清单已知的最新构件，即使已有其他版本。 */
+    update?: boolean;
 }

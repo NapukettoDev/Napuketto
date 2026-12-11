@@ -4,13 +4,14 @@
  * 顶层全取可覆盖 wrapper.node 的直接/传递/delay-load 依赖，与 QQ 版本无关；wmpfsdk/avsdk 等大子目录跳过。
  */
 import { existsSync } from "node:fs";
-import { copyFile, cp, mkdir, readdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { copyFile, cp, mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import process from "node:process";
+import { cachedVersionInfo, validateQqArtifact } from "./artifact-info.js";
+import { verifyRuntimeInventory, writeRuntimeInventory } from "./cache-inventory.js";
+import { isQqVersion, type QqReleasePlatform } from "./manifests/releases.js";
 import { findSevenZip, runSevenZip } from "./seven-zip.js";
 import type { QqInstallInfo } from "./types.js";
-
-/** resources/app 下需要提取的文件扩展名（.node 原生模块 + .dll 依赖）。 */
-const EXTRACT_EXTENSIONS = new Set([".node", ".dll"]);
 
 /** Linux 运行时额外小文件（Bugly pub.key / TLS 证书 / 版本元数据）。 */
 const LINUX_EXTRA_FILES = new Set(["pub.key", "cacert.pem", "package.json", "application.json"]);
@@ -112,90 +113,111 @@ export async function extractDebInstaller(
 /**
  * 从解包目录提取运行所需文件到缓存：
  * resources/app 顶层全部 *.node + *.dll（保持同目录结构，PATH 前置即可解析依赖）。
- * 幂等：目标 wrapper.node 已存在则跳过。
+ * 幂等：目标已有通过验证的完整文件组时跳过。
  */
 export async function extractWrapperFiles(
     extractedDir: string,
     version: string,
     cacheRoot: string,
 ): Promise<QqInstallInfo> {
-    // NSIS 解包产物在 <extracted>/Files/（安装根），resources/app 在其下
+    requireVersion(version);
     const appDir = join(extractedDir, "Files", "versions", version, "resources", "app");
-    if (!existsSync(join(appDir, "wrapper.node"))) {
-        throw new Error(`解包产物缺少 wrapper.node: ${appDir}`);
-    }
-
-    // 目标结构（与安装目录同构）：
-    //   <cacheRoot>/<version>/versions/<version>/resources/app/*.{node,dll}
-    const destAppDir = join(cacheRoot, version, "versions", version, "resources", "app");
-    const destWrapper = join(destAppDir, "wrapper.node");
-
-    // 幂等：已提取过则跳过
-    if (existsSync(destWrapper)) {
-        return buildCachedInfo(cacheRoot, version);
-    }
-
-    await mkdir(destAppDir, { recursive: true });
-    const entries = await readdir(appDir, { withFileTypes: true });
-    for (const entry of entries) {
-        if (!entry.isFile()) {
-            continue; // 跳过子目录（wmpfsdk/avsdk 等大目录不需要）
-        }
-        const dot = entry.name.lastIndexOf(".");
-        const ext = dot >= 0 ? entry.name.slice(dot).toLowerCase() : "";
-        if (!EXTRACT_EXTENSIONS.has(ext)) {
-            continue; // 只提取 .node + .dll
-        }
-        await copyFile(join(appDir, entry.name), join(destAppDir, entry.name));
-    }
-    if (!existsSync(destWrapper)) {
-        throw new Error(`提取失败：wrapper.node 未复制到 ${destWrapper}`);
-    }
-
-    return buildCachedInfo(cacheRoot, version);
+    return publishArtifact(appDir, version, cacheRoot, "win32");
 }
 
 /**
  * 从 deb 解包树提取 Linux 运行时文件到缓存（Windows 同构布局，kernel 无需改路径）：
- *   <cacheRoot>/<version>/versions/<version>/resources/app/
+ *   <cacheRoot>/linux-<arch>/<version>/versions/<version>/resources/app/
  * 顶层收 *.node / *.so / *.so.N + 小文件白名单；`sharp-lib/` 整体保留
  * （wrapper.node 的 RUNPATH 是 `$ORIGIN:$ORIGIN/sharp-lib`）。
- * 幂等：目标 wrapper.node 已存在则跳过。
+ * 幂等：目标已有通过验证的完整文件组时跳过。
  */
 export async function extractLinuxWrapperFiles(
     extractedDir: string,
     version: string,
     cacheRoot: string,
 ): Promise<QqInstallInfo> {
-    const appDir = findLinuxAppDir(extractedDir);
-    const destAppDir = join(cacheRoot, version, "versions", version, "resources", "app");
-    const destWrapper = join(destAppDir, "wrapper.node");
+    requireVersion(version);
+    return publishArtifact(findLinuxAppDir(extractedDir), version, cacheRoot, "linux");
+}
 
-    // 幂等：已提取过则跳过
-    if (existsSync(destWrapper)) {
-        return buildCachedInfo(cacheRoot, version);
+function requireVersion(version: string): void {
+    if (!isQqVersion(version)) {
+        throw new Error(`无效的 QQ 构件版本：${version}`);
     }
+}
 
+function isWindowsRuntimeFile(name: string): boolean {
+    const lower = name.toLowerCase();
+    return lower.endsWith(".node") || lower.endsWith(".dll") || lower === "package.json";
+}
+
+async function copyRuntimeFiles(
+    appDir: string,
+    destAppDir: string,
+    platform: QqReleasePlatform,
+): Promise<void> {
+    const include = platform === "linux" ? isLinuxRuntimeFile : isWindowsRuntimeFile;
     await mkdir(destAppDir, { recursive: true });
     for (const entry of await readdir(appDir, { withFileTypes: true })) {
-        if (!entry.isFile() || !isLinuxRuntimeFile(entry.name)) {
-            continue; // 跳过无关子目录（avsdk/resource 等）与非运行时文件
-        }
-        await copyFile(join(appDir, entry.name), join(destAppDir, entry.name));
-    }
-    for (const subDir of LINUX_APP_SUBDIRS) {
-        const src = join(appDir, subDir);
-        if (existsSync(src)) {
-            await cp(src, join(destAppDir, subDir), { recursive: true });
+        if (entry.isFile() && include(entry.name)) {
+            await copyFile(join(appDir, entry.name), join(destAppDir, entry.name));
         }
     }
-    for (const required of ["wrapper.node", "major.node"] as const) {
-        if (!existsSync(join(destAppDir, required))) {
-            throw new Error(`提取失败：${required} 未复制到 ${destAppDir}`);
+    if (platform === "linux") {
+        for (const subDir of LINUX_APP_SUBDIRS) {
+            const src = join(appDir, subDir);
+            if (existsSync(src)) {
+                await cp(src, join(destAppDir, subDir), {
+                    recursive: true,
+                    verbatimSymlinks: true,
+                });
+            }
         }
     }
+}
 
-    return buildCachedInfo(cacheRoot, version);
+export function managedCacheDir(
+    cacheRoot: string,
+    platform: NodeJS.Platform = process.platform,
+): string {
+    return join(cacheRoot, `${platform}-${process.arch}`);
+}
+
+async function publishArtifact(
+    appDir: string,
+    version: string,
+    cacheRoot: string,
+    platform: QqReleasePlatform,
+): Promise<QqInstallInfo> {
+    const parent = managedCacheDir(cacheRoot, platform);
+    const target = join(parent, version);
+    const published = cachedVersionInfo(target, version);
+    if (existsSync(target)) {
+        verifyRuntimeInventory(published);
+        return validateQqArtifact(published, platform);
+    }
+    await mkdir(parent, { recursive: true });
+    const stage = await mkdtemp(join(parent, ".stage-"));
+    try {
+        const staged = cachedVersionInfo(stage, version);
+        await copyRuntimeFiles(appDir, dirname(staged.wrapperPath), platform);
+        validateQqArtifact(staged, platform);
+        writeRuntimeInventory(staged);
+        try {
+            await rename(stage, target);
+            return published;
+        } catch (error) {
+            if (existsSync(target)) {
+                verifyRuntimeInventory(published);
+                return validateQqArtifact(published, platform);
+            }
+            throw error;
+        }
+    } finally {
+        // A concurrent publisher can already be using the target.
+        await rm(stage, { recursive: true, force: true });
+    }
 }
 
 /** 定位 deb 解包树里的 resources/app（标准 deb 布局 opt/QQ/resources/app）。 */
@@ -209,19 +231,9 @@ function findLinuxAppDir(extractedDir: string): string {
     throw new Error(`deb 解包产物缺少 resources/app/wrapper.node（根目录: ${extractedDir}）`);
 }
 
-/** 构造 cached 来源的 QqInstallInfo（wrapperPath 指向缓存中 wrapper.node）。 */
-function buildCachedInfo(cacheRoot: string, version: string): QqInstallInfo {
-    const versionDir = join(cacheRoot, version);
-    return {
-        qqPath: join(versionDir, "QQ.exe"), // 语义占位（缓存目录无 QQ.exe）
-        installDir: versionDir,
-        version,
-        wrapperPath: join(versionDir, "versions", version, "resources", "app", "wrapper.node"),
-        source: "cached",
-    };
-}
-
-/** 清理缓存版本目录（下载/解包失败残留，供调用方兜底）。 */
+/** 显式清理缓存版本目录。提取失败只移除该次尝试创建的临时目录。 */
 export async function clearCacheVersion(cacheRoot: string, version: string): Promise<void> {
+    requireVersion(version);
+    await rm(join(managedCacheDir(cacheRoot), version), { recursive: true, force: true });
     await rm(join(cacheRoot, version), { recursive: true, force: true });
 }

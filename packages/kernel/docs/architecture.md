@@ -40,11 +40,11 @@ NapukettoCore ──▶ CoreContext     Msg/Group/Buddy/…Bridge（每 service 
 - 装配入口 `NapukettoCore.create` → `attachWrapper` → `login`，状态集中在 `CoreContext`（paths / logger / wrapper / login），不引入全局单例。
 - `native/wrapper/loader.ts` 负责原生 dlopen 与 QQ 数据目录定位，`native/wrapper/lifecycle.ts` 负责 engine/session 初始化与平台配置；`session-resolver` 提供主 session 读取，并防止探测写回毒化。
 - 登录状态机在 kernel（ADR-010），终端渲染在 cli。自建宿主通过 `prepareSelfHost` 在 engine 装配前加载 wrapper 并激活 O3 分发，O3 缺失时报告原生引导失败。
-- kernel 保留启动时创建的 session，登录成功后先 init 再启动并等待消息服务。软重登可复用已就绪的 session；每次协议装配从 kernel 取得独立运行时与清理函数。
+- kernel 保留启动时创建的 session，绑定登录身份后先 init 再启动并等待消息服务。每次协议装配从 kernel 取得独立运行时与清理函数。
 
 ## 跨包契约
 
-- **loader 装配**：loader 动态 import kernel（`NAPUKETTO_KERNEL_ENTRY`），通过 `prepareSelfHost` 加载原生模块；登录成功后调 `createKernelRuntime` 建 5 条通道 + 桥、群/好友缓存、各 Api、自身信息；软重登前调 `dispose()` 注销桥与缓存订阅。IPC 模式经 `forwardChannel`（通道 `onAny`）把事件转成 IPC 消息，协议模式由 adapter 直接订阅。
+- **loader 装配**：loader 动态 import kernel（`NAPUKETTO_KERNEL_ENTRY`），通过 `prepareSelfHost` 加载原生模块；会话就绪后调 `createKernelRuntime` 建事件通道、桥、缓存与业务 API。关停时调 `dispose()` 注销桥与缓存订阅。IPC 模式经 `forwardChannel`（通道 `onAny`）把事件转成 IPC 消息，协议模式由 adapter 直接订阅。
 - **adapter 只做三件事**：订阅事件通道、读缓存、调语义化 API。禁止触碰 `wrapper.node`、session、原生 service，也禁止自己注册原生 listener。协议翻译是纯函数，可单测（ADR-008）。
 - **错误传播**：kernel 抛 `KernelError`；adapter 只做 `code → 协议码` 映射，不解析原生 `{result, errMsg}`。事件链路异常经通道 `onError` 上报，不向原生回调抛出。
 - **类型与配置**：adapter 可 import kernel 的实体/枚举类型；配置由 kernel `ConfigBase` 读写，boot 以账号协议段作 seed。`ConfigError`（退出码 78）是进程级契约，不映射成协议错误。

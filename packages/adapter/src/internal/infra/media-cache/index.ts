@@ -29,6 +29,7 @@ export class MediaCache {
     private timer: NodeJS.Timeout | undefined;
     private starting: Promise<void> | undefined;
     private generation = 0;
+    private downloadController = new AbortController();
     private readonly ttl: number;
     private readonly orphanTtl: number;
     private readonly maxBytes: number;
@@ -73,8 +74,19 @@ export class MediaCache {
 
     stop(): void {
         this.generation++;
+        this.downloadController.abort();
+        this.downloadController = new AbortController();
         if (this.timer !== undefined) clearInterval(this.timer);
         this.timer = undefined;
+    }
+
+    get downloadSignal(): AbortSignal {
+        return this.downloadController.signal;
+    }
+
+    /** 共享引用发布后再交付各独立动作，避免由其中一个动作的租约决定引用寿命。 */
+    async publishSharedReference(task: () => Promise<string>): Promise<string> {
+        return await scopes.exit(() => this.run(task));
     }
 
     /** 嵌套调用共享租约，直至最外层动作结束。 */

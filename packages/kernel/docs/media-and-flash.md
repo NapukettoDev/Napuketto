@@ -21,9 +21,9 @@
 
 ## 入站图片路径防御与引用解析
 
-- **入站图片路径防御**：入站 pic 的本地路径（`picPath` / `sourcePath`）指向 `nt_data` 下「自动下载完成后才出现」的文件——原生补丁放行下载后，事件仍可能先于落盘到达；补丁降级时文件不会出现。两层防御：
+- **入站图片来源**：入站 pic 的本地路径（`picPath` / `sourcePath`）可能在事件后才落盘。关闭收图补丁时使用原生交付的本地文件或完整 URL。
   1. **桥层落盘宽限**（`native/bridge/pic-path-grace.ts`）：`MsgBridge` 发射 `Msg/onRecvMsg` 与 `Msg/onMsgInfoListUpdate` 前，对本批消息全部 pic 本地路径候选做有界并行等待（任一存在即放行；缺省上限 2s / 250ms 轮询）。无 pic 或路径已在时保持同步发射。
-  2. **canonical 存在性裁决**（`native/message-codec.ts` `picToCanonical`）：候选链取第一个真实存在的本地路径（`picPath` → `sourcePath`；`http(s)` URL 不校验直接可用）；全部缺失时回退 `picUrl`，仍无则置空。**严禁把不存在的本地路径暴露给协议层**。
+  2. **canonical 来源裁决**（`native/message-codec.ts`）：候选链取第一个普通文件（`picPath` → `sourcePath`）。完整 HTTP(S) 地址保留原始签名串，允许从 `picUrl` 或 `originImageUrl` 取得。仅有相对下载地址或资源标识时将图片保留为不可用段。URL 过期由实际消费者获取时判断。
   - 真机实测：stub 补丁状态 `applied` 后，入站图落盘 `nt_data/Pic/<月>/Ori/`，OB11 `file` 与 Milky `resource_id` 均为 `stat` 通过的绝对路径；`Thumb/` 零文件时走原图分支。
 - **入站引用消息 ID 解析**：QQNT 实网入站引用消息中，`replyElement.replayMsgId` 常为占位 `"0"`，真实被引用消息 ID 位于 `replyElement.sourceMsgIdInRecords` 或 `RawMessage.records` 中。`native/message-codec.ts` 的 `replyToCanonical` 按以下优先级提取有效 `messageId`（跳过空串、纯空白、`"0"` 和数值 `0` 等非字符串值）：
   1. `replyElement.replayMsgId`；

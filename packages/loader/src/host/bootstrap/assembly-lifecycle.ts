@@ -41,6 +41,8 @@ export interface AssemblyLifecycle {
      * 清理后已进入关停时返回 false。
      */
     reassemble(loginResult: LoginResultLike, prepare: () => Promise<void>): Promise<boolean>;
+    /** 进入 ready 后启动在线状态上报。 */
+    reportOnlineStatus(): void;
 }
 
 /** 创建装配面生命周期（bootstrap/core 在 attachWrapper 后持有）。 */
@@ -110,11 +112,18 @@ export function createAssemblyLifecycle(deps: AssemblyLifecycleDeps): AssemblyLi
         }
         services = newServices;
         await attachIpc(newServices);
-        return !shuttingDown();
+        if (shuttingDown()) {
+            return false;
+        }
+        newServices.startListeners();
+        return true;
     }
 
     return {
         mount,
+        reportOnlineStatus() {
+            services?.reportOnlineStatus();
+        },
         async reassemble(loginResult, prepare) {
             try {
                 await stopProtocols();

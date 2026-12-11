@@ -40,7 +40,15 @@ const ipcStatusPayloadSchema = z.object({
     phase: ipcBootPhaseSchema,
     selfInfo: selfInfoSchema.optional(),
     message: z.string().optional(),
-    error: z.object({ code: z.string(), message: z.string() }).optional(),
+    error: z
+        .object({
+            code: z.string(),
+            message: z.string(),
+            restartLogin: z
+                .object({ uin: z.string().optional(), qr: z.boolean().optional() })
+                .optional(),
+        })
+        .optional(),
 });
 
 /** login 消息 payload。 */
@@ -124,7 +132,7 @@ const ipcControlPayloadSchema = z.union([
         command: z.literal("login"),
         uin: z.string().optional(),
         qr: z.boolean().optional(),
-    }), // 触发登录（uin 指定账号 / qr=true 强制扫码；登录期成功结果抢占初始登录竞速）
+    }), // 请求退出后按新选项登录
     z.object({ command: z.literal("status") }), // 状态查询：重播最近一条 status（父进程丢失后重同步）
 ]);
 

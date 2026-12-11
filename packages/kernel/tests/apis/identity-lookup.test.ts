@@ -63,6 +63,7 @@ function nativeFixture(categories: BuddyCategory[] = []) {
         addKernelBuddyListener: vi.fn<NodeIKernelBuddyService["addKernelBuddyListener"]>(() => 1),
         removeKernelBuddyListener: vi.fn(),
         getBuddyListFromCache: vi.fn(async () => categories),
+        getBuddyListV2: vi.fn(async () => ({ result: 0, errMsg: "", data: categories })),
         getBuddyNick: async (uids: string[]) => new Map(uids.map((uid) => [uid, `nick:${uid}`])),
         getBuddyRemark: async (uids: string[]) =>
             new Map(uids.map((uid) => [uid, `remark:${uid}`])),
@@ -113,7 +114,7 @@ function nativeFixture(categories: BuddyCategory[] = []) {
         listener.onBuddyListChange([{ ...cacheCategory, buddyList }]);
     }
 
-    return { session, group, profile, emitBuddySnapshot };
+    return { session, group, profile, buddy, emitBuddySnapshot };
 }
 
 it("ProfileApi 按 QQ 号读取资料 UID，缺少 UID 或为空时返回 null", async () => {
@@ -168,6 +169,24 @@ it("UIN 转 UID 优先查好友快照，保留群服务的部分命中并用资�
     );
     expect(group.getUidByUins).toHaveBeenCalledExactlyOnceWith(["10002", "10003"]);
     expect(profile.getUserDetailInfoByUin).toHaveBeenCalledExactlyOnceWith("10003");
+});
+
+it("原生注册好友监听时同步推送的初始快照可立即用于 UID 查询", async () => {
+    const { session, group, buddy } = nativeFixture();
+    buddy.addKernelBuddyListener.mockImplementation((listener) => {
+        if (!hasFunctionProp(listener, "onBuddyListChange")) {
+            throw new Error("未注册原生好友列表监听");
+        }
+        listener.onBuddyListChange([
+            { ...cacheCategory, buddyList: [{ uid: "u_first", uin: "10001" }] },
+        ]);
+        return 1;
+    });
+    using runtime = createKernelRuntime({ session });
+    await expect(runtime.groupApi.uinToUid(["10001"])).resolves.toEqual(
+        new Map([["10001", "u_first"]]),
+    );
+    expect(group.getUidByUins).not.toHaveBeenCalled();
 });
 
 it("UID 转 UIN 在群服务拒绝时保留缓存命中，单项资料错误不影响其余结果", async () => {
@@ -269,6 +288,32 @@ it("好友分类只含 buddyUids 时仍返回平铺及分类列表，并保留�
             buddyList: friends,
         },
     ]);
+});
+
+it("同时查询好友平铺列表与分类列表只读取一次快照，失败回退与编号补全也只运行一次", async () => {
+    const { session, group, profile, buddy } = nativeFixture([
+        { ...cacheCategory, buddyUids: ["u_profile"] },
+    ]);
+    buddy.getBuddyListFromCache.mockRejectedValueOnce(new Error("fixture cache failure"));
+    profile.getUserDetailInfo.mockResolvedValue({ detail: { uin: "10002" } });
+    using runtime = createKernelRuntime({ session });
+
+    const [friends, categories] = await Promise.all([
+        runtime.friendApi.getFriendList(),
+        runtime.friendApi.getFriendCategories(),
+    ]);
+    expect(friends).toEqual([
+        { uid: "u_profile", uin: "10002", nickname: "nick:u_profile", remark: "remark:u_profile" },
+    ]);
+    expect(categories[0]?.buddyList).toEqual(friends);
+    expect(buddy.getBuddyListFromCache).toHaveBeenCalledExactlyOnceWith(0);
+    expect(buddy.getBuddyListV2).toHaveBeenCalledExactlyOnceWith("cli", true, 0);
+    expect(group.getUinByUids).toHaveBeenCalledExactlyOnceWith(["u_profile"]);
+    expect(profile.getUserDetailInfo).toHaveBeenCalledExactlyOnceWith("u_profile");
+
+    await expect(runtime.friendApi.getFriendList()).resolves.toEqual(friends);
+    expect(buddy.getBuddyListFromCache).toHaveBeenCalledTimes(2);
+    expect(buddy.getBuddyListV2).toHaveBeenCalledTimes(1);
 });
 
 it("注入的批量转换拒绝时，FriendApi 仍返回明细和缺少 QQ 号的好友", async () => {

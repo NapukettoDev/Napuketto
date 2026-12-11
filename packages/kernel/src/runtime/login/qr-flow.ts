@@ -138,17 +138,36 @@ export function qrProgressEvent(
 }
 
 /** 等待 QR 登录终态：logged_in resolve，failed reject。 */
-export function waitQrLoggedIn(session: QrLoginSession): Promise<void> {
+export function waitQrLoggedIn(session: QrLoginSession, signal: AbortSignal): Promise<void> {
     return new Promise<void>((resolve, reject) => {
+        const cleanup = (): void => {
+            offState();
+            signal.removeEventListener("abort", cancel);
+        };
+        const cancel = (): void => {
+            cleanup();
+            reject(signal.reason);
+        };
         const offState = session.onStateChange((state) => {
             if (state === "logged_in") {
-                offState();
+                cleanup();
                 resolve();
             } else if (state === "failed") {
-                offState();
-                reject(kernelError("QR 登录失败", "NOT_LOGIN"));
+                cleanup();
+                reject(session.failure);
             }
         });
+        if (signal.aborted) {
+            cancel();
+            return;
+        }
+        signal.addEventListener("abort", cancel, { once: true });
+        try {
+            session.start();
+        } catch (err) {
+            cleanup();
+            reject(err);
+        }
     });
 }
 

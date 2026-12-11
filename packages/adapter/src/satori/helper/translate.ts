@@ -15,6 +15,14 @@ import { toDirectChannel, toGroupChannel, toGuild, toUser } from "./ids.js";
 const HTTP_URL_RE = /^https?:\/\//i;
 const INTERNAL_SCHEME_PREFIX = "internal:";
 
+function removeUnsafeAsset(element: SatoriElement): void {
+    delete element.attrs?.["src"];
+    if (element.type === "img") {
+        element.type = "text";
+        element.text = "[图片不可用]";
+    }
+}
+
 function isSafeMediaSrc(src: string): boolean {
     return (
         HTTP_URL_RE.test(src) ||
@@ -27,7 +35,7 @@ function stripUnsafeElementAssets(elements: SatoriElement[]): void {
         const attrs = element.attrs;
         const source = attrs?.["src"];
         if (attrs !== undefined && source !== undefined && !isSafeMediaSrc(source)) {
-            delete attrs["src"];
+            removeUnsafeAsset(element);
         }
         if (element.children !== undefined) {
             stripUnsafeElementAssets(element.children);
@@ -44,20 +52,26 @@ async function resolveSingleElementAsset(
     if (attrs === undefined || source === undefined || isSafeMediaSrc(source)) {
         return;
     }
-    let reference: string | undefined;
-    if (source !== "") {
-        try {
-            reference = await publishLocalAsset(source);
-        } catch {
-            // 导出异常时按未发布降级，避免阻塞消息翻译或泄露本地路径
-            reference = undefined;
-        }
-    }
-    if (reference !== undefined && isSafeMediaSrc(reference)) {
+    const reference = await publishSafeAsset(source, publishLocalAsset);
+    if (reference !== undefined) {
         attrs["src"] = reference;
         return;
     }
-    delete attrs["src"];
+    removeUnsafeAsset(element);
+}
+
+async function publishSafeAsset(
+    source: string,
+    publishLocalAsset: NonNullable<SatoriTranslateDeps["publishLocalAsset"]>,
+): Promise<string | undefined> {
+    if (source === "") return undefined;
+    try {
+        const reference = await publishLocalAsset(source);
+        return reference !== undefined && isSafeMediaSrc(reference) ? reference : undefined;
+    } catch {
+        // 导出失败时保留消息并按无本地引用处理。
+        return undefined;
+    }
 }
 
 async function resolveElementAssets(
@@ -86,7 +100,18 @@ async function renderMessageContent(raw: RawMessage, deps: SatoriTranslateDeps):
     if (deps.uidToUin !== undefined) {
         elementDeps.uidToUin = deps.uidToUin;
     }
-    const elements = await canonicalToSatoriElements(toCanonicalElements(raw), elementDeps);
+    const canonical = toCanonicalElements(raw);
+    if (deps.publishLocalAsset !== undefined) {
+        for (const element of canonical) {
+            if (element.type !== "image" || !element.url || element.path === element.url) continue;
+            const reference = await publishSafeAsset(element.path, deps.publishLocalAsset);
+            if (reference !== undefined) {
+                element.path = reference;
+                delete element.url;
+            }
+        }
+    }
+    const elements = await canonicalToSatoriElements(canonical, elementDeps);
     if (deps.publishLocalAsset !== undefined) {
         await resolveElementAssets(elements, deps.publishLocalAsset);
     } else {

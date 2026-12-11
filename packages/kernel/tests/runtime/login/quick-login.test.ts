@@ -25,9 +25,9 @@ function createLoginFixture() {
             connectListener = listener;
             return 1;
         },
-        connect(): void {
+        connect: vi.fn((): void => {
             connectListener?.onLoginConnected?.();
-        },
+        }),
         removeKernelLoginListener(): void {
             connectListener = undefined;
         },
@@ -75,6 +75,7 @@ describe("quickLogin", () => {
             }),
             vi.advanceTimersByTimeAsync(CONNECTION_SETTLE_MS),
         ]);
+        expect(loginService.connect).not.toHaveBeenCalled();
         expect(loginService.quickLoginWithUin).not.toHaveBeenCalled();
     });
 
@@ -104,6 +105,9 @@ describe("quickLogin", () => {
             [targetAccount.uin],
             [targetAccount.uin],
         ]);
+        expect(loginService.getLoginList).toHaveBeenCalledTimes(1);
+        expect(loginService.connect).toHaveBeenCalledTimes(1);
+        expect(loginService.getLoginList).toHaveBeenCalledBefore(loginService.connect);
     });
 
     it("网络持续报错时总共尝试三次并返回 NOT_LOGIN", async () => {
@@ -116,6 +120,7 @@ describe("quickLogin", () => {
         await Promise.all([
             expect(quickLogin(ctx, { uin: targetAccount.uin })).rejects.toMatchObject({
                 code: "NOT_LOGIN",
+                reason: "LOGIN_NETWORK",
                 message: expect.stringContaining(NETWORK_ERROR),
             }),
             vi.advanceTimersByTimeAsync(CONNECTION_SETTLE_MS + 2 * MSF_POLL_MS),
@@ -139,12 +144,14 @@ describe("quickLogin", () => {
             settled,
         );
 
-        await vi.advanceTimersByTimeAsync(CONNECTION_SETTLE_MS + STEP_TIMEOUT_MS - 1);
+        const connectDelay = method === "getLoginList" ? 0 : CONNECTION_SETTLE_MS;
+        await vi.advanceTimersByTimeAsync(connectDelay + STEP_TIMEOUT_MS - 1);
         expect(settled).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1);
         expect(settled).toHaveBeenCalledExactlyOnceWith(
             expect.objectContaining({
                 code: "NOT_LOGIN",
+                reason: "LOGIN_TIMEOUT",
                 message: expect.stringContaining("快速登录超时"),
             }),
         );

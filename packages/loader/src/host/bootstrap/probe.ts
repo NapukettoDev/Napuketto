@@ -5,15 +5,17 @@ import { env, isEnvEnabled } from "../runtime/env.js";
 import type { HostSessionLike, KernelLike, LoginResultLike } from "../runtime/types.js";
 import { runSmokeTest } from "./smoke.js";
 
-/** 收发消息冒烟自检（NAPUKETTO_SMOKE=1）：MsgBridge + MsgApi 真发/收一条。 */
+/** 一次性实机冒烟会主动发送一条消息。 */
 export async function runSmokeIfEnabled(
     kernel: KernelLike,
     session: HostSessionLike,
     loginResult: LoginResultLike,
 ): Promise<void> {
-    if (!isEnvEnabled(env.NAPUKETTO_SMOKE)) {
+    if (!isEnvEnabled(process.env["NAPUKETTO_SMOKE"])) {
         return;
     }
+    delete process.env["NAPUKETTO_SMOKE"];
+    log("bootstrap: 已启用一次性主动发消息冒烟");
     try {
         const ok = await runSmokeTest(kernel, session, loginResult);
         log(`bootstrap: 冒烟自检${ok ? "通过" : "未完全通过"}（见上文 smoke 日志）`);

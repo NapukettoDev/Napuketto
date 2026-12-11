@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { isShuttingDown, registerShutdownHook } from "../../lifecycle/shutdown.js";
+import { isShuttingDown } from "../../lifecycle/shutdown.js";
 import { log, resolveFallbackLogDir } from "../../shared/boot-log.js";
 import { getErrorMessage } from "../../shared/type-guards.js";
 import { env, isEnvEnabled } from "../runtime/env.js";
@@ -64,12 +64,7 @@ function resolveServiceLogFile(logCfg: LogConfigLike | undefined): string {
 }
 
 async function registerOnlineStatus(msgApi: KernelServices["msgApi"]): Promise<void> {
-    // 在线状态注册：自建宿主无 UI，引导链此前无人调 setStatus →
-    // NT 会话半在线（msf 连接可用、消息可发，但腾讯侧设备不在线）→ 服务端不推送实时
-    // 消息（群消息收不到、他端显示「电脑未登录」）。真 QQNT 客户端启动即上报在线，此处
-    // 补同款调用（IPC 与协议模式共用此装配面，软重登重装配时随 services 重建自动重报）；
-    // status=10 与 OB11 set_online_status 动作缺省一致。失败仅告警不阻断 boot——
-    // 收发链路其余部分已实证可用，状态缺失只影响推送。
+    // setStatus 可能立即触发实时推送，调用前需要完成全部订阅。
     try {
         await msgApi.setOnlineStatus({
             status: 10,
@@ -84,12 +79,12 @@ async function registerOnlineStatus(msgApi: KernelServices["msgApi"]): Promise<v
 }
 
 /** 登录成功后创建 kernel 业务服务（channel/bridge/cache/apis）。失败返回 null。 */
-export async function createKernelServices(
+export function createKernelServices(
     kernel: KernelLike,
     session: HostSessionLike,
     loginResult: LoginResultLike,
     logCfg?: LogConfigLike,
-): Promise<KernelServices | null> {
+): KernelServices {
     // IPC 模式关 console：子进程 stdout 专用于 JSON 行协议，控制台日志并发写
     // 会撕裂协议行（「能收不能发」事故根因，消息日志经此 logger 每
     // 条消息都会污染）——此行为不可回退。两种模式统一落盘数据目录
@@ -116,14 +111,16 @@ export async function createKernelServices(
     const runtime = session.createRuntime(loginResult, logger);
     const receiveFilter: ReceiveLogFilter = { current: null };
     let offMsgLogging: (() => void) | undefined;
+    let disposed = false;
+    let onlineStatusReported = false;
     const dispose = (): void => {
+        disposed = true;
         try {
             offMsgLogging?.();
         } finally {
             runtime.dispose();
         }
     };
-    const unregisterShutdown = registerShutdownHook(dispose);
     try {
         offMsgLogging = setupMsgLogging(
             kernel,
@@ -132,12 +129,6 @@ export async function createKernelServices(
             !ipcMode && (logCfg?.colorize ?? true),
             logCfg?.unboundReceive === false ? receiveFilter : undefined,
         );
-        await registerOnlineStatus(runtime.msgApi);
-        if (isShuttingDown()) {
-            dispose();
-            return null;
-        }
-        runtime.startServices();
         return {
             kernel,
             logger,
@@ -164,12 +155,19 @@ export async function createKernelServices(
             receiveFilter,
             mediaBaseDir: () => session.mediaBaseDir(),
             diagnostics: () => session.diagnostics(),
+            startListeners: () => runtime.startServices(),
+            reportOnlineStatus() {
+                if (!disposed && !onlineStatusReported && !isShuttingDown()) {
+                    onlineStatusReported = true;
+                    registerOnlineStatus(runtime.msgApi).catch((err: unknown) => {
+                        log(`bootstrap: 在线状态日志写入失败: ${getErrorMessage(err)}`);
+                    });
+                }
+            },
             dispose,
         };
     } catch (err) {
         dispose();
         throw err;
-    } finally {
-        unregisterShutdown();
     }
 }

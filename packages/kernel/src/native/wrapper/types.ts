@@ -8,6 +8,7 @@ import type {
     NodeIQQNTStartupSessionWrapper,
     NodeIQQNTWrapperEngine,
     NodeIQQNTWrapperSession,
+    PlatformType,
     WrapperNodeApi,
     WrapperSessionInitConfig,
 } from "../../types/index.js";
@@ -17,6 +18,12 @@ import type { BootEnv } from "./loader.js";
 export interface QqVersionContext {
     fullVersion: string;
     buildVersion: string;
+}
+
+export interface SelectedQqVersion extends QqVersionContext {
+    appid: string;
+    qua: string;
+    platform: PlatformType;
 }
 
 /** @deprecated 使用 `QqVersionContext`（缩写大小写统一为 `Qq`）。 */
@@ -30,6 +37,7 @@ export interface WrapperContext {
     engine: NodeIQQNTWrapperEngine;
     /** 版本信息（供登录握手等使用）。 */
     versionInfo: QqVersionContext;
+    selectedVersion?: SelectedQqVersion | undefined;
     /** 会话（QQ 拦截捕获 / createSession 后填充）。 */
     session: NodeIQQNTWrapperSession | null;
     /** 启动会话包装（NapCat 同款：StartupSessionWrapper.create()，start() 替代 startNT）。 */
@@ -41,6 +49,8 @@ export interface WrapperContext {
     loginService: NodeIKernelLoginService | unknown;
     /** wrapper.node 绝对路径（BootEnv.wrapperPath 注入；appid 自动解析用）。 */
     wrapperPath?: string | undefined;
+    /** 生效的 engine 全局路径，供同一宿主的登录和会话使用。 */
+    qqGlobalPath?: string | undefined;
 }
 
 /** startNapuketto 选项。 */

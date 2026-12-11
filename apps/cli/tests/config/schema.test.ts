@@ -22,9 +22,9 @@ function configWithQq(qq: string): Record<string, unknown> {
 }
 
 describe("parseCliConfig nativeMediaPatch", () => {
-    it("缺省 = true（补丁默认启用）", () => {
+    it("缺省关闭", () => {
         const config = parseCliConfig(configWithQq("10000"));
-        expect(config.nativeMediaPatch).toBe(true);
+        expect(config.nativeMediaPatch).toBe(false);
     });
 
     it("显式 false / true 原样通过", () => {

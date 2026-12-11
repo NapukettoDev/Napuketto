@@ -8,7 +8,11 @@ import { isRecord, kernelError } from "../infra/index.js";
 import type { WrapperContext } from "../native/wrapper/lifecycle.js";
 import { electronProcessType, resolveQqUserDataRoot } from "../native/wrapper/loader.js";
 import { resolveQqGlobalPath } from "../native/wrapper/qq-data-path.js";
-import { buildLoginConfig, resolveAppidQua } from "../native/wrapper/wrapper-config.js";
+import {
+    buildLoginConfig,
+    resolveAppidQua,
+    type WrapperLoginConfig,
+} from "../native/wrapper/wrapper-config.js";
 import type { CoreContext } from "./context.js";
 import type { QuickLoginOptions } from "./login/index.js";
 
@@ -32,6 +36,13 @@ export function resolveWrapperPath(wrapper: WrapperContext): string | undefined 
  * 仍无法解析时抛清晰的 INVALID_PARAM（不静默回退过期 appid）。
  */
 export function resolveCoreAppid(wrapper: WrapperContext, explicit: string | undefined): string {
+    if (wrapper.selectedVersion !== undefined) {
+        const { appid } = wrapper.selectedVersion;
+        if (explicit !== undefined && explicit !== appid) {
+            throw kernelError("指定 appid 与当前 QQ 构件不一致", "INVALID_PARAM");
+        }
+        return appid;
+    }
     if (explicit !== undefined && explicit !== "") {
         return explicit;
     }
@@ -57,6 +68,9 @@ export function resolveCoreAppid(wrapper: WrapperContext, explicit: string | und
  * 否则回退账号目录（与 loader bootstrap-core 的激活路径同口径）。
  */
 export function resolveSessionAccountPath(ctx: CoreContext, wrapper: WrapperContext): string {
+    if (wrapper.qqGlobalPath !== undefined) {
+        return wrapper.qqGlobalPath;
+    }
     const root = resolveQqUserDataRoot(wrapper.exports, { dataRoot: ctx.paths.root });
     return root !== null ? resolveQqGlobalPath(root) : ctx.paths.accountDir;
 }
@@ -69,10 +83,7 @@ export function resolveSessionAccountPath(ctx: CoreContext, wrapper: WrapperCont
  */
 export function resolveCommonPath(ctx: CoreContext, wrapper: WrapperContext): string {
     if (electronProcessType() !== "browser") {
-        const root = resolveQqUserDataRoot(wrapper.exports, { dataRoot: ctx.paths.root });
-        if (root !== null) {
-            return resolveQqGlobalPath(root);
-        }
+        return resolveSessionAccountPath(ctx, wrapper);
     }
     return ctx.paths.accountDir;
 }
@@ -82,10 +93,12 @@ export function resolveCommonPath(ctx: CoreContext, wrapper: WrapperContext): st
  * `hasFunctionProp` 的函数类型是「零参可调用」（`(...args: never[])`），
  * 这里需要带参调用，故给一个精确到参数的谓词。
  */
-export function hasInitConfig(
-    val: Record<string, unknown>,
-): val is Record<string, unknown> & { initConfig: (config: unknown) => void } {
-    return typeof val["initConfig"] === "function";
+export function hasInitConfig(val: unknown): val is LoginConfigService {
+    return isRecord(val) && typeof val["initConfig"] === "function";
+}
+
+interface LoginConfigService {
+    initConfig(config: WrapperLoginConfig): void;
 }
 
 /** CoreLoginOptions → quickLogin 参数（仅取快速登录相关两键，QR 键不透传）。 */
@@ -112,12 +125,12 @@ export function buildQuickLoginOptions(opts: {
  */
 export function initLoginConfig(ctx: CoreContext, wrapper: WrapperContext, appid: string): void {
     const raw = wrapper.loginService;
-    if (!isRecord(raw) || !hasInitConfig(raw)) {
+    if (!hasInitConfig(raw)) {
         ctx.logger.warn("loginService 不可用，跳过 initConfig");
         return;
     }
     const commonPath = resolveCommonPath(ctx, wrapper);
     const loginCfg = buildLoginConfig(appid, wrapper.versionInfo.fullVersion, commonPath);
-    raw["initConfig"](loginCfg);
+    raw.initConfig(loginCfg);
     ctx.logger.info({ commonPath }, "loginService.initConfig OK");
 }

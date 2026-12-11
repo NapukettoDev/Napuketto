@@ -59,10 +59,16 @@ export interface FriendApiOptions {
     logger?: { debug?(obj: unknown, msg?: string): void } | undefined;
 }
 
+interface FriendSnapshot {
+    categories: BuddyCategory[];
+    friends: Friend[];
+}
+
 /** 好友 API：从 session 拿 buddy service，包装成语义化方法。 */
 export class FriendApi {
     private readonly service: NodeIKernelBuddyService;
     private readonly opts: FriendApiOptions;
+    private snapshotRequest: Promise<FriendSnapshot> | undefined;
 
     constructor(session: NodeIQQNTWrapperSession, opts: FriendApiOptions = {}) {
         this.opts = opts;
@@ -74,7 +80,20 @@ export class FriendApi {
 
     /** 好友列表（分类拍平为 Friend[]；昵称/备注从 service 缓存读取）。 */
     async getFriendList(): Promise<Friend[]> {
-        return this.friendsFromCategories(await this.getBuddyCategories());
+        const { friends } = await this.getSnapshot();
+        return friends.map((friend) => ({ ...friend }));
+    }
+
+    private getSnapshot(): Promise<FriendSnapshot> {
+        this.snapshotRequest ??= this.readSnapshot().finally(() => {
+            this.snapshotRequest = undefined;
+        });
+        return this.snapshotRequest;
+    }
+
+    private async readSnapshot(): Promise<FriendSnapshot> {
+        const categories = await this.getBuddyCategories();
+        return { categories, friends: await this.friendsFromCategories(categories) };
     }
 
     private async friendsFromCategories(categories: BuddyCategory[]): Promise<Friend[]> {
@@ -116,11 +135,8 @@ export class FriendApi {
 
     /** 带分类的好友列表（get_friends_with_category，分类保留）。 */
     async getFriendCategories(): Promise<FriendCategory[]> {
-        const categories = await this.getBuddyCategories();
-        const friendMap = new Map<string, Friend>();
-        for (const friend of await this.friendsFromCategories(categories)) {
-            friendMap.set(friend.uid, friend);
-        }
+        const { categories, friends } = await this.getSnapshot();
+        const friendMap = new Map(friends.map((friend) => [friend.uid, { ...friend }]));
         return categories.map((cat) => {
             const buddies: Friend[] = [];
             for (const { uid } of buddyEntries(cat)) {

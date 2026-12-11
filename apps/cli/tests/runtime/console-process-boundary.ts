@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
-import { watchStopSentinel } from "@napuketto/loader";
+import { EXIT_RECOVERABLE_HOST_FAILURE, watchStopSentinel } from "@napuketto/loader";
 
 const optionValue = (name: string): string | undefined =>
     process.argv[process.argv.indexOf(name) + 1];
@@ -31,15 +31,15 @@ if (process.env["NAPUKETTO_SUPERVISOR_CHILD"] === "1") {
             },
         });
         setInterval(() => {
-            if (existsSync(join(dataRoot, `crash-${account}`))) {
-                process.exit(1);
+            if (existsSync(join(dataRoot, `recoverable-${account}`))) {
+                process.exit(EXIT_RECOVERABLE_HOST_FAILURE);
             }
             if (existsSync(join(dataRoot, `log-${account}`))) {
                 process.stdout.write(`[12:00:00] WARN (fixture/${process.pid}): tick-${account}\n`);
             }
         }, 50);
         await new Promise<void>(() => {
-            // 模拟 boot 常驻，实际退出由停止哨兵或崩溃触发。
+            // 模拟 boot 常驻，退出由停止哨兵或故障触发。
         });
     }
 } else {

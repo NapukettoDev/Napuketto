@@ -45,7 +45,16 @@ function prepareHost(
                 { code: "INVALID_STATE" },
             );
         }
-        return { kernel, host: kernel.prepareSelfHost(bootEnv) };
+        const host = kernel.prepareSelfHost(bootEnv);
+        if (getOwnProp(host, "lifecycleVersion") !== 1) {
+            throw Object.assign(
+                new Error("kernel 自建宿主登录契约不匹配，请同步部署 kernel 与 loader"),
+                {
+                    code: "INVALID_STATE",
+                },
+            );
+        }
+        return { kernel, host };
     } catch (err) {
         const code = getOwnProp(err, "code") === "INVALID_STATE" ? "INVALID_STATE" : "UNKNOWN";
         if (ipcMode) {

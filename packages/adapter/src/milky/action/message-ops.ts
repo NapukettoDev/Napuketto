@@ -68,11 +68,7 @@ export function createMessageOpsActions(api: MilkyApi): MilkyAction[] {
             schema: z.object({ resource_id: z.string().min(1) }),
             handle: async (payload: { resource_id: string }): Promise<GetResourceTempUrlOutput> => {
                 const id = payload.resource_id;
-                if (
-                    id.startsWith("http://") ||
-                    id.startsWith("https://") ||
-                    id.startsWith("base64://")
-                ) {
+                if (/^https?:\/\//i.test(id) || id.startsWith("base64://")) {
                     return { url: id };
                 }
                 throw kernelError("资源无临时链接（resource_id 非链接形态）", "NOT_FOUND");

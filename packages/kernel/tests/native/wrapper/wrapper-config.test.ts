@@ -17,6 +17,7 @@ import {
     readMachineGuid,
     resolveAppidQua,
 } from "../../../src/native/wrapper/wrapper-config.js";
+import { PlatformType } from "../../../src/types/index.js";
 
 /** 临时文件路径。 */
 let majorPath: string;
@@ -74,6 +75,22 @@ describe("resolveAppidQua", () => {
         writeFileSync(majorPath, Buffer.from("no marker here"));
         expect(() => resolveAppidQua("9.9.33-51802", majorPath)).toThrowError(KernelError);
     });
+
+    it("校验嵌入 qua 的平台和构建并保留原有格式", () => {
+        majorPath = join(tmpdir(), `major-${Date.now()}-${Math.random()}.node`);
+        const qua = "V1_LNX_NQ_3.2.35_54395_GW_B";
+        writeFileSync(majorPath, Buffer.from(`QQAppId/537376818\x00${qua}\x00`));
+        expect(resolveAppidQua("3.2.35-54395", majorPath, PlatformType.KLINUX)).toEqual({
+            appid: "537376818",
+            qua,
+        });
+        expect(() => resolveAppidQua("3.2.35-54394", majorPath, PlatformType.KLINUX)).toThrow(
+            /不一致/,
+        );
+        expect(() => resolveAppidQua("3.2.35-54395", majorPath, PlatformType.KWINDOWS)).toThrow(
+            /不一致/,
+        );
+    });
 });
 
 describe("readMachineGuid", () => {
@@ -108,7 +125,7 @@ describe("buildSessionConfig guid", () => {
         selfUin: "3567141148",
         selfUid: "u_uid",
         accountPath: "C:/data/nt_qq/global",
-        downloadPath: "C:/data/nt_qq/global/NapCat/temp",
+        downloadPath: "C:/data/nt_qq/global/FileRecv",
     };
 
     it("machineGuid 传入 → deviceInfo.guid 填充", () => {

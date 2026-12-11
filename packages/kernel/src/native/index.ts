@@ -22,6 +22,7 @@ export {
 // ---- message-codec ----
 export {
     picLocalCandidates,
+    receivedImageUrl,
     toCanonicalElements,
     toSendElements,
 } from "./message-codec.js";

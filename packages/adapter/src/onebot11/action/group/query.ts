@@ -1,8 +1,8 @@
 /**
  * 群查询域动作
  *
- * 接 kernel GroupApi；群信息/成员动作优先读 GroupCache，no_cache=true
- * 直查 api。get_group_list 有实测校准：原生 getGroupList 返回值无数据（仅
+ * 接 kernel GroupApi；群信息/成员动作经 GroupCache 合并在途请求。get_group_list
+ * 有实测校准：原生 getGroupList 返回值无数据（仅
  * { result, errMsg }），列表经 onGroupListUpdate 事件推送 → GroupCache 维护。
  */
 import { type GroupMember, kernelError } from "@napuketto/kernel";
@@ -36,11 +36,10 @@ export function createGroupQueryActions(api: OneBotApi): Ob11Action[] {
             }),
             handle: async (payload): Promise<GroupInfo> => {
                 const groupCode = String(payload.group_id);
-                if (payload.no_cache !== true && api.groupCache !== undefined) {
-                    const detail = await api.groupCache.getGroupDetail(groupCode);
-                    return toOb11GroupInfoDetail(detail);
-                }
-                const detail = await api.groupApi.getGroupInfo(groupCode);
+                const detail = await (api.groupCache?.getGroupDetail(
+                    groupCode,
+                    payload.no_cache === true,
+                ) ?? api.groupApi.getGroupInfo(groupCode));
                 return toOb11GroupInfoDetail(detail);
             },
         }),
@@ -51,16 +50,9 @@ export function createGroupQueryActions(api: OneBotApi): Ob11Action[] {
                 no_cache: z.boolean().optional(),
             }),
             handle: async (payload): Promise<GroupInfo[]> => {
-                // 实测校准：原生 getGroupList 返回值无数据，列表经
-                // onGroupListUpdate 事件推送 → GroupCache 维护；缓存为空时
-                // listGroupsRefreshed 主动触发刷新并等待回填。
-                // no_cache=true 兼容：始终触发刷新（语义等价缓存必空场景）。
-                const groups =
-                    api.groupCache === undefined
-                        ? await api.groupApi.getGroupList(true)
-                        : payload.no_cache === true
-                          ? await api.groupCache.listGroupsRefreshed()
-                          : api.groupCache.listGroups();
+                const groups = await (api.groupCache?.listGroupsRefreshed(
+                    payload.no_cache === true,
+                ) ?? api.groupApi.getGroupList(true));
                 return groups.map(toOb11GroupInfo);
             },
         }),
@@ -112,10 +104,10 @@ export function createGroupQueryActions(api: OneBotApi): Ob11Action[] {
                 const groupCode = String(payload.group_id);
                 const noCache = payload.no_cache === true;
                 let members: GroupMember[];
-                if (noCache || api.groupCache === undefined) {
+                if (api.groupCache === undefined) {
                     members = await api.groupApi.getGroupMemberList(groupCode, noCache);
                 } else {
-                    members = await api.groupCache.getMembers(groupCode);
+                    members = await api.groupCache.getMembers(groupCode, noCache);
                 }
                 const uinMap = await api.uidToUin(members.map((m) => m.uid));
                 return members.map((m) => toOb11GroupMemberInfo(groupCode, m, uinMap));

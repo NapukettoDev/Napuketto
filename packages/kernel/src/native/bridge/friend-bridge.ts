@@ -22,7 +22,7 @@ export type BuddyEventChannel = NTEventChannel<BuddyListener, "Buddy">;
 export class FriendBridge {
     private readonly service: NodeIKernelBuddyService;
     private readonly channel: BuddyEventChannel;
-    private listenerId: number | null = null;
+    private registration: { id?: number } | null = null;
 
     constructor(session: NodeIQQNTWrapperSession, channel: BuddyEventChannel) {
         this.service = requireKernelService(session.getBuddyService(), "getBuddyService", [
@@ -33,26 +33,42 @@ export class FriendBridge {
 
     /** 注册原生监听（幂等）。 */
     register(): void {
-        if (this.listenerId !== null) {
+        if (this.registration !== null) {
             return;
         }
-        // listener 为普通 JS 对象（NAPI 反射读取方法回调）
+        const registration: { id?: number } = {};
+        this.registration = registration;
+        const currentChannel = () =>
+            this.registration === registration ? this.channel : undefined;
         const listener: BuddyListener = {
-            onBuddyReqChange: (arg) => this.channel.emit("Buddy/onBuddyReqChange", arg),
-            onBuddyListChange: (arg) => this.channel.emit("Buddy/onBuddyListChange", arg),
-            onBuddyListChangedV2: (arg) => this.channel.emit("Buddy/onBuddyListChangedV2", arg),
-            onBuddyDeleted: (arg) => this.channel.emit("Buddy/onBuddyDeleted", arg),
+            onBuddyReqChange: (arg) => currentChannel()?.emit("Buddy/onBuddyReqChange", arg),
+            onBuddyListChange: (arg) => currentChannel()?.emit("Buddy/onBuddyListChange", arg),
+            onBuddyListChangedV2: (arg) =>
+                currentChannel()?.emit("Buddy/onBuddyListChangedV2", arg),
+            onBuddyDeleted: (arg) => currentChannel()?.emit("Buddy/onBuddyDeleted", arg),
         };
-        this.listenerId = this.service.addKernelBuddyListener(listener);
+        try {
+            const id = this.service.addKernelBuddyListener(listener);
+            if (this.registration === registration) {
+                registration.id = id;
+            } else {
+                this.service.removeKernelBuddyListener(id);
+            }
+        } catch (err) {
+            if (this.registration === registration) {
+                this.registration = null;
+            }
+            throw err;
+        }
     }
 
     /** 注销原生监听（幂等）。 */
     unregister(): void {
-        if (this.listenerId === null) {
-            return;
+        const id = this.registration?.id;
+        this.registration = null;
+        if (id !== undefined) {
+            this.service.removeKernelBuddyListener(id);
         }
-        this.service.removeKernelBuddyListener(this.listenerId);
-        this.listenerId = null;
     }
 
     /** 释放（等价 unregister，幂等）。 */

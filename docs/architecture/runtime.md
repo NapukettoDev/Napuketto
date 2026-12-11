@@ -76,12 +76,12 @@ stub QQNT.dll（PATH 前置）/ libnapuketto_stub.so（LD_PRELOAD）
    `attachWrapper`：在 `engine.initWithDeskTopConfig` **之前**创建 session
    （`StartupSessionWrapper.create` / `getNTWrapperSession`），顺序反了登录后
    `onOpentelemetryInit` 不触发。
-4. 登录 → 激活 session → 等 `getMsgService` 就绪 → 创建 kernel 业务服务（事件通道与桥、
-   `GroupCache`、`BuddyCache`、各 API、消息日志、在线状态）。
-5. 装配协议（非 IPC）或挂 IPC 动作表（IPC）；成功后常驻（IPC 上报 `ready`）。
+4. 登录 → 激活当前身份绑定的 session → 等待本次启动完成和消息服务就绪 → 创建 kernel 业务服务。
+5. 装配协议或 IPC 动作，订阅事件后再挂原生监听。IPC 发布 `ready` 后放行装配期缓存的事件，
+   然后宿主提交一次在线状态。
 6. 信号、停止哨兵、父进程断管以及 IPC 或协议退出请求都接入限时关停，退出时最后释放账号锁。
-   任一步失败：返回 `false` 并退出，IPC 额外上报 `failed`；supervisor 按 `autoRestart`
-   决定是否重启，单账号直接退出。
+   引导失败会退出，IPC 上报 `failed`。启用 `autoRestart` 时，supervisor 对确认可恢复的
+   退出码 `75` 做有界重试。
 
 ## QQ 原生文件来源
 
@@ -110,13 +110,13 @@ stub QQNT.dll（PATH 前置）/ libnapuketto_stub.so（LD_PRELOAD）
    `getNTUserDataInfoConfig()`，仓库外调试沙箱则显式使用沙箱数据根。Linux 固定用
    `<数据根>/nt_qq`，loader 把子进程
    `HOME`/`XDG_*` 收敛到 `<数据根>/home`，管住 `libbugly` 崩溃文件等残余写入。
-2. 先 `connect()` 等 `onLoginConnected` 再留短暂缓冲；快速登录默认选第一个可用账号
-   （`-q` / `NAPUKETTO_QUICK_UIN` 可指定），单步有超时兜底。
-3. 快速登录失败 → 二维码登录（`qrFallback`）：PNG 写 `cache/qr/qrcode.png`，日志打印 URL，
-   CLI 渲染二维码，IPC 经 `qr` 消息转发；`qrOnly` 跳过快速登录。
+2. 普通启动查询一次历史列表，选择账号后 `connect()` 并等待 `onLoginConnected` 及短暂缓冲，
+   再提交快速登录。指定 `-q` 或 `NAPUKETTO_QUICK_UIN` 时只接受匹配的身份。
+3. 启用 `qrFallback` 且没有历史账号时，当前登录尝试直接转扫码。`qrOnly` 跳过查询和快登。
+   PNG 写入 `cache/qr/qrcode.png`，二维码经 CLI 渲染或 IPC `qr` 帧交付。
 
 登录成功后：构造 `sessionConfig`（`accountPath` 指 `nt_qq/global`，`downloadPath` 指其下
-临时目录，`machineGuid` 来自 `getMachineGuid()`）→ `session.init` → **随后**
+`FileRecv`，`machineGuid` 来自 `getMachineGuid()`）→ `session.init` → **随后**
 `startupSession.start()`（无则 `startNT`，顺序反了业务 service 不挂载）→ 等
 `onOpentelemetryInit(true)` 或 `onSessionInitComplete(0)`（超时按失败）→ 轮询
 `getMsgService()` 非空，确认 READY 后才建业务 API 与缓存。
@@ -174,8 +174,8 @@ OB11、Satori 与 Milky 从各账号协议段读取 `media.outboundPolicy`。IPC
 
 ## 多账号与生命周期
 
-- 一个账号一个 boot 子进程，再拉起自己的宿主；账号间不共享运行时对象。`autoRestart`
-  （默认 true）与 `restartDelayMs`（默认 2000ms）控制崩溃重启；SIGINT/SIGTERM 停止全部
+- 一个账号一个 boot 子进程，再拉起自己的宿主。`autoRestart`（默认 true）和
+  `restartDelayMs`（默认 2000ms）控制可恢复故障重启；SIGINT/SIGTERM 停止全部
   子进程，超时未退则父进程强制退出。
 - `<账号目录>/instance.lock` 记录 pid + 启动时间 + 命令行摘要，同账号目录只允许一个实例。
   pid 被复用（cmdline 不匹配）或查不到命令行时允许接管；旧锁无 cmdline 字段时保守判占用，
@@ -185,8 +185,8 @@ OB11、Satori 与 Milky 从各账号协议段读取 `media.outboundPolicy`。IPC
 
 **IPC 模式**：`NAPUKETTO_IPC=1` 时宿主不装配 HTTP/WS 协议传输，stdout 只输出 JSON 行协议，
 stdin 接收 `action` / `control` / `ping`；pino console 关闭，文件日志照常。`control login`
-支持指定账号/强制扫码，已就绪时走“软重登”：清理旧协议/桥/缓存 → 用新登录结果重跑装配链，
-不重启进程。Koishi 适配器（独立仓库）通过此协议驱动宿主；普通 CLI 部署不需要 IPC。
+支持指定账号和强制扫码。宿主发出 `LOGIN_RESTART_REQUIRED` 并退出，IPC 调用方接收登录选项，
+等待旧宿主完整退出后启动新宿主。
 
 ## 失败语义
 - 引导失败**不留在常驻态**：`bootstrap` 返回 false → 上报 `failed` 并退出，避免父进程把

@@ -81,7 +81,9 @@ function canonicalToSatori(
         case "at":
             return atToSatori(el, uinMap);
         case "image":
-            return { type: "img", attrs: { src: el.url ?? el.path } };
+            return el.path === "" && !el.url
+                ? { type: "text", text: "[图片不可用]" }
+                : { type: "img", attrs: { src: el.url ?? el.path } };
         case "face":
             return { type: "emoji", attrs: { id: el.id } };
         case "voice":

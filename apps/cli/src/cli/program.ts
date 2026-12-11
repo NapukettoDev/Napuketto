@@ -16,6 +16,7 @@ import { cmdConfigWizard, configWizardUnavailableReason } from "../commands/conf
 import { cmdDoctor } from "../commands/doctor.js";
 import { cmdLogs } from "../commands/logs.js";
 import { cmdRestart, cmdStatus, cmdStop } from "../commands/ops.js";
+import { cmdQqUpdate } from "../commands/qq-update.js";
 import { dispatchMainAction, runSupervisorCommand } from "../commands/start.js";
 import { resolveCliLogConfig } from "../logger.js";
 import { handleActionError } from "./error.js";
@@ -231,6 +232,22 @@ function registerOpsCommands(program: Command): void {
         .action(opsAction(program, cmdRestart));
 }
 
+function registerQqCommand(program: Command): void {
+    program
+        .command("qq")
+        .description("管理受管 QQ 启动构件")
+        .command("update")
+        .description("准备包内清单已知的最新同平台、同架构 QQ 构件")
+        .configureHelp({ showGlobalOptions: true })
+        .action(async () => {
+            try {
+                await cmdQqUpdate(resolveDataRoot(rootDataDir(program).dataDir));
+            } catch (err) {
+                handleActionError(err, "stderr");
+            }
+        });
+}
+
 /** 注册主命令 action（-q 单账号 / 多 -q supervisor / 无 -q 读配置 supervisor 拉起）。 */
 function registerMainAction(program: Command): void {
     program.action(
@@ -273,7 +290,7 @@ export function main(): void {
     // 独立输出的命令自行处理配置问题，避免 logger 预读阻止命令生成报告。
     program.hook("preAction", (_command, actionCommand) => {
         const name = actionCommand.name();
-        if (["status", "doctor", "logs", "config", "edit", "token"].includes(name)) {
+        if (["status", "doctor", "logs", "config", "edit", "token", "update"].includes(name)) {
             return;
         }
         const cfg = resolveCliLogConfig(rootDataDir(program).dataDir);
@@ -289,6 +306,7 @@ export function main(): void {
     registerConfigCommands(program);
     registerSupervisorCommand(program);
     registerOpsCommands(program);
+    registerQqCommand(program);
     registerMainAction(program);
 
     program.parseAsync(process.argv).catch(handleActionError);
