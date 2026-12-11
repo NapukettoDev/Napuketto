@@ -1,5 +1,20 @@
 # @napuketto/adapter
 
+## 0.29.0
+
+### Minor Changes
+
+- 40ce37b: Windows 默认关闭原生收图补丁，仍兼容显式启用的旧配置。入站图片可使用原生提供的本地文件或完整链接，OneBot 11 按需下载并合并并发查询。图片不可用时保留消息并返回明确提示。
+
+### Patch Changes
+
+- 40ce37b: 先装配事件消费者与缓存订阅，再注册原生监听并上报在线。首批 IPC 事件在 ready 之后交付。合并同会话的群列表、单成员和好友快照在途查询，保留显式强刷与已知空列表。
+- Updated dependencies [40ce37b]
+- Updated dependencies [40ce37b]
+- Updated dependencies [40ce37b]
+  - @napuketto/kernel@0.21.0
+  - @napuketto/media@0.7.3
+
 ## 0.28.1
 
 ### Patch Changes

@@ -1,5 +1,23 @@
 # @napuketto/cli
 
+## 0.17.0
+
+### Minor Changes
+
+- 40ce37b: Windows 默认关闭原生收图补丁，仍兼容显式启用的旧配置。入站图片可使用原生提供的本地文件或完整链接，OneBot 11 按需下载并合并并发查询。图片不可用时保留消息并返回明确提示。
+
+### Patch Changes
+
+- 40ce37b: 启动期只提交一套登录流程，扫码刷新共用在途请求。IPC 调用方收到 `LOGIN_RESTART_REQUIRED` 后等待旧宿主退出，再按请求选项启动新宿主。会话按本次登录身份和启动结果确认就绪。CLI 仅对已知可恢复的登录网络故障做有界重试。自建宿主共享已选构件版本和 QQ 全局数据路径，下载目录使用 `FileRecv`。
+- 40ce37b: 按平台、架构与数值版本选择完整 QQ 构件，校验下载并原子发布到缓存。`doctor` 离线显示启动构件、上次就绪版本、有效 QQ 数据路径及实例锁范围，`napuketto qq update` 可显式准备包内清单已知的最新构件。
+- Updated dependencies [40ce37b]
+- Updated dependencies [40ce37b]
+- Updated dependencies [40ce37b]
+- Updated dependencies [40ce37b]
+  - @napuketto/loader@0.22.0
+  - @napuketto/kernel@0.21.0
+  - @napuketto/adapter@0.29.0
+
 ## 0.16.1
 
 ### Patch Changes
