@@ -89,13 +89,13 @@ jobs:
 
             - if: steps.pending.outputs.has == 'true'
               name: 创建或更新 Version Packages PR
-              uses: changesets/action@v2
+              uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2
               with:
-                  version: pnpm release:version
-                  commit: "chore(release): version packages"
-                  title: "chore(release): version packages"
+                  github-token: ${{ steps.app-token.outputs.token }}
+                  version-script: pnpm release:version
+                  commit-message: "chore(release): version packages"
+                  pr-title: "chore(release): version packages"
               env:
-                  GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
                   npm_config_trust_lockfile: "true"
 
             - name: 检查是否有未发布版本
