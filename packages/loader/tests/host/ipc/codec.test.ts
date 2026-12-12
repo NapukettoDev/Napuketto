@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { IPC_VERSION, type IpcMessage } from "../../../src/contract/ipc-schema.js";
 import { decodeIpcMessage, encodeIpcMessage } from "../../../src/host/ipc/codec.js";
+import { IpcMessageSchema, ipcMessageSchema } from "../../../src/index.js";
 
 describe("codec", () => {
     it("encode/decode roundtrip", () => {
@@ -15,6 +16,19 @@ describe("codec", () => {
         const line = encodeIpcMessage(message);
         expect(line.endsWith("\n")).toBe(true);
         expect(decodeIpcMessage(line)).toEqual(message);
+    });
+
+    it("decode 保留下游日志帧并拒绝不支持的日志级别", () => {
+        const line = '{"v":1,"type":"log","payload":{"level":"warn","message":"告警文本"}}';
+        const decoded = decodeIpcMessage(line);
+        expect(decoded).toEqual({
+            v: IPC_VERSION,
+            type: "log",
+            payload: { level: "warn", message: "告警文本" },
+        });
+        expect(IpcMessageSchema.parse(JSON.parse(line))).toEqual(decoded);
+        expect(ipcMessageSchema.parse(JSON.parse(line))).toEqual(decoded);
+        expect(decodeIpcMessage(line.replace("warn", "invalid"))).toBeNull();
     });
 
     it("decode 非法输入返回 null", () => {
@@ -31,7 +45,7 @@ describe("codec", () => {
         expect(decodeIpcMessage(`  ${encodeIpcMessage(message).trim()}  `)).toEqual(message);
     });
 
-    it("encode 规整 Map/Set（2026-10-24 线上事故回归：thumbPath Map 跨进程不得丢成 {}）", () => {
+    it("encode 规整 Map/Set（thumbPath Map 跨进程不得丢成 {}）", () => {
         const message = {
             v: IPC_VERSION,
             type: "event",

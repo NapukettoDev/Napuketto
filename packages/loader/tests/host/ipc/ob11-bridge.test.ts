@@ -6,22 +6,25 @@ import { fileURLToPath } from "node:url";
 import { NTEventChannel } from "@napuketto/kernel";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { captureListeners } from "../../../../../tests/harness/runtime-harness.js";
 import { stub } from "../../../../adapter/tests/internal/stub.js";
 import type { IpcActionHandler } from "../../../src/host/ipc/actions.js";
 import { attachOb11IpcBridge, type Ob11BridgeDeps } from "../../../src/host/ipc/ob11-bridge.js";
+import { assembleOb11AndSatori } from "../../../src/host/protocols/assemble-ob11.js";
 import { env } from "../../../src/host/runtime/env.js";
 import { ConfigError } from "../../../src/host/runtime/errors.js";
+import { protocolSections, readHostConfig } from "../../../src/host/runtime/load-config.js";
 import { importFileUrl } from "../../../src/host/runtime/module-loader.js";
 import type { KernelServices } from "../../../src/host/runtime/service-types.js";
 import type { KernelLike, MsgApiLike } from "../../../src/host/runtime/types.js";
 
-const originalConfig = env.NAPUKETTO_CONFIG_JSON;
+const originalEnv = { ...env };
 let dir: string;
 beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "napuketto-ob11-bridge-test-"));
 });
 afterEach(async () => {
-    env.NAPUKETTO_CONFIG_JSON = originalConfig;
+    Object.assign(env, originalEnv);
     await rm(dir, { recursive: true, force: true });
 });
 
@@ -36,6 +39,7 @@ function bridgeFixture(maxItems: number, maxBytes: number) {
             {
                 qq: uin,
                 onebot11: {
+                    httpServers: [{ enabled: true, host: "127.0.0.1", port: 0 }],
                     media: { messageBudget: { maxItems, maxBytes }, localMediaRoots: [dir] },
                 },
             },
@@ -67,7 +71,9 @@ function bridgeFixture(maxItems: number, maxBytes: number) {
 it("实际 IPC 动作读取对应账号的项数与字节限制", async () => {
     await writeFile(join(dir, "image.png"), "12345");
     const { actions, send, services, deps } = bridgeFixture(1, 4);
-    const stop = await attachOb11IpcBridge(actions, services, deps);
+    const snapshot = readHostConfig(services.kernel);
+    env.NAPUKETTO_CONFIG_JSON = "{";
+    const stop = await attachOb11IpcBridge(actions, services, snapshot, deps);
     try {
         const action = actions.get("send_group_msg");
         expect(action).toBeDefined();
@@ -91,6 +97,49 @@ it("实际 IPC 动作读取对应账号的项数与字节限制", async () => {
     expect(actions.size).toBe(0);
 });
 
+it("同一账号快照在真实 HTTP 和 IPC 入口执行相同的发送限制", async () => {
+    const { actions, services, deps, send } = bridgeFixture(1, 4);
+    const snapshot = readHostConfig(services.kernel);
+    env.NAPUKETTO_CONFIG_JSON = "{";
+    env.NAPUKETTO_ADAPTER_ENTRY = deps.env?.adapterEntry;
+    env.NAPUKETTO_NETWORK_ENTRY = deps.env?.networkEntry;
+    env.NAPUKETTO_CFG_DIR = dir;
+    const stopBridge = await attachOb11IpcBridge(actions, services, snapshot, deps);
+    let stopNetwork: (() => Promise<void>) | undefined;
+    try {
+        const [server] = await captureListeners(async () => {
+            stopNetwork = await assembleOb11AndSatori(
+                services.kernel,
+                services,
+                services.self,
+                protocolSections(snapshot, services.self.uin),
+            );
+        });
+        const address = server?.address();
+        if (!address || typeof address === "string") throw new Error("HTTP 未监听");
+        const image = { type: "image", data: { file: "image.png" } };
+        const body = { group_id: 1, message: [image, image] };
+        const ipc = await actions.get("send_group_msg")?.(body);
+        const response = await fetch(`http://127.0.0.1:${address.port}/send_group_msg`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+        });
+        const failure = {
+            status: "failed",
+            retcode: 105,
+            data: null,
+            message: "消息媒体项数超过 1",
+        };
+        expect(ipc).toMatchObject(failure);
+        expect(await response.json()).toMatchObject(failure);
+        expect(send).not.toHaveBeenCalled();
+    } finally {
+        stopBridge();
+        await stopNetwork?.();
+    }
+});
+
 it("旧动态 schema 剥离预算时 IPC 不挂载 OB11 动作", async () => {
     const { actions, services, deps } = bridgeFixture(1, 4);
     const oldSchema = z.object({
@@ -101,7 +150,7 @@ it("旧动态 schema 剥离预算时 IPC 不挂载 OB11 动作", async () => {
             })
             .optional(),
     });
-    const stop = await attachOb11IpcBridge(actions, services, {
+    const stop = await attachOb11IpcBridge(actions, services, readHostConfig(services.kernel), {
         ...deps,
         importModule: async (url) => {
             if (url.endsWith("/onebot11/index.mjs")) {
@@ -120,6 +169,8 @@ it("旧动态 schema 剥离预算时 IPC 不挂载 OB11 动作", async () => {
 
 it("账号的非法预算仍从 IPC 装配抛出配置错误", async () => {
     const { actions, services, deps } = bridgeFixture(0, 4);
-    await expect(attachOb11IpcBridge(actions, services, deps)).rejects.toBeInstanceOf(ConfigError);
+    await expect(
+        attachOb11IpcBridge(actions, services, readHostConfig(services.kernel), deps),
+    ).rejects.toBeInstanceOf(ConfigError);
     expect(actions.size).toBe(0);
 });

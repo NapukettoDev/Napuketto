@@ -14,11 +14,12 @@ import type {
     MsgEventChannel,
 } from "@napuketto/kernel";
 import { isRecord } from "@napuketto/kernel";
-import type { EventBroadcaster } from "@napuketto/network";
+import type { EventBroadcaster, TransportAdapter } from "@napuketto/network";
 import { BaseProtocolAdapter, type ConfigBase, resolveProtocolConfig } from "../framework/index.js";
 import { MS_TO_SEC } from "../internal/domain/uid-uin.js";
 import type { AdapterLoggerLike } from "../internal/infra/log.js";
 import { openOutboundWithRetry } from "../internal/infra/outbound-open.js";
+import { openTransports } from "../internal/infra/transport-lifecycle.js";
 import type { ActionResult } from "./action/index.js";
 import { createOb11ActionRegistry } from "./action/index.js";
 import type { OneBotApiOptions } from "./api/onebot-api.js";
@@ -65,7 +66,7 @@ export class NapukettoOneBot11Adapter extends BaseProtocolAdapter<OB11Config> {
     private readonly pipeline: Ob11EventPipeline;
     private transports: Ob11TransportSet | null = null;
     private heartbeatTimer: NodeJS.Timeout | null = null;
-    /** 出向传输后台重连取消函数（stop / reload 时统一清理，issue #144）。 */
+    /** 出向传输后台重连取消函数（stop / reload 时统一清理）。 */
     private outboundCancels: Array<() => void> = [];
     /** IPC 桥模式标记（subscribeOnly 启动；reload 时跳过传输重建）。 */
     private subscribedOnly = false;
@@ -123,7 +124,6 @@ export class NapukettoOneBot11Adapter extends BaseProtocolAdapter<OB11Config> {
 
     /** 启动传输：装配（HTTP/WS）+ 打开 server/client + 广播 lifecycle enable + 起心跳。 */
     private async startTransports(config: OB11Config): Promise<void> {
-        // start() 即装传输：脱离 IPC 桥模式（复查发现的潜在混用序，防御复位）
         this.subscribedOnly = false;
         // 全局上报开关与消息格式（订阅处消费）
         this.pipeline.applyConfig(config);
@@ -134,6 +134,7 @@ export class NapukettoOneBot11Adapter extends BaseProtocolAdapter<OB11Config> {
                 broadcaster,
                 selfUin: this.selfUin,
                 logger: this.logger,
+                handleWsRequest: (req, respond) => this.handleRequest(req, respond),
                 handleRequest: (req, respond) => {
                     this.handleRequest(req, respond).catch((err: unknown) => {
                         let message = String(err);
@@ -151,7 +152,7 @@ export class NapukettoOneBot11Adapter extends BaseProtocolAdapter<OB11Config> {
                     });
                 },
             });
-            await Promise.all(this.transports.servers.map((s) => s.open()));
+            await openTransports(this.transports.servers);
             await this.openOutboundTransports();
         }
         await this.oneBotApi.mediaCache.start();
@@ -167,7 +168,7 @@ export class NapukettoOneBot11Adapter extends BaseProtocolAdapter<OB11Config> {
     }
 
     /**
-     * 打开出向传输（issue #144）。反向 server 绑定失败仍按装配失败处理（配置/端口
+     * 打开出向传输。反向 server 绑定失败仍按装配失败处理（配置/端口
      * 问题），但正向 WS 对端未启动/不可达只 warn + 后台按 reconnect 策略重试：
      * 已登录成功的 QQ 宿主不得因为外部 WS 服务缺席而崩溃退出。
      */
@@ -175,11 +176,11 @@ export class NapukettoOneBot11Adapter extends BaseProtocolAdapter<OB11Config> {
         if (this.transports === null) {
             return;
         }
-        const immediate: Promise<void>[] = [];
+        const immediate: TransportAdapter[] = [];
         for (const item of this.transports.outbound) {
             const reconnect = item.wsReconnect;
             if (reconnect === undefined) {
-                immediate.push(Promise.resolve(item.transport.open()));
+                immediate.push(item.transport);
                 continue;
             }
             this.outboundCancels.push(
@@ -193,7 +194,7 @@ export class NapukettoOneBot11Adapter extends BaseProtocolAdapter<OB11Config> {
                 }),
             );
         }
-        await Promise.all(immediate);
+        await openTransports(immediate);
     }
 
     /** 取消出向传输的后台重连（stop / reload 重建时，幂等）。 */

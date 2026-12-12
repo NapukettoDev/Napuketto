@@ -1,49 +1,9 @@
 # CI 门禁流水线
 #
-# 门禁任务：
-# - gate   主门禁（ubuntu）：pnpm install → pnpm audit --prod（high/critical）→
-#          pnpm -r build → pnpm check →
-#          test（附 lcov 覆盖率产出，经 codecov-action 上传，驱动 Codecov 在
-#            PR 上的覆盖率评论与 status check；未配 CODECOV_TOKEN secret 时
-#            公开仓自动降级 tokenless 上传，fork PR 出不了评论属预期）
-#          （build 必须前置于 check：tsc 按 NodeNext 解析 workspace 包经
-#            package.json exports 读到 dist 里的类型声明，全新环境无 dist 时
-#            tsc 直接 TS2307，本地因 dist 常在而感知不到该顺序依赖）
-#          （build 必须前置于 test：tooling/package-exports.test.ts 断言
-#            dist 里的类型声明文件，干净环境无 dist 时必挂）
-# - windows 跨平台测试补位：运行时目标是 Windows 优先（QQ 原生）+ Linux（原生 ELF 宿主），
-#            测试套件按跨平台设计（纯函数 + mock fixture + skipIf 平台守卫），
-#            与 gate 同一套用例再验一个 OS。只跑测试，不重复 check 与覆盖率。
-# - audit  fallow 架构门禁：整仓检查越层依赖，覆盖只修改边界配置的 PR。
-#          复杂度、重复和死代码按需审阅。fallow 版本由 lockfile 锁定。
-#
-# 子模块策略（checkout 默认不检子模块）：
-#   packages/loader/native —— 私有仓（闭源 stub），构建（tsdown 只编译 src）与
-#     测试（全 mock/fixture，不碰真实 wrapper.node）均不需要，不检（GITHUB_TOKEN
-#     也无权访问该仓）。
-#   koishi 适配器已独立成仓（2026-10-18），不在本仓 workspace / CI 内，另有自己的
-#   workflow：NapukettoDev/koishi-plugin-adapter-napuketto。
-#
-# pnpm 版本与根 package.json 的 packageManager 字段保持同步；显式写 `version`
-# 是为了让流水线不依赖 package.json 的解析结果。不要改用 devEngines.packageManager
-# 声明版本：npm ≥ 11.5 会在任何命令前校验它，而 OIDC 发布只能用 npm，等于把整仓
-# 的 npm 命令（npm view / npm trust / npm publish）全部变成 EBADDEVENGINES 退出。
-#
-# runs-on 固定 ubuntu-24.04（不用 ubuntu-latest）：ubuntu-latest 2026-10-19 起
-# 迁移到 Ubuntu 26，固定版本避免迁移窗口内环境漂移；等 26 稳定后再显式升。
-# setup-node / pnpm/action-setup 升到 node24 运行时版本，消 runner 的
-# 「Node.js 20 is deprecated」注解。
-#
-# 触发面（2026-10-21 起）：merge_group 不可省。主分支 ruleset「保护主分支」
-# 启用了 merge queue，且 gate / windows / audit 是必需状态检查。GitHub 对必需
-# 检查只认「在队列建的 gh-readonly-queue/<base>/pr-* 临时 ref 上跑出来的」那
-# 一次，pull_request 那次不算数：缺 merge_group 时队列永远等不到检查上报，
-# 超时（该 ruleset 的 check_response_timeout_minutes）后把 PR 从队列里剔除，
-# 等于合并必然失败。
-#
-# 三个 job 的 name 就是 ruleset 里的必需检查 context，**改名必须同步改规则集**
-# （gh api repos/NapukettoDev/Napuketto/rulesets/24073406），否则 PR 永远等
-# 不到同名检查。
+# 安装跳过 prepare，显式构建为 TypeScript 的 workspace exports 与测试提供 dist。
+# 普通 Ubuntu 任务将测试和覆盖率合为一次运行，纯版本合并队列只校验构建产物。
+# CI 不检私有子模块，宿主与归档测试使用合成 fixture。
+# merge_group 和三个 job 名由 merge queue 的必需检查绑定。
 
 name: CI
 
@@ -123,9 +83,9 @@ jobs:
                   cache: pnpm
 
             - name: 安装依赖（frozen-lockfile 锁死供应链）
-              run: pnpm install --frozen-lockfile
+              run: pnpm install --frozen-lockfile --ignore-scripts
 
-            # 只卡生产依赖的 high/critical（2026-11-03 依赖审计整改）：开发工具链
+            # 只卡生产依赖的 high/critical：开发工具链
             # （vitest / changesets 传递的 launch-editor 等）的 moderate 不该阻塞日常
             # 开发，而进入发布产物的漏洞必须拦。advisory 数据来自 npm registry，
             # 网络故障时该步骤失败——这是有意的「宁可红灯」选择。
@@ -144,7 +104,7 @@ jobs:
 
             - name: biome check + tsc --noEmit
               if: needs.detect.outputs.release-only != 'true'
-              run: pnpm check
+              run: pnpm check:static
 
             - name: test（含 lcov 覆盖率产出）
               if: needs.detect.outputs.release-only != 'true'
@@ -186,7 +146,7 @@ jobs:
                   cache: pnpm
 
             - name: 安装依赖（frozen-lockfile 锁死供应链）
-              run: pnpm install --frozen-lockfile
+              run: pnpm install --frozen-lockfile --ignore-scripts
 
             - name: 全量构建（package-exports 守卫消费 dist 产物）
               run: pnpm -r build
@@ -195,7 +155,7 @@ jobs:
               run: node --test --test-reporter=dot packages/loader/tests/host/bootstrap/self-host-process.integration.mjs
 
             - name: vitest 全量单测
-              run: pnpm test
+              run: pnpm test --maxWorkers=3
 
     audit:
         name: audit (fallow 增量门禁)
@@ -219,7 +179,7 @@ jobs:
                   cache: pnpm
 
             - name: 安装依赖（fallow 来自 devDeps，版本随 lockfile）
-              run: pnpm install --frozen-lockfile
+              run: pnpm install --frozen-lockfile --ignore-scripts
 
             - name: fallow architecture（整仓依赖边界）
               run: pnpm exec fallow architecture --boundaries

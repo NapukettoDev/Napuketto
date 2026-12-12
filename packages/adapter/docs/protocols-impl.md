@@ -47,3 +47,4 @@ OneBot 11 和 Satori 的传输用例在回环地址请求系统分配端口，�
 ## 群列表查询
 
 OneBot 11、Satori 与 Milky 的群列表动作从同一会话的群缓存读取。冷缓存与 IPC 共用在途刷新，已知空列表可直接返回。OneBot 11 的 `no_cache` 显式请求刷新，Satori 的 `guild.get` 复用群详情缓存。
+嵌入式调用方未注入群缓存时，三协议列表和 Milky 置顶群查询使用 `GroupApi.getGroupListSnapshot()` 读取真实快照。未收到快照按查询失败处理，收到空快照按空列表返回。

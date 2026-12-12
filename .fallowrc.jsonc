@@ -51,15 +51,6 @@
     ],
     // 本文件已使用的导出不再报未使用（省掉 isOB11MessageSegment / isRawMessage 手写豁免）
     "ignoreExportsUsedInFile": true,
-    // 精确导出豁免：仅保留真正对外预留的接口（host 侧日志转发接线补齐后移除）
-    "ignoreExports": [
-        {
-            "file": "packages/loader/src/host/ipc/sender.ts",
-            "exports": [
-                "sendLog"
-            ]
-        }
-    ],
     // 框架反射 / NAPI 回调 / 多态派发的类成员
     "usedClassMembers": [
         "name",

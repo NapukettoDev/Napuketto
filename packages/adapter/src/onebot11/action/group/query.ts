@@ -52,7 +52,7 @@ export function createGroupQueryActions(api: OneBotApi): Ob11Action[] {
             handle: async (payload): Promise<GroupInfo[]> => {
                 const groups = await (api.groupCache?.listGroupsRefreshed(
                     payload.no_cache === true,
-                ) ?? api.groupApi.getGroupList(true));
+                ) ?? api.groupApi.getGroupListSnapshot());
                 return groups.map(toOb11GroupInfo);
             },
         }),

@@ -38,6 +38,7 @@ const env = {
     /** 全局 TOML 配置显式路径（优先级最高）。 */
     NAPUKETTO_CONFIG: process.env["NAPUKETTO_CONFIG"],
     /** 内联主配置 JSON 文本（嵌入式宿主注入；优先级高于 NAPUKETTO_CONFIG 文件）。 */
+    NAPUKETTO_CONFIG_ORIGIN: process.env["NAPUKETTO_CONFIG_ORIGIN"],
     NAPUKETTO_CONFIG_JSON: process.env["NAPUKETTO_CONFIG_JSON"],
     /** 数据根（kernel 数据目录，cleanCache 用）。 */
     NAPUKETTO_DATA: process.env["NAPUKETTO_DATA"],

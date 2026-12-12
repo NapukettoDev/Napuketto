@@ -53,7 +53,7 @@ export class MilkyEventPipeline {
         if (this.unsubscribes.length > 0) {
             return;
         }
-        // 启动 / 重连基准：早于此刻的历史消息与旧好友申请不再上报（issue #122）
+        // 启动 / 重连基准：早于此刻的历史消息与旧好友申请不再上报
         this.deps.request.markStartup();
         const { msgChannel, groupChannel, buddyChannel, recentContactChannel, loginChannel } =
             this.deps;
@@ -67,8 +67,14 @@ export class MilkyEventPipeline {
                     }),
                 { logger: this.deps.logger, includeRevokeUpdates: true },
             ),
+        );
+        this.unsubscribes.push(
             msgChannel.on("Msg/onRecvSysMsg", (a) => this.deps.sysMsg.handleRawArg(a)),
+        );
+        this.unsubscribes.push(
             msgChannel.on("Msg/onRecvOfflineFileMsg", (m) => this.deps.fileNotice.fileMessages(m)),
+        );
+        this.unsubscribes.push(
             msgChannel.on("Msg/onFileMsgCome", (m) => this.deps.fileNotice.fileMessages(m)),
         );
         if (groupChannel !== undefined) {
@@ -78,6 +84,8 @@ export class MilkyEventPipeline {
                         this.logFailure("group request", err);
                     });
                 }),
+            );
+            this.unsubscribes.push(
                 groupChannel.on("Group/onGroupEssenceListChange", (a) =>
                     this.deps.essence.change(a),
                 ),
@@ -101,6 +109,8 @@ export class MilkyEventPipeline {
                 loginChannel.on("Login/onLoginDisConnected", (...args) => {
                     this.deps.fileNotice.botOffline("disconnected", args);
                 }),
+            );
+            this.unsubscribes.push(
                 loginChannel.on("Login/onLogoutSucceed", (...args) => {
                     this.deps.fileNotice.botOffline("logout", args);
                 }),

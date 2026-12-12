@@ -1,5 +1,5 @@
-import type { GroupApi } from "../../apis/index.js";
-import { kernelError, raceWithTimeout } from "../../infra/index.js";
+import { type GroupApi, GroupListQuery } from "../../apis/index.js";
+import { kernelError } from "../../infra/index.js";
 import type { GroupEventChannel } from "../../native/bridge/index.js";
 import type { Group, GroupDetailInfo, GroupMember } from "../../types/index.js";
 import { GroupListUpdateType } from "../../types/index.js";
@@ -11,12 +11,6 @@ export interface GroupCacheOptions {
 }
 
 const ALL_MEMBERS = Symbol("all members");
-
-interface GroupListRequest {
-    acknowledged: Promise<Group[]>;
-    snapshot: Promise<void>;
-    finishSnapshot(): void;
-}
 
 interface GroupState {
     detail?: GroupDetailInfo;
@@ -34,7 +28,7 @@ export class GroupCache {
     private readonly groups = new Map<string, GroupState>();
     private readonly groupList = new Map<string, Group>();
     private listRevision = 0;
-    private listRequest: GroupListRequest | undefined;
+    private readonly listQuery = new GroupListQuery();
     private lifetime = new AbortController();
     private unsubscribes: Array<() => void> | null = null;
 
@@ -103,8 +97,7 @@ export class GroupCache {
         this.groupList.clear();
         this.groups.clear();
         this.listRevision = 0;
-        this.listRequest?.finishSnapshot();
-        this.listRequest = undefined;
+        this.listQuery.cancel();
     }
 
     dispose(): void {
@@ -128,9 +121,6 @@ export class GroupCache {
         }
         for (const group of groups) {
             this.groupList.set(group.groupCode, group);
-        }
-        if (type === GroupListUpdateType.ALL) {
-            this.listRequest?.finishSnapshot();
         }
     }
 
@@ -175,32 +165,8 @@ export class GroupCache {
         if (signal.aborted || (!forceFetch && this.listRevision > 0)) {
             return this.listGroups();
         }
-        await this.requestGroupList().snapshot;
+        await this.listQuery.read(this.groupApi, this.channel);
         return signal.aborted ? [] : this.listGroups();
-    }
-
-    private requestGroupList(): GroupListRequest {
-        if (this.listRequest !== undefined) {
-            return this.listRequest;
-        }
-        const acknowledged = Promise.withResolvers<Group[]>();
-        const snapshot = Promise.withResolvers<void>();
-        const request: GroupListRequest = {
-            acknowledged: acknowledged.promise,
-            snapshot: acknowledged.promise.then(() =>
-                raceWithTimeout(snapshot.promise, 5_000, () => undefined),
-            ),
-            finishSnapshot: snapshot.resolve,
-        };
-        this.listRequest = request;
-        const release = (): void => {
-            if (this.listRequest === request) {
-                this.listRequest = undefined;
-            }
-        };
-        void request.snapshot.then(release, release);
-        void this.groupApi.getGroupList(true).then(acknowledged.resolve, acknowledged.reject);
-        return request;
     }
 
     async getGroup(groupCode: string): Promise<Group | undefined> {
@@ -210,7 +176,7 @@ export class GroupCache {
             return cached;
         }
         if (!signal.aborted && this.listRevision === 0) {
-            await this.requestGroupList().acknowledged;
+            await this.listQuery.read(this.groupApi, this.channel);
         }
         return signal.aborted ? undefined : this.groupList.get(groupCode);
     }

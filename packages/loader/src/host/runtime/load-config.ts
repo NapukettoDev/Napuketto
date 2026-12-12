@@ -1,37 +1,19 @@
-/**
- * 协议配置段读取：主配置来源 NAPUKETTO_CONFIG_JSON（内联 JSON）> NAPUKETTO_CONFIG（文件）> NAPUKETTO_CFG_DIR 兜底。
- * 协议段嵌在 accounts 每项内，登录后按账号 uin 取段作 seed；内联生效时不读任何 toml，cfgFile 返回哨兵 "<inline>"。
- * 内联分支宽松（解析失败回退文件形态并记日志）：cli 主路径已在拉起前完整校验（exit 78），坏内联多见于绕过 cli 的直跑。
- */
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { PROTOCOL_KEYS, type ProtocolKey } from "../../contract/constants.js";
-import { log } from "../../shared/boot-log.js";
-import { getErrorMessage, isRecord } from "../../shared/type-guards.js";
-import { env } from "./env.js";
+import { z } from "zod";
+import type { ProtocolKey } from "../../contract/constants.js";
+import { getErrorCode, getErrorMessage } from "../../shared/type-guards.js";
+import { env, isEnvEnabled } from "./env.js";
 import { ConfigError } from "./errors.js";
 import type { KernelLike } from "./types.js";
 
 /** 协议段表（协议键 → 宽松段对象；装配时 zod 校验）。 */
 type SectionMap = Record<ProtocolKey, Record<string, unknown>>;
 
-/** 协议配置段（账号内 [onebot11] / [satori] / [kurobridge] / [milky]，宽松对象，装配时 zod 校验）。 */
 export interface ProtocolSections {
     cfgFile: string;
-    /** 表驱动访问面：协议键 → 段对象（装配方按 PROTOCOL_KEYS 消费）。 */
     sections: SectionMap;
-    /** 具名投影（兼容既有调用方；= sections.onebot11 等，同一引用）。 */
-    ob11Section: Record<string, unknown>;
-    satoriSection: Record<string, unknown>;
-    kurobridgeSection: Record<string, unknown>;
-    milkySection: Record<string, unknown>;
 }
-
-/** ProtocolSections 的具名投影面（兼容既有测试与调用方）。 */
-type SectionFields = Pick<
-    ProtocolSections,
-    "sections" | "ob11Section" | "satoriSection" | "kurobridgeSection" | "milkySection"
->;
 
 /** 内联来源时 cfgFile 的哨兵值（非文件路径；日志/错误标注里不出现真实路径）。 */
 const INLINE_CONFIG_SENTINEL = "<inline>";
@@ -57,91 +39,85 @@ export function parseProtocolSeed(
     }
 }
 
-/** 宽松账号项（TOML [[accounts]] 元素 / JSON accounts 元素）。 */
-type AccountLike = Record<string, unknown>;
+const section = z.record(z.string(), z.unknown()).optional();
+const documentSchema = z.object({
+    accounts: z
+        .array(
+            z.object({
+                qq: z.string().min(1),
+                onebot11: section,
+                satori: section,
+                kurobridge: section,
+                milky: section,
+            }),
+        )
+        .min(1),
+    log: section,
+});
 
-/** 账号内取协议段（宽松对象，装配时 zod 校验）。 */
-function sectionOf(account: AccountLike, key: ProtocolKey): Record<string, unknown> | undefined {
-    const section = account[key];
-    return isRecord(section) ? section : undefined;
+export interface HostConfig {
+    cfgFile: string;
+    document?: z.infer<typeof documentSchema>;
 }
 
-/** 全空协议段表（未找到账号 / 无协议段 / 读取失败）。 */
-function emptySections(): SectionMap {
-    return { onebot11: {}, satori: {}, kurobridge: {}, milky: {} };
-}
-
-/** 协议段表 → ProtocolSections（具名属性只是同一批对象的兼容投影）。 */
-function sectionFields(sections: SectionMap): SectionFields {
-    return {
-        sections,
-        ob11Section: sections.onebot11,
-        satoriSection: sections.satori,
-        kurobridgeSection: sections.kurobridge,
-        milkySection: sections.milky,
-    };
-}
-
-/**
- * 读内联配置文档（NAPUKETTO_CONFIG_JSON 非空才生效；JSON 解析失败 / 非对象 →
- * undefined 回退文件形态并记日志）。
- */
-export function readInlineConfigDoc(): Record<string, unknown> | undefined {
-    const raw = env.NAPUKETTO_CONFIG_JSON;
-    if (raw === undefined || raw.trim() === "") {
-        return undefined;
+function parseDocument(input: unknown, cfgFile: string): HostConfig {
+    const result = documentSchema.safeParse(input);
+    if (!result.success) {
+        throw new ConfigError(`主配置无效: ${cfgFile} ${result.error.issues[0]?.path.join(".")}`);
     }
-    try {
-        const doc: unknown = JSON.parse(raw);
-        if (isRecord(doc)) {
-            return doc;
+    const document = result.data;
+    if (new Set(document.accounts.map((account) => account.qq)).size !== document.accounts.length) {
+        throw new ConfigError("主配置账号重复");
+    }
+    return { cfgFile, document };
+}
+
+export function readHostConfig(kernel: Pick<KernelLike, "parseToml">): HostConfig {
+    const text = env.NAPUKETTO_CONFIG_JSON;
+    if (text?.trim()) {
+        let input: unknown;
+        try {
+            input = JSON.parse(text);
+        } catch {
+            throw new ConfigError("内联配置 JSON 解析失败");
         }
-        log("bootstrap: 内联配置不是 JSON 对象（回退文件形态）");
-        return undefined;
-    } catch (e) {
-        log(`bootstrap: 内联配置 JSON 解析失败（回退文件形态）: ${getErrorMessage(e)}`);
-        return undefined;
-    }
-}
-
-/** accounts 数组按登录 uin 取协议段（文件/内联共用；未找到账号 / 无协议段 → 空段）。 */
-function extractSections(accounts: unknown, uin?: string): SectionMap {
-    const sections = emptySections();
-    if (Array.isArray(accounts)) {
-        const mine = accounts.find(
-            (item): item is AccountLike => isRecord(item) && String(item["qq"]) === uin,
-        );
-        if (mine !== undefined) {
-            // 表驱动：协议键单一来源，新增协议只改 PROTOCOL_KEYS 与具名投影。
-            for (const key of PROTOCOL_KEYS) {
-                sections[key] = sectionOf(mine, key) ?? {};
-            }
-        }
-    }
-    return sections;
-}
-
-/**
- * 按登录账号 uin 读取主配置的协议段（读取失败 / 未找到账号 / 无协议段 → 空段，
- * 不阻塞装配）。uin 为登录成功后实际账号（-q 指定账号与配置不一致时以 uin 为准）。
- */
-export function loadProtocolSections(kernel: KernelLike, uin?: string): ProtocolSections {
-    const inlineDoc = readInlineConfigDoc();
-    if (inlineDoc !== undefined) {
-        log("bootstrap: 配置来源: inline（NAPUKETTO_CONFIG_JSON）");
-        return {
-            cfgFile: INLINE_CONFIG_SENTINEL,
-            ...sectionFields(extractSections(inlineDoc["accounts"], uin)),
-        };
+        return parseDocument(input, env.NAPUKETTO_CONFIG_ORIGIN || INLINE_CONFIG_SENTINEL);
     }
     const cfgFile = env.NAPUKETTO_CONFIG || join(env.NAPUKETTO_CFG_DIR || ".", "napuketto.toml");
-    let sections = emptySections();
+    let raw: string;
     try {
-        const raw = readFileSync(cfgFile, "utf8");
-        const parsed = kernel.parseToml(raw);
-        sections = extractSections(parsed["accounts"], uin);
-    } catch (e) {
-        log(`bootstrap: 全局配置读取失败（用默认 ob11/satori 配置）: ${getErrorMessage(e)}`);
+        raw = readFileSync(cfgFile, "utf8");
+    } catch (cause) {
+        if (
+            !env.NAPUKETTO_CONFIG &&
+            isEnvEnabled(env.NAPUKETTO_IPC) &&
+            getErrorCode(cause) === "ENOENT"
+        ) {
+            return { cfgFile };
+        }
+        throw new ConfigError(`读取主配置失败: ${cfgFile}`, { cause });
     }
-    return { cfgFile, ...sectionFields(sections) };
+    let input: unknown;
+    try {
+        input = kernel.parseToml(raw);
+    } catch {
+        throw new ConfigError(`主配置 TOML 解析失败: ${cfgFile}`);
+    }
+    return parseDocument(input, cfgFile);
+}
+
+export function protocolSections({ document, cfgFile }: HostConfig, uin: string): ProtocolSections {
+    const account = document?.accounts.find((item) => item.qq === uin);
+    if (document !== undefined && !account) {
+        throw new ConfigError(`主配置中找不到实际登录账号 ${uin}`);
+    }
+    return {
+        cfgFile,
+        sections: {
+            onebot11: account?.onebot11 ?? {},
+            satori: account?.satori ?? {},
+            kurobridge: account?.kurobridge ?? {},
+            milky: account?.milky ?? {},
+        },
+    };
 }

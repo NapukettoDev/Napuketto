@@ -2,7 +2,7 @@
 /**
  * update-releases.ts：releases.json 自动维护脚本（纯 Node 零第三方依赖，直接 node 运行）。
  * 用法：node tooling/releases/update-releases.ts [--dry-run]
- * 约束：零相对 .ts import；请求前统一 normalizeDownloadUrl（绕 /QQNTV2/ 大小写拦截），清单写原 URL。
+ * 约束：Node 直接执行时本地 TypeScript 导入必须带 .ts 扩展名；请求前统一 normalizeDownloadUrl（绕 /QQNTV2/ 大小写拦截），清单写原 URL。
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";

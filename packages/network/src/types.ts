@@ -161,18 +161,27 @@ export interface WsHeartbeatOptions {
     pongTimeoutMs?: number | undefined;
 }
 
-/** 反向 WS server 选项。 */
-export interface WsServerOptions extends ServerOptions {
-    /** ping/pong 判活，缺省不探测。 */
-    heartbeat?: WsHeartbeatOptions | undefined;
-    /** 单条消息上限（字节）；缺省 DEFAULT_MAX_PAYLOAD_BYTES。 */
-    maxPayloadBytes?: number | undefined;
+export type DispatchError = "broadcast" | "ws_parse" | "ws_handler" | "ws_encode" | "ws_send";
+export type DispatchReporter = (category: DispatchError) => void;
+
+export interface WsDispatchOptions {
+    onDispatchError?: DispatchReporter | undefined;
+    /** 协议层可按请求生成单条失败回执；返回 undefined 表示不回复。 */
+    failureResponse?: ((request: unknown) => unknown) | undefined;
     /** 每条连接的发送缓冲上限（字节，含待发送帧）；缺省 32 MiB。 */
     maxBufferedBytes?: number | undefined;
 }
 
+/** 反向 WS server 选项。 */
+export interface WsServerOptions extends ServerOptions, WsDispatchOptions {
+    /** ping/pong 判活，缺省不探测。 */
+    heartbeat?: WsHeartbeatOptions | undefined;
+    /** 单条消息上限（字节）；缺省 DEFAULT_MAX_PAYLOAD_BYTES。 */
+    maxPayloadBytes?: number | undefined;
+}
+
 /** 正向 WS 客户端（主动连接 / 反向连接）选项。 */
-export interface WsClientOptions {
+export interface WsClientOptions extends WsDispatchOptions {
     /** 服务端地址（完整 URL，含 ws:// 或 wss://）。 */
     url: string;
     headers?: Record<string, string> | undefined;
@@ -180,8 +189,6 @@ export interface WsClientOptions {
     maxPayloadBytes?: number | undefined;
     /** ping/pong 判活，缺省不探测。 */
     heartbeat?: WsHeartbeatOptions | undefined;
-    /** 发送缓冲上限（字节，含待发送帧）；缺省 32 MiB。 */
-    maxBufferedBytes?: number | undefined;
     /** 断线重连策略，缺省不重连。 */
     reconnect?:
         | {

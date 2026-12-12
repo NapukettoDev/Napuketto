@@ -1,11 +1,7 @@
-/**
- * loader 引导链日志配置解析：自建宿主不经过 cli 的 loadCliConfig，这里按同一契约用 kernel.parseLogConfig 解析主配置 [log] 段。
- * 主配置来源 NAPUKETTO_CONFIG_JSON（内联，不读盘）> NAPUKETTO_CONFIG > NAPUKETTO_CFG_DIR 兜底；kernel 缺导出或读取失败回退缺省。
- */
-import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { env } from "./env.js";
-import { readInlineConfigDoc } from "./load-config.js";
+import { ConfigError } from "./errors.js";
+import type { HostConfig } from "./load-config.js";
 import type { KernelLike, LogConfigLike } from "./types.js";
 
 /** 缺省（kernel parseLogConfig 缺省值的最小面镜像；未配置/解析失败兜底）。 */
@@ -19,24 +15,12 @@ export function defaultLogConfig(): LogConfigLike {
     };
 }
 
-/** 解析引导链日志配置（内联 > toml 文件的 [log] 段 + env 覆盖；失败回退缺省）。 */
-export function resolveLoaderLogConfig(kernel: KernelLike): LogConfigLike {
-    if (typeof kernel.parseLogConfig !== "function") {
-        return defaultLogConfig();
-    }
+export function resolveLoaderLogConfig(kernel: KernelLike, config: HostConfig): LogConfigLike {
+    if (!kernel.parseLogConfig) return defaultLogConfig();
     try {
-        const inlineDoc = readInlineConfigDoc();
-        let section: unknown;
-        if (inlineDoc !== undefined) {
-            section = inlineDoc["log"];
-        } else {
-            const cfgFile =
-                env.NAPUKETTO_CONFIG || join(env.NAPUKETTO_CFG_DIR || ".", "napuketto.toml");
-            section = kernel.parseToml(readFileSync(cfgFile, "utf8"))["log"];
-        }
-        return kernel.parseLogConfig(section, process.env);
-    } catch {
-        return defaultLogConfig();
+        return kernel.parseLogConfig(config.document?.log, process.env);
+    } catch (cause) {
+        throw new ConfigError("主配置 log 段无效", { cause });
     }
 }
 

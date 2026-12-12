@@ -32,6 +32,7 @@ const startingServers = new AsyncLocalStorage<Server[]>();
 
 interface IntegrationHarnessOptions extends FakeNativeOptions {
     seed?: (driver: FakeNativeDriver) => void;
+    injectGroupCache?: boolean;
 }
 
 interface RunningAdapter<Adapter> {
@@ -74,7 +75,7 @@ interface AdapterLifecycle {
     stop(): Promise<void>;
 }
 
-async function captureListeners(operation: () => Promise<void>): Promise<Server[]> {
+export async function captureListeners(operation: () => Promise<void>): Promise<Server[]> {
     const servers: Server[] = [];
     const observe = (entry: unknown): void => {
         if (
@@ -90,17 +91,6 @@ async function captureListeners(operation: () => Promise<void>): Promise<Server[
     try {
         await startingServers.run(servers, operation);
         return servers;
-    } catch (error) {
-        // A lifecycle operation can fail after one transport has bound its port.
-        await Promise.all(
-            servers.map(
-                (server) =>
-                    new Promise<void>((resolve) => {
-                        server.close(() => resolve());
-                    }),
-            ),
-        );
-        throw error;
     } finally {
         listenStart.unsubscribe(observe);
     }
@@ -132,6 +122,7 @@ function portOf(server: Server | undefined): number {
 
 export async function createIntegrationHarness({
     seed,
+    injectGroupCache = true,
     ...options
 }: IntegrationHarnessOptions = {}): Promise<IntegrationHarness> {
     const tmpDir = await mkdtemp(join(tmpdir(), "napuketto-integration-"));
@@ -146,7 +137,7 @@ export async function createIntegrationHarness({
             loginService: driver.loginService,
             logger: recorder.logger,
         });
-        return assembleHarness(tmpDir, driver, recorder, runtime);
+        return assembleHarness(tmpDir, driver, recorder, runtime, injectGroupCache);
     } catch (error) {
         await rm(tmpDir, { recursive: true, force: true });
         throw error;
@@ -158,6 +149,7 @@ function assembleHarness(
     driver: FakeNativeDriver,
     recorder: FlightRecorder,
     runtime: KernelRuntime,
+    injectGroupCache: boolean,
 ): IntegrationHarness {
     const adapters = new Set<AdapterLifecycle>();
     const lifecycle = new AbortController();
@@ -177,6 +169,7 @@ function assembleHarness(
     }
     const common = {
         ...runtime,
+        groupCache: injectGroupCache ? runtime.groupCache : undefined,
         localMediaBaseDir: tmpDir,
         self: { uin: driver.login.uin, uid: driver.login.uid, nickname: driver.login.nick },
         logger: recorder.logger,

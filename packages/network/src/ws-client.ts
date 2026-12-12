@@ -51,7 +51,12 @@ export class WsClient implements TransportAdapter {
     send<T>(payload: T): void {
         const { ws } = this;
         if (ws && isWsOpen(ws)) {
-            sendWsText([ws], JSON.stringify(payload), this.opts.maxBufferedBytes);
+            sendWsText(
+                [ws],
+                JSON.stringify(payload),
+                this.opts.maxBufferedBytes,
+                this.opts.onDispatchError,
+            );
         }
     }
 
@@ -129,9 +134,7 @@ export class WsClient implements TransportAdapter {
 
     private bind(ws: WebSocket): void {
         ws.on("message", (raw) => {
-            dispatchWsRequest(ws, raw, this.opts.maxBufferedBytes, (req, respond) =>
-                this.onRequest?.(req, respond),
-            );
+            dispatchWsRequest(ws, raw, this.opts, (req, respond) => this.onRequest?.(req, respond));
         });
         ws.on("error", () => {
             // ws 库要求 error 监听避免未处理异常；错误会伴随 close 触发重连逻辑

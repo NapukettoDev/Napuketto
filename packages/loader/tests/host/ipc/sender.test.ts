@@ -173,7 +173,7 @@ describe("其余 IPC 消息 wire 格式（登录/二维码/事件/日志/动作�
         }
     });
 
-    it("sendQr / sendEvent / sendLog / sendResult / sendPong / sendPing wire", async () => {
+    it("sendQr / sendEvent / sendResult / sendPong / sendPing wire", async () => {
         const sender = await freshSender();
         const lines = captureStdout();
         try {
@@ -182,7 +182,6 @@ describe("其余 IPC 消息 wire 格式（登录/二维码/事件/日志/动作�
             lines.length = 0;
             sender.sendQr("cG5n", "https://qr.example/x");
             sender.sendEvent("Msg", "onRecvMsg", [{ msgId: "m1" }]);
-            sender.sendLog("warn", "告警文本");
             sender.sendResult(3, { ok: true, value: 1 });
             sender.sendPong();
             sender.sendPing();
@@ -196,16 +195,12 @@ describe("其余 IPC 消息 wire 格式（登录/二维码/事件/日志/动作�
                 payload: { service: "Msg", name: "onRecvMsg", args: [{ msgId: "m1" }] },
             });
             expect(parsed[2]).toMatchObject({
-                type: "log",
-                payload: { level: "warn", message: "告警文本" },
-            });
-            expect(parsed[3]).toMatchObject({
                 type: "result",
                 id: 3,
                 payload: { ok: true, value: 1 },
             });
-            expect(parsed[4]).toMatchObject({ type: "pong" });
-            expect(parsed[5]).toMatchObject({ type: "ping" });
+            expect(parsed[3]).toMatchObject({ type: "pong" });
+            expect(parsed[4]).toMatchObject({ type: "ping" });
         } finally {
             vi.restoreAllMocks();
         }

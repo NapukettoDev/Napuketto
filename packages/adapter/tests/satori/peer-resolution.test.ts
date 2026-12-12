@@ -66,7 +66,10 @@ function fixture(sendResult: "success" | "failed" | "hang" | "reject" = "success
             }),
         getGroupService: () =>
             stub<NodeIKernelGroupService>({
-                getGroupList: async () => ({ result: 0, errMsg: "" }),
+                getGroupList: async () => {
+                    groupChannel.emit("Group/onGroupListInited", true);
+                    return { result: 0, errMsg: "" };
+                },
                 getGroupDetailInfo: async (groupCode) => {
                     if (groupCode === GROUP && detailReady) {
                         const info = {

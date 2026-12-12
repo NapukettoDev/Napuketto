@@ -23,6 +23,8 @@
 
 ## 群请求、好友与元素身份
 
+- **群列表**：`GroupApi.getGroupList(force)` 兼容只触发刷新并返回空数组的旧契约。`getGroupListSnapshot()` 复用群缓存的快照查询逻辑，先监听全量或空列表事件，再触发原生刷新；共享同一实例上的并发查询。无注入通道时注册临时群事件桥，结束即释放。5 秒内未收到成功回执和完整快照时抛出 `TIMEOUT`。
+
 - **待审批群请求**：引用由 `seq`、`groupCode`、`kind` 与 `doubt` 组成，区分机器人收到的邀请、管理员待审的邀请入群和主动申请。同一账号的请求事件、查询和审批保留队列来源；兼容按 `seq` 查找的调用方对多重匹配报错。审批只提交同意或拒绝，并传播原生调用失败。
 - **群踢人**：`src/apis/group/group.ts` 组装 `kickFlag=0`，同时传 `kickList` 和 `kickListUids`，`refuseForever=false/true` 分别映射为 `optFlag=1/0`。
 - **群详情**：刷新时以原生调用回执检查失败，等待同一群号的 `onGroupDetailInfoChange` 获取详情。先注册等待，覆盖原生回执之前到达的回调。

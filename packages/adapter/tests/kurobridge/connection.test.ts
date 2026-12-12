@@ -15,7 +15,7 @@ import type {
     ServerEventMessage,
 } from "../../src/kurobridge/connection.js";
 import { KurobridgeConnection } from "../../src/kurobridge/connection.js";
-import { type HelloAckOkBody, WS_SUBPROTOCOL } from "../../src/kurobridge/schema.js";
+import { encodeFrame, type HelloAckOkBody, WS_SUBPROTOCOL } from "../../src/kurobridge/schema.js";
 import { type FakeKurobridgeServer, startFakeKurobridgeServer, waitFor } from "./test-support.js";
 
 /** 测试快参数（重连/心跳/握手超时全部加速）。 */
@@ -209,6 +209,55 @@ describe("KurobridgeConnection 心跳与出站", () => {
         expect(chat?.header.id).toBeUndefined(); // 事件帧无 id
         expect(chat?.body).toEqual({ channel: "808", sender: "小明", content: "你好" });
         conn.stop();
+    });
+
+    it("出站按 UTF-8 字节与既有积压限流，超限断开，重新握手后恢复", async () => {
+        const s = await server();
+        s.frames.length = 0;
+        autoAck(s, []);
+        const warnings: unknown[] = [];
+        const { conn, established, ended } = makeConnection(`ws://127.0.0.1:${s.port}`, {
+            pingIntervalMs: 0,
+            logger: {
+                debug: vi.fn(),
+                info: vi.fn(),
+                warn: (obj) => warnings.push(obj),
+                error: vi.fn(),
+            },
+        });
+        const message = { type: "chat", body: { content: "你好" } };
+        const frameBytes = Buffer.byteLength(encodeFrame(message)) + 14;
+        const limit = 32 * 1024 * 1024;
+        const buffered = vi.spyOn(globalThis.WebSocket.prototype, "bufferedAmount", "get");
+        try {
+            conn.start();
+            await s.nextConnection();
+            await waitFor(() => established[0]);
+            buffered.mockReturnValue(limit - frameBytes);
+            expect(conn.send(message)).toBe(true);
+            await waitFor(() => s.frames.find((f) => f.header.type === "chat"));
+            buffered.mockReturnValue(limit - frameBytes + 1);
+            expect(conn.send(message)).toBe(false);
+            expect(conn.isEstablished()).toBe(false);
+            expect(conn.send(message)).toBe(false);
+            expect(warnings).toContainEqual({
+                category: "backpressure",
+                bufferedBytes: limit - frameBytes + 1,
+                frameBytes,
+                limit,
+            });
+            buffered.mockReturnValue(0);
+            await s.nextConnection();
+            await waitFor(() => established[1]);
+            expect(conn.isEstablished()).toBe(true);
+            expect(conn.send(message)).toBe(true);
+            await waitFor(() => s.frames.filter((f) => f.header.type === "chat")[1]);
+            expect(s.frames.filter((f) => f.header.type === "chat")).toHaveLength(2);
+            expect(ended).toEqual([]);
+        } finally {
+            buffered.mockRestore();
+            conn.stop();
+        }
     });
 
     it("pong 透传 onFrame（消费方忽略）；未知请求帧回 <type>_result 失败回执，未知事件帧忽略", async () => {

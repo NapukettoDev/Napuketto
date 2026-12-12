@@ -2,12 +2,15 @@
  * 默认动作（无子命令）用例：-q 单账号 / 多 -q supervisor / 无 -q 读配置拉起全部账号。
  * 这里只做编排，不 import commander；参数解析、帮助文案与退出码收敛在 cli/program.ts。
  */
+import process from "node:process";
 import { configError } from "@napuketto/kernel";
-import { parseCliQq } from "../config/schema.js";
+import { validateProtocolSections } from "../config/protocol-validate.js";
+import { configuredAccount, parseCliQq } from "../config/schema.js";
 import { loadCliConfigWithSource } from "../config/store.js";
-import { logger } from "../logger.js";
+import { configureCliLogger, logger } from "../logger.js";
 import { runSingleAccount } from "../runtime/process/boot.js";
 import { runSupervisor } from "../runtime/process/supervisor.js";
+import { SUPERVISOR_CHILD_ENV } from "../runtime/state/index.js";
 
 export interface StartOptions {
     noInteractive?: boolean;
@@ -17,40 +20,14 @@ export interface StartOptions {
     stubDir?: string;
 }
 
-/** 单账号启动分支（-q 单值；构造 bootOptions 后走 runSingleAccount）。 */
-async function runSingleAccountBranch(opts: StartOptions, qqs: string[]): Promise<void> {
-    const [only] = qqs;
-    if (only === undefined) {
-        return;
-    }
-    await runSingleAccount({
-        qq: only,
-        ...(opts.noInteractive === undefined ? {} : { noInteractive: opts.noInteractive }),
-        ...(opts.dataDir === undefined ? {} : { dataDir: opts.dataDir }),
-        ...(opts.qqPath === undefined ? {} : { qqPath: opts.qqPath }),
-        ...(opts.stubDir === undefined ? {} : { stubDir: opts.stubDir }),
-    });
-}
-
-/** 无 -q 时：读全局配置 accounts（账号必填），supervisor 拉起全部启用账号；缺账号直接报错提示编辑模板。
- * 配置加载内联优先（NAPUKETTO_CONFIG_JSON > 文件）；校验失败 ConfigError → exit 78。 */
-async function autoStart(opts: StartOptions): Promise<void> {
-    const { config } = await loadCliConfigWithSource({
-        ...(opts.dataDir === undefined ? {} : { dataDir: opts.dataDir }),
-        // 日志经回调注入：store 不反向 import logger（config <-> logger 解耦）
-        onInfo: (obj, msg) => logger.info(obj, msg),
-    });
-    if (config.accounts.length === 0) {
-        // parseCliConfig 已强制至少一个，此处防御（退出码 78 配置未就绪契约）
-        throw configError("主配置没有账号，请编辑 napuketto.toml 填写 [[accounts]] 段");
-    }
-    await runSupervisor({
-        ...(opts.noInteractive === undefined ? {} : { noInteractive: opts.noInteractive }),
-        ...(opts.dataDir === undefined ? {} : { dataDir: opts.dataDir }),
-        ...(opts.stubDir === undefined ? {} : { stubDir: opts.stubDir }),
-        ...(opts.qqPath === undefined ? {} : { qqPath: opts.qqPath }),
-    });
-}
+const BANNER = [
+    "    _   __                  __        __  __",
+    "   / | / /___ _____  __  __/ /_____  / /_/ /_____",
+    "  /  |/ / __ `/ __ \\/ / / / //_/ _ \\/ __/ __/ __ \\",
+    " / /|  / /_/ / /_/ / /_/ / ,< /  __/ /_/ /_/ /_/ /",
+    "/_/ |_/\\__,_/ .___/\\__,_/_/|_|\\___/\\__/\\__/\\____/",
+    "           /_/",
+].join("\n");
 
 /**
  * -q 列表入口校验：格式/占位值复用主配置规则，重复值直接报错。
@@ -71,28 +48,25 @@ function parseQqList(qqs: string[]): string[] {
 /** 主命令分发：无 -q 读配置 supervisor 拉起 / 单 -q 单账号 / 多 -q supervisor。 */
 export async function dispatchMainAction(opts: StartOptions): Promise<void> {
     const qqs = parseQqList(opts.qq ?? []);
-    if (qqs.length === 0) {
-        await autoStart(opts);
+    const loaded = await loadCliConfigWithSource(opts);
+    await validateProtocolSections(loaded.config);
+    const log = configureCliLogger(loaded.config.log, opts.dataDir);
+    if (process.stdout.isTTY === true && log.banner) {
+        process.stdout.write(`${BANNER}\n`);
+    }
+    const origin = process.env["NAPUKETTO_CONFIG_ORIGIN"];
+    if (process.env[SUPERVISOR_CHILD_ENV] === "1" && origin && loaded.source === "inline") {
+        loaded.path = origin;
+        loaded.source = "file";
+    } else if (loaded.source === "inline") {
+        logger.info("配置来源: inline（NAPUKETTO_CONFIG_JSON）");
+    }
+    const { qq: _qq, ...common } = opts;
+    const [only] = qqs;
+    if (only !== undefined && qqs.length === 1) {
+        configuredAccount(loaded.config, only);
+        await runSingleAccount({ ...common, qq: only, loaded });
         return;
     }
-    if (qqs.length === 1) {
-        await runSingleAccountBranch(opts, qqs);
-        return;
-    }
-    await runSupervisor({
-        qqs,
-        ...(opts.noInteractive === undefined ? {} : { noInteractive: opts.noInteractive }),
-        ...(opts.dataDir === undefined ? {} : { dataDir: opts.dataDir }),
-        ...(opts.stubDir === undefined ? {} : { stubDir: opts.stubDir }),
-        ...(opts.qqPath === undefined ? {} : { qqPath: opts.qqPath }),
-    });
-}
-
-/** supervisor 子命令用例（读主配置 accounts 批量拉起；-d / --qq-path 复用主命令 option）。 */
-export async function runSupervisorCommand(opts: {
-    noInteractive?: boolean;
-    dataDir?: string;
-    qqPath?: string;
-}): Promise<void> {
-    await runSupervisor(opts);
+    await runSupervisor(qqs.length ? { ...common, qqs } : common, loaded);
 }

@@ -121,21 +121,13 @@ cli 内部的读取分两档，调用方必须按场景选择：
 无参分支复用同一个决议，但保持只读（不落模板）。内联键只认规范前缀；历史拼写不再双读，
 来源日志固定输出 `NAPUKETTO_CONFIG_JSON`。
 
-Windows 收图补丁默认关闭。普通启动和独立或受管的 `-q` 共用生效配置来源，
-每次启动宿主从该文档读取全局 `nativeMediaPatch`。独立 `-q` 仍可在无配置文件时启动，
-也可从未填账号的文档读取此全局字段。旧配置显式设为 `true` 时保留兼容行为并给出启动提示。
-
-**不把该逻辑下沉到 kernel**：loader 引导进程编译期只依赖 zod、运行期通过
-`KernelLike` 动态 import kernel，且其策略是“坏配置回退、不阻塞引导”，与 cli 的
-strict/78 契约相反。两套读取是有意分层，不是重复实现。只有出现第三个消费者、
-loader 需要严格校验、或内联契约再次变化时，才评估在 kernel 提供纯函数原语
-（env 键、文本读取、JSON 对象解析），并由 loader 经 `KernelLike` 特性探测采用。
+启动入口一次性校验主配置、日志与协议段，单账号、supervisor 和宿主共用结果。显式 `-q` 只选择主配置内的账号，配置缺项时在定位 QQ 前返回 78。Windows 收图补丁默认关闭。托管子进程经环境接收序列化快照，文件来源另传原路径供相对媒体目录解析；内联来源不读写 TOML。显式重载验证完成后只影响后续启动。启动时先应用日志环境变量，再生成快照，未显式指定的文件级别跟随全局级别。默认启动和 supervisor 使用配置的退避延迟，显式多账号启动使用默认延迟。
 
 **`config validate` / `config apply` 的协议段校验**：主配置解析保持协议段为宽松对象，
 但这两条路径会懒加载 `@napuketto/adapter` 的四个协议 schema，对**非空**协议段做与
 loader 装配同口径的字段校验（空段 = 不启用，跳过）。`config apply` 必须在写盘前完成
 同一层校验，否则非法协议段会落进主配置、演化成「apply 通过但启动 exit 78」。
-普通启动与 supervisor 启动时不加载协议包，交互式 `reload` 校验时再加载。新增协议时要同步登记进
+启动和交互式 `reload` 使用同一校验器。新增协议时要同步登记进
 `config/protocol-validate.ts`。
 
 各账号的 OB11、Milky、Satori 可配置 `media.localMediaRoots`。模板缺省空数组，
@@ -267,18 +259,15 @@ supervisor 与 `restart` 派生进程使用。终端与信号由 CLI 原有处�
 - `runtime/state/index.ts` 汇出兼容接口。状态文件读写与路径边界在 `runtime/state/store.ts`，
   进程生命周期操作在 `runtime/state/control.ts`，PID 身份校验在 `runtime/state/identity.ts`，
   `runtime/state/status-view.ts` 组合磁盘状态与进程存活结果供 `status` 使用。
-- **runtime.json 写入权责**：supervisor 与受管 boot 共享同一账号状态文件，supervisor
-  拥有 `kind`/`restartCount`/启动时间与 boot pid，受管 boot 通过
-  `SUPERVISOR_CHILD_ENV`（supervisor spawn 时注入）识别托管模式，只以
-  `patchAccountRuntime` 合并补充 `selfHostPid`/`selfHostCmdline` 与生命周期状态；退出时
-  双方都走合并写，禁止整文件覆盖。`status` 聚合输出 `kind`、`selfHostPid` 与
-  `restartCount`，便于区分托管子进程与单账号 boot。
+- **runtime.json 写入权责**：托管时仅 supervisor 落盘。每个账号持有当前子进程、停止与退避定时器、重启意图和状态快照。
+  boot 经 Node IPC 上报宿主 PID 和命令行，父进程按当前子进程实例接受消息。退出、启动失败、退避和强制关停写入 exited，
+  未分配 PID 的启动失败用 0 表示，仅允许出现在已退出记录中。非托管 boot 自行写入，旧文件字段及指纹检查兼容。
 - **状态文件原子写**：`runtime.json` / `supervisor.json` 统一走「同目录唯一临时文件 +
   rename」（Windows 由 libuv 以 `MOVEFILE_REPLACE_EXISTING` 覆盖，不先删目标），
   并发 `status`/`stop` 不会读到截断 JSON。Windows 替换返回 `EPERM` 时短暂退避并
   有界重试，同一临时文件保留到替换成功或最终失败，最终失败后清理临时文件。
-- **supervisor 空闲退出**：追踪每条守护重启的定时器（`pendingRestarts`），`stopAll`
-  统一 `clearTimeout`；当 `children` 与 `pendingRestarts` 均空时结束常驻——
+- **supervisor 空闲退出**：按账号追踪守护重启定时器，`stopAll`
+  统一 `clearTimeout`；当没有子进程且没有待重启任务时结束常驻——
   `autoRestart=false` 全部退出收尾为 0，全部因 `78` 退出透传 `78`，其他异常收尾为 1。
 - **树杀安全**：`killProcessTree` 在 POSIX 先 SIGTERM，宽限后对仍存活目标（含进程组与
   `selfHostPid`）补 SIGKILL；Windows 监听 `taskkill` 的 `error` 事件。`ops` 在杀

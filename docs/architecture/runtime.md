@@ -193,3 +193,7 @@ stdin 接收 `action` / `control` / `ping`；pino console 关闭，文件日志�
   “假 ready”当成可用实例。
 - CLI 接管子进程 stdout/stderr 并过滤原生噪音；IPC 模式 stdout 专用于协议行。非 Node 宿主
   必须由 loader 解析出真正的 `node.exe`；协议装配失败在 CLI 模式视为引导失败。
+
+### 启动配置传递
+
+CLI 把已校验文档以 `NAPUKETTO_CONFIG_JSON` 传入受管进程与宿主。内部 `NAPUKETTO_CONFIG_ORIGIN` 只记录文件快照的绝对路径，不用于重读；原生内联来源按数据根展开相对媒体目录。快照不进入命令行、状态文件或日志。宿主在登录前固定文档，网络和 IPC 均以真实登录账号选段。

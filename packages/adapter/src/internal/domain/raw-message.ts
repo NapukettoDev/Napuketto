@@ -5,7 +5,7 @@
  * onRecvMsg 回调参数运行时实证为消息数组，但兼容单条对象传入——统一规范化
  * 为数组并过滤无效项后逐条回调。
  *
- * 启动前历史消息（issue #122）：登录 / 重连时 QQNT 会把离线与历史消息全量同步进
+ * 启动前历史消息：登录 / 重连时 QQNT 会把离线与历史消息全量同步进
  * 回调，直接上报会让下游误回复几天前甚至几周前的消息。订阅时取一次基准时刻
  * （`startupBaselineSec`），早于基准的视为历史积压丢弃。
  */
@@ -160,6 +160,8 @@ export function subscribeRawMessages(
         return offRecv;
     }
 
+    using subscriptions = new DisposableStack();
+    subscriptions.defer(offRecv);
     const offUpdate = channel.on("Msg/onMsgInfoListUpdate", (msgs) => {
         let skipped = 0;
         forEachRawMessage(msgs, (msg) => {
@@ -178,10 +180,9 @@ export function subscribeRawMessages(
         }
     });
 
-    return () => {
-        offRecv();
-        offUpdate();
-    };
+    subscriptions.defer(offUpdate);
+    const active = subscriptions.move();
+    return () => active.dispose();
 }
 
 /** 毫秒阈值：1e12 秒 ≈ 公元 33658 年，真实毫秒时间戳必然大于它。 */

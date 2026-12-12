@@ -10,7 +10,6 @@ import {
     IPC_VERSION,
     type IpcBootPhase,
     type IpcLoginPayload,
-    type IpcLogLevel,
     type IpcMessage,
     type IpcResultPayload,
     type IpcStatusPayload,
@@ -230,11 +229,6 @@ export function sendEvent(service: string, name: string, args: unknown[]): void 
     } else if (enabled && lastStatus?.phase === "sessioning" && !isShuttingDown()) {
         holdPendingEvent(message);
     }
-}
-
-/** 结构化日志转发（pino level）。 */
-export function sendLog(level: IpcLogLevel, message: string): void {
-    sendIpc({ v: IPC_VERSION, type: "log", payload: { level, message } });
 }
 
 /** 动作响应。 */

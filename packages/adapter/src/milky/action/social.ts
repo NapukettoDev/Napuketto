@@ -36,13 +36,11 @@ export function createSocialActions(api: MilkyApi): MilkyAction[] {
         defineMilkyAction({
             name: "get_group_list",
             schema: z.object({}).strict(),
-            // 实测校准（OB11 同款）：原生 getGroupList 返回值无数据，列表经
-            // onGroupListUpdate 事件进 GroupCache——缓存优先，为空触发刷新回填。
             handle: async (): Promise<GetGroupListOutput> => {
                 const groups =
                     api.groupCache !== undefined
                         ? await api.groupCache.listGroupsRefreshed()
-                        : await api.groupApi.getGroupList(true);
+                        : await api.groupApi.getGroupListSnapshot();
                 return { groups: groups.map(groupListToEntity) };
             },
         }),
@@ -212,7 +210,7 @@ async function pinnedGroupEntities(
     const groups =
         api.groupCache !== undefined
             ? await api.groupCache.listGroupsRefreshed()
-            : await api.groupApi.getGroupList(true);
+            : await api.groupApi.getGroupListSnapshot();
     const byCode = new Map(groups.map((g) => [g.groupCode, g]));
     return groupCodes.flatMap((code) => {
         const g = byCode.get(code);

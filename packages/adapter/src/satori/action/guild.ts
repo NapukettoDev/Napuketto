@@ -58,7 +58,7 @@ export function createGuildActions(deps: GuildActionDeps): SatoriActionHandler[]
             handle: async (): Promise<List<Guild>> => {
                 const groups =
                     deps.groupCache === undefined
-                        ? await deps.groupApi.getGroupList(true)
+                        ? await deps.groupApi.getGroupListSnapshot()
                         : await deps.groupCache.listGroupsRefreshed();
                 const data: Guild[] = groups.map((g) => toGuild(g.groupCode, g.groupName));
                 return { data };
