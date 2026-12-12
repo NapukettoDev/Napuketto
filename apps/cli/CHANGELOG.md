@@ -1,5 +1,24 @@
 # @napuketto/cli
 
+## 0.18.0
+
+### Minor Changes
+
+- 2e5f537: 单账号 `-q` 启动也需要包含账号的有效主配置；原先只提供补丁开关的配置需要补全 `accounts`。启动、网络和 IPC 使用同一份经过校验的配置快照，配置损坏或登录账号无法匹配时以 78 退出。统一校验监听端口，报告具体账号和字段路径。
+
+### Patch Changes
+
+- 2e5f537: 由 supervisor 统一写入受管账号状态，修正启动失败、退避和重启时出现的过期运行记录。
+- Updated dependencies [2e5f537]
+- Updated dependencies [2e5f537]
+- Updated dependencies [2e5f537]
+- Updated dependencies [2e5f537]
+- Updated dependencies [2e5f537]
+  - @napuketto/kernel@0.21.1
+  - @napuketto/adapter@0.29.1
+  - @napuketto/network@0.7.4
+  - @napuketto/loader@0.22.1
+
 ## 0.17.0
 
 ### Minor Changes

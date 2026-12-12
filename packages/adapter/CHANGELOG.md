@@ -1,5 +1,19 @@
 # @napuketto/adapter
 
+## 0.29.1
+
+### Patch Changes
+
+- 2e5f537: 冷查群信息时等待完整群列表或空快照，避免将原生请求回执误判为无群。未注入群缓存的 OneBot 11、Satori 和 Milky 调用方通过新增的 `GroupApi.getGroupListSnapshot()` 查询，原有 `getGroupList()` 触发刷新行为保持兼容。
+- 2e5f537: 按调用顺序执行协议启动、重载和停止，避免重载后意外恢复监听。启动或重建失败会回收已打开的传输和广播注册，允许在原实例上重试。
+- 2e5f537: 媒体清理失败保留已确认的消息结果并重试回收。分传输报告广播和 WebSocket 请求失败，OneBot 11 保留错误回执的 echo。KuroBridge 出站积压超限后断开重连。
+- 2e5f537: 单账号 `-q` 启动也需要包含账号的有效主配置；原先只提供补丁开关的配置需要补全 `accounts`。启动、网络和 IPC 使用同一份经过校验的配置快照，配置损坏或登录账号无法匹配时以 78 退出。统一校验监听端口，报告具体账号和字段路径。
+- 2e5f537: 发布 Loader 时直接使用校验过的归档。移除未使用的视频准备和宿主日志发送辅助函数，保留 IPC 日志帧兼容性。
+- Updated dependencies [2e5f537]
+- Updated dependencies [2e5f537]
+  - @napuketto/kernel@0.21.1
+  - @napuketto/network@0.7.4
+
 ## 0.29.0
 
 ### Minor Changes
