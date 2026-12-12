@@ -39,13 +39,7 @@ export interface SupervisorRuntime {
     cmdline?: string;
 }
 
-/**
- * supervisor 注入给受管子进程的托管标记 env。
- *
- * 托管模式下 supervisor 与 boot 共享同一份 runtime.json：supervisor 拥有
- * `kind`/`restartCount`/启动时间与 boot pid，受管 boot 只补充 `selfHost*`。
- * boot 读到该标记即走合并写入（`patchAccountRuntime`），不再整文件覆盖。
- */
+/** 托管 boot 通过 IPC 将宿主身份上报给唯一写入者 supervisor。 */
 export const SUPERVISOR_CHILD_ENV = "NAPUKETTO_SUPERVISOR_CHILD";
 
 /** runtime.json 文件名。 */
@@ -119,7 +113,7 @@ function replaceRuntimeFile(source: string, target: string): void {
  * rename 在同一文件系统内是原子的。Windows 下 libuv 的 rename 走
  * `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`，目标已存在时直接替换，因此**不能**
  * 先删目标再 rename（会留下「文件短暂不存在」的空窗）。临时文件名带 pid + UUID，
- * 避免 supervisor / boot 并发写同一目录时互相踩临时文件；写入或替换失败时清理
+ * 避免并发写入同一目录时互相覆盖临时文件；写入或替换失败时清理
  * 临时文件后原样抛出。
  */
 /** 状态文件权限（仅属主可读写，防止同机其他用户窥探或篡改运行时状态）。 */
@@ -146,51 +140,6 @@ export function writeAccountRuntime(dataRoot: string, state: AccountRuntime): vo
     writeJsonAtomic(runtimeStatePath(dataRoot, state.uin), state);
 }
 
-/** runtime.json 合并补丁（仅覆盖显式提供的字段）。 */
-export interface AccountRuntimePatch {
-    pid?: number;
-    selfHostPid?: number;
-    selfHostCmdline?: string;
-    cmdline?: string;
-    startedAt?: string;
-    kind?: AccountRuntime["kind"];
-    status?: AccountRuntime["status"];
-    exitCode?: number | null;
-    restartCount?: number;
-}
-
-/** 过滤 undefined 的补丁字段（exactOptionalPropertyTypes：不显式写 undefined）。 */
-function definedPatch(patch: AccountRuntimePatch): Partial<AccountRuntime> {
-    const entries = Object.entries(patch).filter(([, value]) => value !== undefined);
-    return Object.fromEntries(entries) as Partial<AccountRuntime>;
-}
-
-/**
- * 合并写入账号运行时状态（托管模式专用：supervisor 与受管 boot 共享 runtime.json）。
- *
- * 以磁盘现有合法状态为底应用 patch；现有文件缺失/损坏时用 fallback 完整状态兜底。
- * `status` 切回 running 时丢弃上一次的 exitCode（新生命周期），避免 status 显示
- * 「运行中 + 旧退出码」。
- */
-export function patchAccountRuntime(
-    dataRoot: string,
-    uin: string,
-    patch: AccountRuntimePatch,
-    fallback: AccountRuntime,
-): void {
-    const base = readAccountRuntime(dataRoot, uin) ?? fallback;
-    const next: AccountRuntime = { ...base, ...definedPatch(patch), uin };
-    if (next.status === "running") {
-        delete next.exitCode;
-    } else {
-        const exitCode = patch.exitCode === undefined ? base.exitCode : patch.exitCode;
-        if (exitCode !== undefined) {
-            next.exitCode = exitCode;
-        }
-    }
-    writeJsonAtomic(runtimeStatePath(dataRoot, uin), next);
-}
-
 /** 账号运行形态判定。 */
 function isAccountRuntimeKind(val: unknown): val is AccountRuntime["kind"] {
     return val === "supervisor-child" || val === "single-boot";
@@ -206,7 +155,7 @@ function isAccountRuntime(val: unknown): val is AccountRuntime {
     return (
         isRecord(val) &&
         hasStringProp(val, "uin") &&
-        isValidPid(val["pid"]) &&
+        (isValidPid(val["pid"]) || (val["status"] === "exited" && val["pid"] === 0)) &&
         hasStringProp(val, "startedAt") &&
         isAccountRuntimeKind(val["kind"]) &&
         isAccountRuntimeStatus(val["status"]) &&

@@ -17,7 +17,7 @@ import { cmdDoctor } from "../commands/doctor.js";
 import { cmdLogs } from "../commands/logs.js";
 import { cmdRestart, cmdStatus, cmdStop } from "../commands/ops.js";
 import { cmdQqUpdate } from "../commands/qq-update.js";
-import { dispatchMainAction, runSupervisorCommand } from "../commands/start.js";
+import { dispatchMainAction } from "../commands/start.js";
 import { resolveCliLogConfig } from "../logger.js";
 import { handleActionError } from "./error.js";
 import { cliVersion } from "./version.js";
@@ -27,16 +27,6 @@ function collectQq(value: string, prev: string[]): string[] {
     prev.push(value);
     return prev;
 }
-
-/** 启动字符画（Napuketto 品牌标识，内嵌；art 含反引号/反斜杠，用数组逐行转义）。 */
-const BANNER = [
-    "    _   __                  __        __  __",
-    "   / | / /___ _____  __  __/ /_____  / /_/ /_____",
-    "  /  |/ / __ `/ __ \\/ / / / //_/ _ \\/ __/ __/ __ \\",
-    " / /|  / /_/ / /_/ / /_/ / ,< /  __/ /_/ /_/ /_/ /",
-    "/_/ |_/\\__,_/ .___/\\__,_/_/|_|\\___/\\__/\\__/\\____/",
-    "           /_/",
-].join("\n");
 
 /** 读主命令已解析的 data-dir（-d 定义在主命令，子命令经此共享）。 */
 function rootDataDir(program: Command): { dataDir?: string } {
@@ -157,7 +147,7 @@ function registerSupervisorCommand(program: Command): void {
                     qqPath?: string;
                     interactive: boolean;
                 }>();
-                await runSupervisorCommand({
+                await dispatchMainAction({
                     noInteractive: !interactive || !opts.interactive,
                     ...(dataDir === undefined ? {} : { dataDir }),
                     ...(qqPath === undefined ? {} : { qqPath }),
@@ -293,13 +283,8 @@ export function main(): void {
         if (["status", "doctor", "logs", "config", "edit", "token", "update"].includes(name)) {
             return;
         }
-        const cfg = resolveCliLogConfig(rootDataDir(program).dataDir);
-        if (
-            (actionCommand === program || name === "supervisor") &&
-            process.stdout.isTTY === true &&
-            cfg.banner
-        ) {
-            process.stdout.write(`${BANNER}\n`);
+        if (actionCommand !== program && name !== "supervisor") {
+            resolveCliLogConfig(rootDataDir(program).dataDir);
         }
     });
 

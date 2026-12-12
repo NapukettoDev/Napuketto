@@ -11,6 +11,8 @@ export type { SseClient, SseHandler } from "./sse.js";
 export { createSseResponse } from "./sse.js";
 export type {
     AuthorizeHook,
+    DispatchError,
+    DispatchReporter,
     HttpClientOptions,
     HttpRouteContext,
     HttpServerOptions,
@@ -20,6 +22,7 @@ export type {
     ServerOptions,
     TransportAdapter,
     WsClientOptions,
+    WsDispatchOptions,
     WsHeartbeatOptions,
     WsServerOptions,
     WsSocket,

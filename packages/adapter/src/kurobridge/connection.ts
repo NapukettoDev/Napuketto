@@ -260,6 +260,10 @@ const SERVER_FRAME_PARSERS = new Map<string, (json: unknown) => ServerEventMessa
     ],
 ]);
 
+const MAX_BUFFERED_BYTES = 32 * 1024 * 1024;
+// 基础头、最长扩展长度与客户端掩码。
+const MAX_FRAME_HEADER_BYTES = 14;
+
 /** kurobridge-ws 客户端连接（子协议 + hello + 应用层 ping + 感知 close code 的指数退避）。 */
 export class KurobridgeConnection {
     private readonly opts: KurobridgeConnectionOptions;
@@ -315,7 +319,20 @@ export class KurobridgeConnection {
             this.log.debug({ type: message.type }, "kurobridge: 未建立连接，丢弃出站帧");
             return false;
         }
-        ws.send(encodeFrame(message));
+        const text = encodeFrame(message);
+        const frameBytes = Buffer.byteLength(text) + MAX_FRAME_HEADER_BYTES;
+        const bufferedBytes = ws.bufferedAmount;
+        if (bufferedBytes + frameBytes > MAX_BUFFERED_BYTES) {
+            this.log.warn(
+                { category: "backpressure", bufferedBytes, frameBytes, limit: MAX_BUFFERED_BYTES },
+                "kurobridge: 出站积压超限，断开重连",
+            );
+            // 慢连接可能长时间无法完成关闭握手，不能等 close 事件再安排重连。
+            this.onClose(4001, "backpressure");
+            ws.close(4001, "backpressure");
+            return false;
+        }
+        ws.send(text);
         return true;
     }
 
@@ -338,15 +355,19 @@ export class KurobridgeConnection {
         }
         this.ws = ws;
         ws.addEventListener("open", () => {
+            if (this.ws !== ws) return;
             this.onOpen();
         });
         ws.addEventListener("message", (event) => {
+            if (this.ws !== ws) return;
             this.onText(messageText(event));
         });
         ws.addEventListener("close", (event) => {
+            if (this.ws !== ws) return;
             this.onClose(event.code, event.reason);
         });
         ws.addEventListener("error", (event) => {
+            if (this.ws !== ws) return;
             // close 总会跟随 error 到达（连接失败 / 中途断开），状态迁移统一在 onClose
             this.log.warn({ err: errorDetail(event) }, "kurobridge: 连接错误");
         });

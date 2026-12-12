@@ -1,11 +1,10 @@
 /**
  * 内联配置（`NAPUKETTO_CONFIG_JSON`）：KuroBridge 等嵌入式宿主生成 JSON 经 env 喂入（与 napuketto.toml
  * 同构），消除托管 toml 本体；优先级 NAPUKETTO_CONFIG_JSON > NAPUKETTO_CONFIG > 缺省模板生成，内联生效时不读写任何 toml。
- * Windows 单个 env 上限 32767 字符（约 32KB），嵌入式配置形状远小于该限（超限宿主退回文件形态）。
  */
 import process from "node:process";
-import { configError, errorMessage, isRecord } from "@napuketto/kernel";
-import { type CliConfig, parseCliConfig, parseNativeMediaPatch } from "./schema.js";
+import { configError, isRecord } from "@napuketto/kernel";
+import { type CliConfig, parseCliConfig } from "./schema.js";
 
 // 本模块不 import logger：logger.ts 反向依赖本模块判内联来源，反向 import 会成环。
 
@@ -23,11 +22,6 @@ export function readInlineConfigText(): string | undefined {
     return text === undefined || text.trim() === "" ? undefined : text;
 }
 
-/** 实际命中的内联配置 env 键名（未生效 → undefined）。来源日志据此标注来源键。 */
-export function inlineConfigEnvName(): string | undefined {
-    return readInlineConfigText() === undefined ? undefined : INLINE_CONFIG_ENV;
-}
-
 /** 内联是否生效（boot/装配链决定「不碰文件」的判定口径，与 readInlineConfigText 同源）。 */
 export function isInlineConfigActive(): boolean {
     return readInlineConfigText() !== undefined;
@@ -40,8 +34,7 @@ function asConfigObject(value: unknown): Record<string, unknown> | undefined {
 
 /**
  * 读内联配置文档（宽松口径：未设置 / 空串 / JSON 解析失败 / 非对象 → undefined）。
- * 供日志段等「坏配置不阻塞启动」的消费方使用；loader 引导进程另有自己的宽松读取
- * （编译期不静态依赖 kernel），两套有意不合并。
+ * 非启动命令的日志配置缺失时仍可输出诊断。
  */
 function readInlineConfigDoc(): Record<string, unknown> | undefined {
     const text = readInlineConfigText();
@@ -66,9 +59,8 @@ function parseJsonObject(text: string): Record<string, unknown> {
     let doc: unknown;
     try {
         doc = JSON.parse(text);
-    } catch (err) {
-        const detail = errorMessage(err);
-        throw configError(`内联配置 JSON 解析失败: ${detail}`, { cause: err });
+    } catch {
+        throw configError("内联配置 JSON 解析失败");
     }
     const object = asConfigObject(doc);
     if (object === undefined) {
@@ -81,11 +73,6 @@ function parseJsonObject(text: string): Record<string, unknown> {
  * 内联 JSON 文本 → 校验后的主配置。JSON 解析失败 / 非对象 / 字段校验失败
  * 均抛 ConfigError（宿主消费 exit 78，不重试）。
  */
-export function parseInlineConfig(text: string): CliConfig {
-    return parseCliConfig(parseJsonObject(text));
-}
-
-/** 从内联配置读取直启所需的全局补丁设置。 */
-export function parseInlineNativeMediaPatch(text: string): boolean {
-    return parseNativeMediaPatch(parseJsonObject(text));
+export function parseInlineConfig(text: string, env?: NodeJS.ProcessEnv): CliConfig {
+    return parseCliConfig(parseJsonObject(text), env);
 }

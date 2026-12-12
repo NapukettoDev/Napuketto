@@ -52,7 +52,12 @@ export class WsServer implements TransportAdapter {
     /** 广播给所有已连接客户端（序列化后发送）。 */
     send<T>(payload: T): void {
         if (!this.listener || this.closing) return;
-        sendWsText(this.listener.wss.clients, JSON.stringify(payload), this.opts.maxBufferedBytes);
+        sendWsText(
+            this.listener.wss.clients,
+            JSON.stringify(payload),
+            this.opts.maxBufferedBytes,
+            this.opts.onDispatchError,
+        );
     }
 
     open(): Promise<void> {
@@ -174,7 +179,7 @@ export class WsServer implements TransportAdapter {
 
         const onMessage = (raw: RawData): void => {
             if (this.closing) return;
-            dispatchWsRequest(socket, raw, this.opts.maxBufferedBytes, (req, respond) =>
+            dispatchWsRequest(socket, raw, this.opts, (req, respond) =>
                 this.onRequest?.(req, respond, socket),
             );
         };

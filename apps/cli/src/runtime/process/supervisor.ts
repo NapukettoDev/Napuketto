@@ -17,11 +17,13 @@ import { validateSandboxConfigPaths } from "../../config/sandbox.js";
 import {
     type CliAccountConfig,
     type CliConfig,
+    configuredAccount,
     DEFAULT_RESTART_DELAY_MS,
     parseCliQq,
 } from "../../config/schema.js";
 import {
-    loadCliConfigWithSource,
+    type LoadedCliConfig,
+    launchConfigEnv,
     readCliConfigFile,
     resolveCliConfigSource,
 } from "../../config/store.js";
@@ -35,18 +37,16 @@ import type { ConsoleController } from "../console/commands.js";
 import { QR_LINE_PREFIX, renderQrLine } from "../console/qr.js";
 import { CONSOLE_CHILD_ENV, shouldEnableConsole, TerminalConsole } from "../console/terminal.js";
 import {
-    type AccountRuntime,
     checkProcessIdentity,
     killProcessTree,
-    patchAccountRuntime,
     readAccountRuntime,
     SUPERVISOR_CHILD_ENV,
     selfArgvFingerprint,
-    writeAccountRuntime,
     writeSupervisorRuntime,
 } from "../state/index.js";
 import { readStatus, renderStatusPanel } from "../state/status-view.js";
 import { forwardLines } from "./lines.js";
+import { ManagedAccount } from "./managed-account.js";
 import { diffSupervisorAccounts } from "./supervisor-config.js";
 
 /** 退出轮询间隔（毫秒）。 */
@@ -82,7 +82,7 @@ export interface SupervisorOptions {
 /**
  * 解析账号列表（显式 -q 优先，否则主配置 accounts 过滤启用项）。
  * 显式 -q 在此再次校验格式并拒绝重复：重复 qq 会并发拉起同一账号，后一个
- * 子进程覆盖 ctx.children 的 Map 项，导致实例锁冲突与状态文件互相覆盖。
+ * 子进程覆盖前一个子进程的状态，导致实例锁冲突与状态文件互相覆盖。
  */
 function resolveAccounts(opts: SupervisorOptions, config: CliConfig): CliAccountConfig[] {
     if (opts.qqs !== undefined && opts.qqs.length > 0) {
@@ -93,7 +93,7 @@ function resolveAccounts(opts: SupervisorOptions, config: CliConfig): CliAccount
                 throw configError(`-q/--qq 重复指定账号: "${qq}"（每个账号只能出现一次）`);
             }
             seen.add(qq);
-            return { qq };
+            return configuredAccount(config, qq);
         });
     }
     return config.accounts.filter((acct) => acct.enabled !== false);
@@ -117,20 +117,10 @@ interface SupervisorCtx {
     stubDir?: string;
     /** QQ 安装路径覆盖（透传给子进程 --qq-path）。 */
     qqPath?: string;
-    children: Map<string, ChildProcess>;
     accounts: Map<string, CliAccountConfig>;
-    manuallyStopped: Set<string>;
-    requestedRestarts: Set<string>;
-    accountStops: Map<string, NodeJS.Timeout>;
+    /** 已移出配置的账号仍由 supervisor 跟踪至进程退出。 */
+    managed: Map<string, ManagedAccount>;
     terminal?: TerminalConsole;
-    /** 每账号守护重启计数（写 runtime.json 用）。 */
-    restartCounts: Map<string, number>;
-    /** 每账号连续可恢复失败计数（人工重启时清零）。 */
-    crashCounts: Map<string, number>;
-    /** 待执行的重启定时器（stopAll / 空闲收尾时统一 clearTimeout）。 */
-    pendingRestarts: Map<string, NodeJS.Timeout>;
-    /** 已退出且未重启的账号退出码（空闲收尾据此透传 78）。 */
-    exitedCodes: Map<string, number | null>;
     /** 子进程退出 / 重启定时器变化后的收尾检查（无子进程且无待重启 → 结束常驻）。 */
     onSettled: () => void;
     /** 是否已结束常驻（结束后的迟到事件一律忽略）。 */
@@ -189,195 +179,95 @@ function childArgs(ctx: SupervisorCtx, acct: CliAccountConfig): string[] {
     return args;
 }
 
-/** 托管子进程（boot）命令行参数指纹：树杀前 PID 复用校验用（不含可执行文件）。 */
-function childCmdline(ctx: SupervisorCtx, acct: CliAccountConfig): string {
-    return childArgs(ctx, acct).join(" ");
-}
-
-/** 账号进程退出落 runtime exited（status/stop 消费）。
- * 合并写入：保留受管 boot 已记录的 selfHostPid / selfHostCmdline，不整文件覆盖。 */
-function writeAccountExited(
-    ctx: SupervisorCtx,
-    acct: CliAccountConfig,
-    child: ChildProcess,
-    exitCode: number | null,
-    restartCount: number,
-): void {
-    const cmdline = childCmdline(ctx, acct);
-    const fallback: AccountRuntime = {
-        uin: acct.qq,
-        pid: child.pid ?? 0,
-        startedAt: new Date().toISOString(),
-        kind: "supervisor-child",
-        status: "exited",
-        exitCode,
-        restartCount,
-        cmdline,
-    };
-    patchAccountRuntime(
-        ctx.dataRoot,
-        acct.qq,
-        {
-            ...(child.pid !== undefined ? { pid: child.pid } : {}),
-            status: "exited",
-            exitCode,
-            restartCount,
-        },
-        fallback,
+function scheduleRestart(ctx: SupervisorCtx, state: ManagedAccount): void {
+    const delayMs = computeRestartDelayMs(ctx.restartDelayMs, ++state.failures);
+    state.restartCount++;
+    logger.warn(
+        { qq: state.uin, consecutiveFailures: state.failures, nextDelayMs: delayMs },
+        "账号启动遇到可恢复故障，退避后重启",
     );
-}
-
-/** 已确认可恢复的启动故障按指数退避。 */
-function scheduleRestart(
-    ctx: SupervisorCtx,
-    acct: CliAccountConfig,
-    code: number | null,
-    signal: NodeJS.Signals | null,
-    startedAtMs: number,
-    restartCount: number,
-): void {
-    const uptimeMs = Date.now() - startedAtMs;
-    const consecutiveFailures = (ctx.crashCounts.get(acct.qq) ?? 0) + 1;
-    ctx.crashCounts.set(acct.qq, consecutiveFailures);
-    const delayMs = computeRestartDelayMs(ctx.restartDelayMs, consecutiveFailures);
-    const fields = {
-        qq: acct.qq,
-        code,
-        signal: signal ?? "none",
-        uptimeMs,
-        consecutiveFailures,
-        nextDelayMs: delayMs,
-    };
-    logger.warn(fields, "账号启动遇到可恢复故障，退避后重启");
-    ctx.restartCounts.set(acct.qq, restartCount + 1);
-    const timer = setTimeout(() => {
-        ctx.pendingRestarts.delete(acct.qq);
-        const current = ctx.accounts.get(acct.qq);
-        if (current !== undefined) {
-            startAccount(ctx, current);
-        }
+    state.restartTimer = setTimeout(() => {
+        delete state.restartTimer;
+        const account = ctx.accounts.get(state.uin);
+        if (account) startAccount(ctx, account);
     }, delayMs);
-    // 追踪定时器：stopAll 必须清理（否则停止后仍会拉起子进程），空闲收尾也依赖
-    // 「无待重启」判定。
-    ctx.pendingRestarts.set(acct.qq, timer);
 }
 
-/** 只对有明确可恢复标记的退出安排守护重启。 */
 function handleAccountExit(
     ctx: SupervisorCtx,
-    acct: CliAccountConfig,
-    child: ChildProcess,
+    state: ManagedAccount,
     code: number | null,
     signal: NodeJS.Signals | null,
-    startedAtMs: number,
 ): void {
-    if (ctx.isFinished() || ctx.children.get(acct.qq) !== child) {
-        return;
-    }
-    releaseChild(ctx, acct.qq);
-    const restartCount = ctx.restartCounts.get(acct.qq) ?? 0;
-    logger.info({ qq: acct.qq, code, signal: signal ?? "none" }, "账号退出");
-    const replacement = ctx.accounts.get(acct.qq);
-    if (ctx.requestedRestarts.delete(acct.qq) && replacement !== undefined && !ctx.isStopping()) {
-        writeAccountExited(ctx, acct, child, code, restartCount);
-        startAccount(ctx, replacement);
-        return;
-    }
-    if (code === EXIT_CONFIG_INVALID) {
-        // 配置校验失败（退出码契约）：配置不修，重启无意义——
-        // 不进守护重启，落 runtime exited 供 status 消费。
-        logger.error({ qq: acct.qq, code }, "账号因配置校验失败退出（78），不自动重启");
-        writeAccountExited(ctx, acct, child, code, restartCount);
-        ctx.exitedCodes.set(acct.qq, code);
-        ctx.onSettled();
-        return;
-    }
-    if (
-        !ctx.isStopping() &&
-        ctx.autoRestart &&
-        code === EXIT_RECOVERABLE_HOST_FAILURE &&
-        replacement !== undefined &&
-        !ctx.manuallyStopped.has(acct.qq)
-    ) {
-        const failures = ctx.crashCounts.get(acct.qq) ?? 0;
-        if (failures < MAX_CONSECUTIVE_RESTARTS) {
-            scheduleRestart(ctx, acct, code, signal, startedAtMs, restartCount);
+    const qq = state.uin;
+    ctx.terminal?.forgetAccount(qq);
+    logger.info({ qq, code, signal: signal ?? "none" }, "账号退出");
+    const account = ctx.accounts.get(qq);
+    if (!account) {
+        ctx.managed.delete(qq);
+    } else if (!ctx.isStopping() && !state.manuallyStopped) {
+        if (state.restartRequested) {
+            state.restartRequested = false;
+            startAccount(ctx, account);
             return;
         }
-        logger.error({ qq: acct.qq, failures }, "账号已达到连续自动重启上限");
-    }
-    writeAccountExited(ctx, acct, child, code, restartCount);
-    if (replacement !== undefined) {
-        ctx.exitedCodes.set(acct.qq, code);
+        if (code === EXIT_CONFIG_INVALID) {
+            logger.error({ qq, code }, "账号因配置校验失败退出（78），不自动重启");
+        } else if (ctx.autoRestart && code === EXIT_RECOVERABLE_HOST_FAILURE) {
+            if (state.failures < MAX_CONSECUTIVE_RESTARTS) {
+                scheduleRestart(ctx, state);
+                return;
+            }
+            logger.error({ qq, failures: state.failures }, "账号已达到连续自动重启上限");
+        }
     }
     ctx.onSettled();
 }
 
-/** 启动一个账号子进程（exit 后按 autoRestart 守护重启）。 */
 function startAccount(ctx: SupervisorCtx, acct: CliAccountConfig): void {
-    if (
-        ctx.isStopping() ||
-        ctx.isFinished() ||
-        ctx.children.has(acct.qq) ||
-        ctx.manuallyStopped.has(acct.qq)
-    ) {
+    if (ctx.isStopping() || ctx.isFinished()) return;
+    const state = ctx.managed.get(acct.qq) ?? new ManagedAccount(ctx.dataRoot, acct.qq);
+    if (state.busy || state.manuallyStopped) return;
+    ctx.managed.set(acct.qq, state);
+    const args = childArgs(ctx, acct);
+    const cmdline = args.join(" ");
+    let child: ChildProcess;
+    try {
+        child = spawn(process.execPath, args, {
+            stdio: [ctx.terminal === undefined ? "inherit" : "ignore", "pipe", "pipe", "ipc"],
+            env: {
+                ...process.env,
+                NAPUKETTO_NO_BANNER: "1",
+                [SUPERVISOR_CHILD_ENV]: "1",
+                [CONSOLE_CHILD_ENV]: ctx.terminal === undefined ? "0" : "1",
+                ...ctx.childEnv,
+            },
+        });
+    } catch (err) {
+        state.spawnFailed(cmdline);
+        logger.error({ qq: acct.qq, err }, "账号启动失败");
+        queueMicrotask(ctx.onSettled);
         return;
     }
-    const restartCount = ctx.restartCounts.get(acct.qq) ?? 0;
-    // 新一轮生命周期：清掉上一次退出的记录（空闲收尾只看「当前」退出码）。
-    ctx.exitedCodes.delete(acct.qq);
-    // 引导细节：账号上线由子进程登录日志报告，此处降 debug
-    logger.debug({ qq: acct.qq, pid: process.pid, restartCount }, "启动账号");
-    const args = childArgs(ctx, acct);
-    // stdio 管道化：逐行前缀转发（多账号输出可辨别），
-    // 替代 inherit——结构化状态（runtime.json：pid/启动时间/重启计数）同步落盘。
-    // env：banner 由 supervisor 统一打（每树至多一次），子进程注入 NO_BANNER；
-    // 渲染决策（format/colorize）按本进程最终控制台形态传播（子进程 stdout 恒 pipe）；
-    // SUPERVISOR_CHILD_ENV 标记托管模式（受管 boot 只合并更新 runtime.json，不覆盖
-    // supervisor 写入的 kind/restartCount）。
-    const child = spawn(process.execPath, args, {
-        stdio: [ctx.terminal === undefined ? "inherit" : "ignore", "pipe", "pipe"],
-        env: {
-            ...process.env,
-            NAPUKETTO_NO_BANNER: "1",
-            [SUPERVISOR_CHILD_ENV]: "1",
-            [CONSOLE_CHILD_ENV]: ctx.terminal === undefined ? "0" : "1",
-            ...ctx.childEnv,
-        },
-    });
-    const startedAtMs = Date.now();
+    state.begin(child, cmdline);
     forwardPrefixed(child.stdout, acct.qq, ctx);
     forwardPrefixed(child.stderr, acct.qq, ctx);
-    ctx.children.set(acct.qq, child);
-    writeAccountRuntime(ctx.dataRoot, {
-        uin: acct.qq,
-        pid: child.pid ?? 0,
-        startedAt: new Date().toISOString(),
-        kind: "supervisor-child",
-        status: "running",
-        restartCount,
-        cmdline: childCmdline(ctx, acct),
-    });
     child.once(ctx.terminal === undefined ? "exit" : "close", (code, signal) => {
-        handleAccountExit(ctx, acct, child, code, signal, startedAtMs);
+        if (!ctx.isFinished() && state.exit(child, code, cmdline)) {
+            handleAccountExit(ctx, state, code, signal);
+        }
     });
     child.on("error", (err) => {
-        if (ctx.isFinished() || ctx.children.get(acct.qq) !== child) {
-            return;
+        if (ctx.isFinished() || state.child !== child) return;
+        logger.error({ qq: acct.qq, err }, "账号子进程错误");
+        if (child.pid === undefined && state.exit(child, 1, cmdline)) {
+            handleAccountExit(ctx, state, 1, null);
         }
-        const { message } = err;
-        logger.error({ qq: acct.qq, err }, `账号启动失败: ${message}`);
-        releaseChild(ctx, acct.qq);
-        ctx.exitedCodes.set(acct.qq, 1);
-        ctx.onSettled();
     });
 }
 
-function releaseChild(ctx: SupervisorCtx, uin: string): void {
-    ctx.children.delete(uin);
-    clearTimeout(ctx.accountStops.get(uin));
-    ctx.accountStops.delete(uin);
-    ctx.terminal?.forgetAccount(uin);
+function hasChildren(ctx: SupervisorCtx): boolean {
+    return Array.from(ctx.managed.values()).some((state) => state.child !== undefined);
 }
 
 /** 停止全部子进程，全部退出后父进程退出。
@@ -389,15 +279,12 @@ function releaseChild(ctx: SupervisorCtx, uin: string): void {
  */
 function stopAll(ctx: SupervisorCtx, finish: (code: number) => void): () => void {
     logger.info("收到退出信号，停止全部账号");
-    if (ctx.children.size > 0) {
+    if (hasChildren(ctx)) {
         writeStopSentinel(ctx.dataRoot, "all");
     }
     // 待重启定时器必须清理：停止后不能再拉起子进程（否则父进程退出前又 spawn 出孤儿）。
-    for (const timer of ctx.pendingRestarts.values()) {
-        clearTimeout(timer);
-    }
-    ctx.pendingRestarts.clear();
-    if (ctx.children.size === 0) {
+    for (const state of ctx.managed.values()) state.cancelRestart();
+    if (!hasChildren(ctx)) {
         finish(0);
         return () => undefined;
     }
@@ -409,7 +296,7 @@ function stopAll(ctx: SupervisorCtx, finish: (code: number) => void): () => void
     }, FORCE_EXIT_MS);
     forceTimer.unref?.();
     const wait = setInterval(() => {
-        if (ctx.children.size === 0) {
+        if (!hasChildren(ctx)) {
             finish(0);
         }
     }, EXIT_POLL_MS);
@@ -450,50 +337,49 @@ export function forceStopAccount(
 }
 
 function forceStopAll(ctx: SupervisorCtx, finish: (code: number) => void): void {
-    for (const [uin, child] of ctx.children) {
+    for (const [uin, state] of ctx.managed) {
+        const child = state.child;
+        if (!child) continue;
         forceStopAccount(ctx, uin, child);
+        state.exit(child, child.exitCode, state.runtime?.cmdline ?? "");
     }
     finish(0);
     process.exit(0);
 }
 
-function cancelRestart(ctx: SupervisorCtx, uin: string): void {
-    clearTimeout(ctx.pendingRestarts.get(uin));
-    ctx.pendingRestarts.delete(uin);
-    ctx.requestedRestarts.delete(uin);
-}
-
 function requestAccountStop(ctx: SupervisorCtx, uin: string): void {
-    const child = ctx.children.get(uin);
-    if (child === undefined || ctx.accountStops.has(uin)) {
-        return;
-    }
+    const state = ctx.managed.get(uin);
+    if (!state) return;
+    state.cancelRestart();
+    state.manuallyStopped = true;
+    const child = state.child;
+    if (!child || state.stopTimer) return;
     writeAccountStopSentinel(ctx.dataRoot, uin);
-    const timer = setTimeout(() => forceStopAccount(ctx, uin, child), FORCE_EXIT_MS);
-    timer.unref();
-    ctx.accountStops.set(uin, timer);
+    state.stopTimer = setTimeout(() => {
+        if (state.child === child) forceStopAccount(ctx, uin, child);
+    }, FORCE_EXIT_MS);
+    state.stopTimer.unref();
 }
 
 function startFromConsole(ctx: SupervisorCtx, acct: CliAccountConfig): string {
     const { qq } = acct;
-    if (ctx.children.has(qq) && !ctx.accountStops.has(qq)) {
-        return `QQ ${qq} 已在运行。`;
+    const state = ctx.managed.get(qq);
+    if (state?.child && !state.stopTimer) return `QQ ${qq} 已在运行。`;
+    if (state) {
+        state.cancelRestart();
+        state.manuallyStopped = false;
+        state.failures = 0;
     }
-    cancelRestart(ctx, qq);
-    ctx.manuallyStopped.delete(qq);
-    ctx.crashCounts.delete(qq);
-    if (ctx.children.has(qq)) {
-        ctx.requestedRestarts.add(qq);
-    } else {
-        startAccount(ctx, acct);
-    }
+    if (state?.child) state.restartRequested = true;
+    else startAccount(ctx, acct);
     return `正在启动 QQ ${qq}。`;
 }
 
 function restartFromConsole(ctx: SupervisorCtx, targets: readonly CliAccountConfig[]): string {
     for (const acct of targets) {
         requestAccountStop(ctx, acct.qq);
-        ctx.restartCounts.delete(acct.qq);
+        const state = ctx.managed.get(acct.qq);
+        if (state) state.restartCount = 0;
         startFromConsole(ctx, acct);
     }
     return targets.length === 0
@@ -506,7 +392,7 @@ async function reloadFromConsole(ctx: SupervisorCtx, opts: SupervisorOptions): P
     if (source.source === "inline") {
         return "当前生效配置来自 NAPUKETTO_CONFIG_JSON，无法重载文件。";
     }
-    const config = await readCliConfigFile(source.path, source.dataRoot);
+    const config = await readCliConfigFile(source.path, source.dataRoot, process.env);
     validateSandboxConfigPaths(config, source.dataRoot);
     await validateProtocolSections(config);
     if (ctx.isStopping() || ctx.isFinished()) {
@@ -516,16 +402,11 @@ async function reloadFromConsole(ctx: SupervisorCtx, opts: SupervisorOptions): P
     const { added, removed } = diffSupervisorAccounts(ctx.accounts, accounts);
     for (const uin of removed) {
         requestAccountStop(ctx, uin);
-        cancelRestart(ctx, uin);
-        ctx.accounts.delete(uin);
-        ctx.manuallyStopped.delete(uin);
-        ctx.crashCounts.delete(uin);
-        ctx.restartCounts.delete(uin);
-        ctx.exitedCodes.delete(uin);
+        if (!ctx.managed.get(uin)?.child) ctx.managed.delete(uin);
     }
     ctx.autoRestart = config.autoRestart;
     ctx.restartDelayMs = resolveRestartDelay(opts, config);
-    ctx.childEnv = supervisorChildEnv(opts);
+    ctx.childEnv = supervisorChildEnv({ config, source: "file", path: source.path });
     const next = new Map(accounts.map((acct) => [acct.qq, acct]));
     ctx.accounts = next;
     writeSupervisorState(ctx);
@@ -545,8 +426,8 @@ function writeSupervisorState(ctx: SupervisorCtx): void {
     });
 }
 
-function supervisorChildEnv(opts: SupervisorOptions): Record<string, string> {
-    return effectiveConsoleEnv(resolveCliLogConfig(opts.dataDir));
+function supervisorChildEnv(loaded: LoadedCliConfig): Record<string, string> {
+    return { ...effectiveConsoleEnv(resolveCliLogConfig()), ...launchConfigEnv(loaded) };
 }
 
 function supervisorController(
@@ -567,8 +448,6 @@ function supervisorController(
         },
         stop: (uin) => {
             requestAccountStop(ctx, uin);
-            cancelRestart(ctx, uin);
-            ctx.manuallyStopped.add(uin);
             return `已请求停止 QQ ${uin}，并取消守护重启。`;
         },
         restart: (uin) =>
@@ -589,14 +468,12 @@ function supervisorController(
 }
 
 /** 运行 supervisor（多账号编排）。 */
-export async function runSupervisor(opts: SupervisorOptions = {}): Promise<void> {
+export async function runSupervisor(
+    opts: SupervisorOptions,
+    loaded: LoadedCliConfig,
+): Promise<void> {
     const dataRoot = resolveDataRoot(opts.dataDir);
-    // 内联优先（NAPUKETTO_CONFIG_JSON > 文件）；校验失败 ConfigError → exit 78
-    const { config } = await loadCliConfigWithSource({
-        ...(opts.dataDir !== undefined ? { dataDir: opts.dataDir } : {}),
-        // 日志经回调注入：store 不反向 import logger（config <-> logger 解耦）
-        onInfo: (obj, msg) => logger.info(obj, msg),
-    });
+    const { config } = loaded;
     const accounts = resolveAccounts(opts, config);
     const interactive = shouldEnableConsole(opts.noInteractive, opts.dataDir);
     if (accounts.length === 0 && !interactive) {
@@ -605,11 +482,7 @@ export async function runSupervisor(opts: SupervisorOptions = {}): Promise<void>
     }
     const restartDelayMs = resolveRestartDelay(opts, config);
     const [, entry = ""] = process.argv;
-    const children = new Map<string, ChildProcess>();
-    const restartCounts = new Map<string, number>();
-    const crashCounts = new Map<string, number>();
-    const pendingRestarts = new Map<string, NodeJS.Timeout>();
-    const exitedCodes = new Map<string, number | null>();
+    const managed = new Map<string, ManagedAccount>();
     let stopping = false;
     let finished = false;
     let disposeStop: (() => void) | undefined;
@@ -630,13 +503,10 @@ export async function runSupervisor(opts: SupervisorOptions = {}): Promise<void>
         ctx.terminal?.close();
         disposeStop?.();
         cancelSentinel?.();
-        for (const timer of ctx.accountStops.values()) {
-            clearTimeout(timer);
+        for (const state of managed.values()) {
+            clearTimeout(state.stopTimer);
+            state.cancelRestart();
         }
-        for (const timer of pendingRestarts.values()) {
-            clearTimeout(timer);
-        }
-        pendingRestarts.clear();
         for (const { signal, listener } of signalHandlers) {
             process.off(signal, listener);
         }
@@ -650,10 +520,10 @@ export async function runSupervisor(opts: SupervisorOptions = {}): Promise<void>
      * 早已没有任何账号在跑。
      */
     const maybeFinish = (): void => {
-        if (stopping || finished || children.size > 0 || pendingRestarts.size > 0) {
+        if (stopping || finished || Array.from(managed.values()).some((state) => state.busy)) {
             return;
         }
-        const codes = [...exitedCodes.values()];
+        const codes = Array.from(managed.values(), (state) => state.runtime?.exitCode);
         const allConfigInvalid =
             codes.length > 0 && codes.every((code) => code === EXIT_CONFIG_INVALID);
         if (allConfigInvalid) {
@@ -676,18 +546,11 @@ export async function runSupervisor(opts: SupervisorOptions = {}): Promise<void>
         autoRestart: config.autoRestart,
         ...(opts.stubDir !== undefined ? { stubDir: opts.stubDir } : {}),
         ...(opts.qqPath !== undefined ? { qqPath: opts.qqPath } : {}),
-        children,
+        managed,
         accounts: new Map(accounts.map((acct) => [acct.qq, acct])),
-        manuallyStopped: new Set(),
-        requestedRestarts: new Set(),
-        accountStops: new Map(),
-        restartCounts,
-        crashCounts,
-        pendingRestarts,
-        exitedCodes,
         onSettled: maybeFinish,
         isFinished: () => finished,
-        childEnv: supervisorChildEnv(opts),
+        childEnv: supervisorChildEnv(loaded),
         prefixEnabled: effectiveConsoleFormat(logCfg) === "pretty",
         isStopping: () => stopping,
     };

@@ -12,6 +12,13 @@ if (process.env["NAPUKETTO_SUPERVISOR_CHILD"] === "1") {
     if (account === undefined || dataRoot === undefined) {
         throw new Error("Missing fixture account or data root");
     }
+    if (process.env["TEST_HOST_IDENTITY"] === "1") {
+        process.send?.({
+            type: "host",
+            selfHostPid: process.pid,
+            selfHostCmdline: `fixture-${process.pid}`,
+        });
+    }
     process.stdout.write(`[12:00:00] INFO (fixture/${process.pid}): ready-${account}\n`);
     process.stdout.write(
         `NAPUTO_QR ${JSON.stringify({ qrcodeUrl: `https://example.invalid/qr/${account}` })}\n`,
@@ -43,6 +50,8 @@ if (process.env["NAPUKETTO_SUPERVISOR_CHILD"] === "1") {
         });
     }
 } else {
+    if (process.env["TEST_MISSING_EXECUTABLE"] === "1")
+        process.execPath = join(process.cwd(), "nonexistent-node.exe");
     if (process.stdin.isTTY !== true && process.env["TEST_CONSOLE_PIPE_INPUT"] !== "1") {
         Object.defineProperties(process.stdin, {
             isTTY: { value: true },

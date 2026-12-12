@@ -14,6 +14,7 @@
 
 import type {
     AuthorizeHook,
+    DispatchReporter,
     EventBroadcaster,
     HttpRouteContext,
     Respond,
@@ -23,6 +24,8 @@ import type {
 import { createSseResponse, HttpClient, HttpServer, sendWsText } from "@napuketto/network";
 import type { ActionRegistry } from "../framework/index.js";
 import { BEARER_PREFIX, createTokenAuthorize } from "../framework/index.js";
+import { dispatchLog } from "../internal/infra/dispatch-log.js";
+import { closeTransports, registerTransports } from "../internal/infra/transport-lifecycle.js";
 import type { MilkyAction } from "./action/index.js";
 import type { MilkyConfig } from "./config.js";
 
@@ -53,6 +56,12 @@ export interface MilkyTransportSet {
  * WS 入帧忽略（规范：/event 为纯事件推送通道）。
  */
 class MilkyEventHub implements TransportAdapter {
+    private readonly report: DispatchReporter;
+
+    constructor(report: DispatchReporter) {
+        this.report = report;
+    }
+
     private readonly sseClients = new Set<SseClientHandle>();
     private readonly sockets = new Set<WsSocket>();
 
@@ -113,7 +122,7 @@ class MilkyEventHub implements TransportAdapter {
         for (const client of this.sseClients) {
             client.send(json, "milky_event");
         }
-        sendWsText(this.sockets, json);
+        sendWsText(this.sockets, json, undefined, this.report);
     }
 
     open(): void {
@@ -148,7 +157,7 @@ export function assembleMilkyTransports(opts: {
     logger?: MilkyLoggerLike;
 }): MilkyTransportSet {
     const { config, broadcaster, registry, logger } = opts;
-    const hub = new MilkyEventHub();
+    const hub = new MilkyEventHub(dispatchLog(logger, "milky.wsServer", 0));
     const token = config.token;
     const authorize = createTokenAuthorize(token, {
         allowQueryToken: true,
@@ -187,9 +196,7 @@ export function assembleMilkyTransports(opts: {
     );
     adapters.push(...webhooks);
 
-    for (const adapter of adapters) {
-        broadcaster.register(adapter);
-    }
+    registerTransports(broadcaster, adapters, logger, "milky");
     let closing: Promise<void> | undefined;
     return {
         adapters,
@@ -199,11 +206,13 @@ export function assembleMilkyTransports(opts: {
                     broadcaster.unregister(adapter);
                 }
                 try {
-                    await Promise.all([hub.close(), ...webhooks.map((client) => client.close())]);
+                    await closeTransports([hub, ...webhooks]);
                 } finally {
                     await server.close();
                 }
-            })();
+            })().finally(() => {
+                closing = undefined;
+            });
             return closing;
         },
     };

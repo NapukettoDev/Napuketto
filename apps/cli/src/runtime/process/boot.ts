@@ -19,7 +19,7 @@ import {
     watchStopSentinel,
     writeAccountStopSentinel,
 } from "@napuketto/loader";
-import { readLaunchMediaPatch, resolveCliConfigSource } from "../../config/store.js";
+import { type LoadedCliConfig, launchConfigEnv } from "../../config/store.js";
 import { effectiveConsoleEnv, logger, resolveCliLogConfig } from "../../logger.js";
 import { QR_LINE_PREFIX, renderQrLine } from "../console/qr.js";
 import { CONSOLE_CHILD_ENV, shouldEnableConsole, TerminalConsole } from "../console/terminal.js";
@@ -30,18 +30,18 @@ import {
     qqArtifactSource,
 } from "../diagnostics/qq-artifact.js";
 import {
-    type AccountRuntime,
     accountDir,
     killProcessTree,
-    patchAccountRuntime,
     SUPERVISOR_CHILD_ENV,
     selfArgvFingerprint,
     writeAccountRuntime,
 } from "../state/index.js";
 import { readStatus, renderStatusPanel } from "../state/status-view.js";
 import { forwardLines } from "./lines.js";
+import type { HostIdentity } from "./managed-account.js";
 
 export interface BootOptions {
+    loaded: LoadedCliConfig;
     noInteractive?: boolean;
     /** QQ 号（数据目录账号隔离，ADR-016）。 */
     qq?: string;
@@ -191,17 +191,13 @@ interface SelfHostLaunchContext {
 }
 
 /** launchSelfHost 调用参数构造（唯一启动路径：自建宿主）。
- * configPath：全局配置文件（项目根 napuketto.toml），注入 NAPUKETTO_CONFIG 供装配链读取；
- *   内联配置生效（NAPUKETTO_CONFIG_JSON）时不解析、不注入——子进程经 env 继承
- *   内联文本，装配链按同一优先级读取；避免项目根探测出无关路径注入孙进程。
  * extraEnv：传播有效控制台渲染决策（子进程 stdout 恒 pipe，TTY 判定失真）+
  *   数据根（NAPUKETTO_DATA_ROOT，self-host 停止哨兵目录）。
  * cwd：子进程 cwd 指向数据根——QQ 原生层 fallback 落盘（guild1.db 等）落在专门
  *   的数据目录，不污染项目根。 */
-async function buildLaunchOptions(ctx: SelfHostLaunchContext): Promise<LaunchOptions> {
+function buildLaunchOptions(ctx: SelfHostLaunchContext): LaunchOptions {
     const { opts, qq, cfgDir, dataRoot, entries, stubDir } = ctx;
-    const config = resolveCliConfigSource({ dataDir: dataRoot });
-    const nativeMediaPatch = await readLaunchMediaPatch(config);
+    const { nativeMediaPatch } = opts.loaded.config;
     if (process.platform === "win32" && nativeMediaPatch) {
         logger.warn("已显式启用旧版入站图片兼容补丁。补丁依赖 QQ 版本，并修改进程内存。");
     }
@@ -212,11 +208,11 @@ async function buildLaunchOptions(ctx: SelfHostLaunchContext): Promise<LaunchOpt
         networkEntry: entries.networkEntry,
         cfgDir,
         cwd: dataRoot,
-        ...(config.source === "file" ? { configPath: config.path } : {}),
         nativeMediaPatch,
         selfHost: true,
         stdio: [ctx.ignoreStdin ? "ignore" : "inherit", "pipe", "pipe"],
         extraEnv: {
+            ...launchConfigEnv(opts.loaded),
             ...effectiveConsoleEnv(resolveCliLogConfig(opts.dataDir)),
             NAPUKETTO_DATA_ROOT: dataRoot,
         },
@@ -237,7 +233,7 @@ async function startSelfHost(
     const entries = await resolvePackageEntries();
     const stubDir = resolveStubDir(opts);
     logBootInfo(qq, cfgDir, dataRoot);
-    const launchOptions = await buildLaunchOptions({
+    const launchOptions = buildLaunchOptions({
         opts,
         qq,
         cfgDir,
@@ -299,11 +295,6 @@ function isSupervisedChild(): boolean {
 
 /**
  * 单账号运行时状态落盘（napuketto status/stop 消费；pid 记 boot 进程——树杀连带 self-host 孙进程）。
- *
- * 托管模式（supervisor 拉起）下 runtime.json 的所有权在 supervisor：`kind`、
- * `restartCount`、启动时间与 boot pid 由它写入，本函数只合并补充 selfHostPid /
- * selfHostCmdline / 生命周期状态。否则受管 boot 一启动就把 supervisor 写的
- * `supervisor-child` 覆写成 `single-boot` 并丢掉 restartCount（退出时再互相覆盖）。
  */
 function recordRuntimeState(
     dataRoot: string,
@@ -316,26 +307,17 @@ function recordRuntimeState(
     const selfHostPid = child.pid;
     const selfHostCmdline = childCmdline(child);
     const cmdline = selfArgvFingerprint();
-    const common = {
-        pid: process.pid,
-        ...(selfHostPid !== undefined ? { selfHostPid } : {}),
-        ...(selfHostCmdline !== undefined ? { selfHostCmdline } : {}),
-        status,
-        ...(exitCode !== undefined ? { exitCode } : {}),
-    };
     if (isSupervisedChild()) {
-        const fallback: AccountRuntime = {
-            uin: account,
-            pid: process.pid,
-            startedAt,
-            kind: "supervisor-child",
-            status,
-            restartCount: 0,
-            ...(selfHostPid !== undefined ? { selfHostPid } : {}),
-            ...(selfHostCmdline !== undefined ? { selfHostCmdline } : {}),
-            ...(exitCode !== undefined ? { exitCode } : {}),
-        };
-        patchAccountRuntime(dataRoot, account, common, fallback);
+        if (status === "running" && selfHostPid !== undefined && process.connected) {
+            const identity: HostIdentity = {
+                type: "host",
+                selfHostPid,
+                ...(selfHostCmdline !== undefined ? { selfHostCmdline } : {}),
+            };
+            process.send?.(identity, (err: Error | null) => {
+                if (err) logger.warn({ account, err }, "宿主身份上报失败");
+            });
+        }
         return;
     }
     writeAccountRuntime(dataRoot, {
@@ -478,6 +460,7 @@ async function waitSelfHostExit(
         child.once(exitEvent, onExit);
         child.once("error", (err) => {
             child.off(exitEvent, onExit);
+            recordRuntimeState(dataRoot, account, child, "exited", 1);
             logger.error({ err }, "自建宿主进程启动失败");
             process.exitCode = 1;
             resolve();
@@ -486,7 +469,7 @@ async function waitSelfHostExit(
 }
 
 /** 启动单个账号（自建宿主 + 常驻）。 */
-export async function runSingleAccount(opts: BootOptions = {}): Promise<void> {
+export async function runSingleAccount(opts: BootOptions): Promise<void> {
     const dataRoot = resolveDataRoot(opts.dataDir);
     const account = opts.qq ?? "default";
     // 边界防御前置：非法账号不触发 QQ 文件定位/下载，也不得拼出数据根之外的目录。

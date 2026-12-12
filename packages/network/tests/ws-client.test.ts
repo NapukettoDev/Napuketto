@@ -257,7 +257,11 @@ describe("WsClient", () => {
 
     it("分发异常和延迟响应序列化失败后仍处理后续消息", async () => {
         const stub = await serve();
-        const client = makeClient({ url: stub.url });
+        const errors: string[] = [];
+        const client = makeClient({
+            url: stub.url,
+            onDispatchError: (category) => errors.push(category),
+        });
         const delayed = Promise.withResolvers<void>();
         client.onRequest = (req, respond) => {
             if (req === "throw") throw new Error("分发失败");
@@ -281,6 +285,7 @@ describe("WsClient", () => {
         await delayed.promise;
         peer.send('"ok"');
         await expect(response).resolves.toBe("ok");
+        expect(errors.sort()).toEqual(["ws_encode", "ws_handler", "ws_handler"]);
     });
 
     it("close 关闭连接并幂等（重复 close 安全）", async () => {

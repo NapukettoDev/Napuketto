@@ -12,6 +12,7 @@
  */
 import { isRecord } from "@napuketto/kernel";
 import type {
+    DispatchReporter,
     EventBroadcaster,
     HttpRouteContext,
     Respond,
@@ -21,6 +22,9 @@ import type {
 import { HttpServer, isWsOpen, sendWsText, WsServer } from "@napuketto/network";
 import { tokenEquals } from "../framework/auth.js";
 import { createTokenAuthorize } from "../framework/index.js";
+import { dispatchLog } from "../internal/infra/dispatch-log.js";
+import type { AdapterLoggerLike } from "../internal/infra/log.js";
+import { closeTransports, registerTransports } from "../internal/infra/transport-lifecycle.js";
 import { SatoriActionError, type SatoriActionRegistry } from "./action/index.js";
 import { HTTP_STATUS, type SatoriConfig } from "./helper/index.js";
 import { createSatoriProxyHandler, type SatoriMediaProxyDeps } from "./proxy.js";
@@ -58,6 +62,7 @@ export interface SatoriTransportSet {
 export interface AssembleSatoriTransportsOptions {
     /** Satori 配置。 */
     config: SatoriConfig;
+    logger?: Pick<AdapterLoggerLike, "warn"> | undefined;
     /** 事件广播（WS 事件服务注册到它，EVENT 信令经 broadcastEvent 推送）。 */
     broadcaster: EventBroadcaster;
     /** 动作注册表（HTTP RPC 分发用）。 */
@@ -85,6 +90,7 @@ export interface AssembleSatoriTransportsOptions {
  */
 class SatoriEventHub implements TransportAdapter {
     private readonly server: WsServer;
+    private readonly report: DispatchReporter;
     private readonly token: string | undefined;
     private readonly login: () => Login;
     private readonly proxyUrls: readonly string[];
@@ -100,8 +106,10 @@ class SatoriEventHub implements TransportAdapter {
         login: () => Login,
         proxyUrls: readonly string[],
         identifyTimeoutMs: number,
+        report: DispatchReporter,
     ) {
         this.server = server;
+        this.report = report;
         this.token = token;
         this.login = login;
         this.proxyUrls = proxyUrls;
@@ -123,7 +131,7 @@ class SatoriEventHub implements TransportAdapter {
         if (this.authenticated.size === 0) {
             return;
         }
-        sendWsText(this.authenticated, JSON.stringify(payload));
+        sendWsText(this.authenticated, JSON.stringify(payload), undefined, this.report);
     }
 
     /** 生命周期随 WsServer。 */
@@ -246,33 +254,33 @@ export function assembleSatoriTransports(
         adapters.push(server);
     }
 
-    for (const item of config.wsServers) {
+    for (const [index, item] of config.wsServers.entries()) {
         if (!item.enabled) {
             continue;
         }
         const token = item.token ?? config.token;
+        const report = dispatchLog(opts.logger, "satori.wsServer", index);
         const server = new WsServer({
+            onDispatchError: report,
             host: item.host,
             port: item.port,
             path: WS_EVENTS_PATH,
         });
-        const hub = new SatoriEventHub(server, token, login, proxyUrls, identifyTimeoutMs);
+        const hub = new SatoriEventHub(server, token, login, proxyUrls, identifyTimeoutMs, report);
         hub.attach();
         adapters.push(hub);
     }
 
     // 注册事件广播（HTTP server 的 send 为 no-op，注册无害；WS 事件枢纽只推已认证连接）
-    for (const adapter of adapters) {
-        broadcaster.register(adapter);
-    }
+    registerTransports(broadcaster, adapters, opts.logger, "satori");
 
     return {
         adapters,
         close: async () => {
-            await Promise.all(adapters.map((a) => a.close()));
             for (const adapter of adapters) {
                 broadcaster.unregister(adapter);
             }
+            await closeTransports(adapters);
         },
     };
 }

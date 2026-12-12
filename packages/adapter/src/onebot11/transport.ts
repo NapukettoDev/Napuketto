@@ -11,6 +11,7 @@
  * access_token 查询参数（方言开关由 core 鉴权原语参数化）。
  * 返回 transports（事件上报用，注册到 broadcaster）与 close（停止时关闭全部）。
  */
+import { isRecord } from "@napuketto/kernel";
 import {
     type EventBroadcaster,
     HttpClient,
@@ -22,7 +23,9 @@ import {
     WsServer,
 } from "@napuketto/network";
 import { BEARER_PREFIX, createTokenAuthorize } from "../framework/index.js";
+import { dispatchLog } from "../internal/infra/dispatch-log.js";
 import type { AdapterLoggerLike } from "../internal/infra/log.js";
+import { closeTransports, registerTransports } from "../internal/infra/transport-lifecycle.js";
 import type { OB11Config } from "./helper/index.js";
 
 /** 正向 WS client 首连失败的后台重连参数（HTTP 上报无连接，不参与）。 */
@@ -65,6 +68,7 @@ export interface AssembleOb11TransportsOptions {
     broadcaster: EventBroadcaster;
     /** 请求分发（adapter.handleRequest，HTTP/WS 共用）。 */
     handleRequest: (req: unknown, respond: (res: unknown) => void) => void;
+    handleWsRequest?: (req: unknown, respond: Respond) => Promise<void>;
     /** 机器人自身 uin（koishi 等第三方按 X-Self-ID 识别连接归属）。 */
     selfUin: string;
     logger?: Pick<AdapterLoggerLike, "warn"> | undefined;
@@ -85,38 +89,29 @@ function oneBotClientHeaders(selfUin: string): Record<string, string> {
 
 /** 按配置装配 OB11 传输。 */
 export function assembleOb11Transports(opts: AssembleOb11TransportsOptions): Ob11TransportSet {
-    const { config, broadcaster, handleRequest, selfUin } = opts;
+    const { config, broadcaster, handleRequest } = opts;
     const servers: TransportAdapter[] = [];
     const transports: TransportAdapter[] = [];
     const outbound: Ob11OutboundTransport[] = [];
 
     assembleHttpServers(config, handleRequest, servers);
-    assembleWsServers(config, handleRequest, servers);
+    assembleWsServers(opts, servers);
     assembleHttpPosts(opts, transports, outbound);
-    assembleWsReverses(config, selfUin, handleRequest, transports, outbound);
+    assembleWsReverses(opts, transports, outbound);
 
-    // 注册事件上报传输（正向 client：HTTP 上报 / WS 正向）
-    for (const t of transports) {
-        broadcaster.register(t);
-    }
-    // 反向 server 也注册（修复）：反向 WS 客户端（koishi 等）连入后
-    // 必须能收到事件广播（lifecycle/heartbeat/消息事件）。此前只注册正向传输，
-    // 反向 WsServer 未注册 → 客户端连上后收不到任何事件（NapCat 语义：反向连接
-    // 同样收广播）。HttpServer.send 为 no-op（HTTP 无推送），注册无害。
-    for (const s of servers) {
-        broadcaster.register(s);
-    }
+    // WS 服务端也承接事件推送；HTTP 服务端的 send 为空操作。
+    const adapters = [...servers, ...transports];
+    registerTransports(broadcaster, adapters, opts.logger, "onebot11");
 
     return {
         servers,
         transports,
         outbound,
         close: async () => {
-            const adapters = [...servers, ...transports];
             for (const t of adapters) {
                 broadcaster.unregister(t);
             }
-            await Promise.all(adapters.map((t) => t.close()));
+            await closeTransports(adapters);
         },
     };
 }
@@ -173,17 +168,28 @@ function routeHttpAction(
     handleRequest({ action, params }, respond);
 }
 
-/** 装配反向 WS server 列表（每实例一个 WsServer，心跳 ping + 鉴权）。 */
+function failureResponse(req: unknown): unknown {
+    if (!isRecord(req) || typeof req["action"] !== "string") return undefined;
+    return {
+        status: "failed",
+        retcode: 999,
+        data: null,
+        message: "请求处理失败",
+        echo: req["echo"],
+    };
+}
+
 function assembleWsServers(
-    config: OB11Config,
-    handleRequest: (req: unknown, respond: (res: unknown) => void) => void,
+    { config, handleRequest, handleWsRequest, logger }: AssembleOb11TransportsOptions,
     servers: TransportAdapter[],
 ): void {
-    for (const item of config.wsServers) {
+    for (const [index, item] of config.wsServers.entries()) {
         if (item.enabled) {
             const options: ConstructorParameters<typeof WsServer>[0] = {
                 host: item.host,
                 port: item.port,
+                onDispatchError: dispatchLog(logger, "onebot11.wsServer", index),
+                failureResponse,
                 heartbeat: { intervalMs: item.heartbeatInterval },
             };
             const authorize = createTokenAuthorize(item.token ?? config.token, {
@@ -194,7 +200,7 @@ function assembleWsServers(
                 options.authorize = authorize;
             }
             const server = new WsServer(options);
-            server.onRequest = handleRequest;
+            server.onRequest = handleWsRequest ?? handleRequest;
             servers.push(server);
         }
     }
@@ -235,9 +241,7 @@ function assembleHttpPosts(
 
 /** 装配正向 WS client 列表（双向，心跳 + 重连 + 证书选项）。 */
 function assembleWsReverses(
-    config: OB11Config,
-    selfUin: string,
-    handleRequest: (req: unknown, respond: (res: unknown) => void) => void,
+    { config, handleRequest, handleWsRequest, selfUin, logger }: AssembleOb11TransportsOptions,
     transports: TransportAdapter[],
     outbound: Ob11OutboundTransport[],
 ): void {
@@ -261,13 +265,15 @@ function assembleWsReverses(
                 url: item.url,
                 headers,
                 heartbeat: { intervalMs: item.heartbeatInterval },
+                onDispatchError: dispatchLog(logger, "onebot11.wsClient", index),
+                failureResponse,
                 reconnect,
                 rejectUnauthorized: item.rejectUnauthorized,
             };
             const client = new WsClient(options);
-            client.onRequest = handleRequest;
+            client.onRequest = handleWsRequest ?? handleRequest;
             transports.push(client);
-            // 首连容错参数（issue #144）：对端未启动时 adapter 后台重试，不中断装配
+            // 首连容错参数：对端未启动时 adapter 后台重试，不中断装配
             outbound.push({
                 transport: client,
                 wsReconnect: {

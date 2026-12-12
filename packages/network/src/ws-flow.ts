@@ -1,10 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { types } from "node:util";
 import type { RawData } from "ws";
+import { reportFailure } from "./dispatch-error.js";
 import {
     DEFAULT_MAX_PAYLOAD_BYTES,
+    type DispatchReporter,
     isWsOpen,
     type Respond,
+    type WsDispatchOptions,
     type WsHeartbeatOptions,
     type WsSocket,
 } from "./types.js";
@@ -26,6 +29,7 @@ export function sendWsText(
     sockets: Iterable<WsSocket>,
     data: string | undefined,
     maxBufferedBytes: number = DEFAULT_MAX_BUFFERED_BYTES,
+    reporter?: DispatchReporter,
 ): void {
     const limit =
         Number.isSafeInteger(maxBufferedBytes) && maxBufferedBytes > 0
@@ -36,10 +40,18 @@ export function sendWsText(
     for (const socket of sockets) {
         if (!isWsOpen(socket)) continue;
         if (socket.bufferedAmount + frameBytes > limit) {
+            reportFailure(reporter, "ws_send");
             socket.terminate();
             continue;
         }
-        socket.send(text);
+        try {
+            socket.send(text, (err) => {
+                if (err) reportFailure(reporter, "ws_send");
+            });
+        } catch (err) {
+            if (!reporter) throw err;
+            reportFailure(reporter, "ws_send");
+        }
     }
 }
 
@@ -47,22 +59,65 @@ export function sendWsText(
 export function dispatchWsRequest(
     socket: WsSocket,
     raw: RawData,
-    maxBufferedBytes: number | undefined,
+    opts: WsDispatchOptions,
     onRequest: (req: unknown, respond: Respond) => void,
 ): void {
+    const { onDispatchError, failureResponse } = opts;
+    let req: unknown;
     try {
-        const req: unknown = JSON.parse(raw.toString());
-        const result: unknown = onRequest(req, (res) => {
-            if (!isWsOpen(socket)) return;
-            try {
-                sendWsText([socket], JSON.stringify(res), maxBufferedBytes);
-            } catch {
-                // 允许异步 respond；丢弃单条无法发送的响应。
-            }
-        });
-        if (types.isPromise(result)) result.catch(() => undefined);
+        req = JSON.parse(raw.toString());
     } catch {
-        // 跳过非 JSON 消息或分发失败，连接继续处理后续消息。
+        reportFailure(onDispatchError, "ws_parse");
+        return;
+    }
+
+    let answered = false;
+    function write(text: string): void {
+        if (!isWsOpen(socket)) {
+            reportFailure(onDispatchError, "ws_send");
+            return;
+        }
+        try {
+            sendWsText([socket], text, opts.maxBufferedBytes, onDispatchError);
+        } catch {
+            reportFailure(onDispatchError, "ws_send");
+        }
+    }
+
+    function fail(category: "ws_handler" | "ws_encode"): void {
+        reportFailure(onDispatchError, category);
+        if (answered || !failureResponse) return;
+        answered = true;
+        try {
+            const text = JSON.stringify(failureResponse(req));
+            if (text !== undefined) write(text);
+        } catch {
+            reportFailure(onDispatchError, "ws_encode");
+        }
+    }
+
+    function respond(res: unknown): void {
+        if (answered) return;
+        let text: string | undefined;
+        try {
+            text = JSON.stringify(res);
+        } catch {
+            fail("ws_encode");
+            return;
+        }
+        if (text === undefined) {
+            fail("ws_encode");
+            return;
+        }
+        answered = true;
+        write(text);
+    }
+
+    try {
+        const result: unknown = onRequest(req, respond);
+        if (types.isPromise(result)) result.catch(() => fail("ws_handler"));
+    } catch {
+        fail("ws_handler");
     }
 }
 

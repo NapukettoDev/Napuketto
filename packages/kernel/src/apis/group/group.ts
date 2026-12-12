@@ -33,6 +33,7 @@ import {
     publishGroupAnnouncement,
 } from "./group-bulletin.js";
 import { setGroupEssence } from "./group-essence.js";
+import { GroupListQuery } from "./group-list.js";
 import {
     extractGroupDetail,
     extractMemberPage,
@@ -55,6 +56,7 @@ export interface GroupApiOptions {
 
 /** 群 API：从 session 拿 group service，包装成语义化方法。 */
 export class GroupApi {
+    private readonly listQuery = new GroupListQuery();
     private readonly membershipEvents = new NTEventChannel<
         { quit: (groupCode: string) => void },
         "GroupMembership"
@@ -85,7 +87,7 @@ export class GroupApi {
      * ⚠️ 本方法**只触发底层事件推送，返回值恒为 `[]`**——原生 getGroupList
      * 返回仅 `{ result, errMsg }`，列表数据经 onGroupListUpdate 事件推送。
      * 需要群列表数组请改用 `GroupCache.listGroups()`（缓存快照）或
-     * `GroupCache.listGroupsRefreshed()`（触发刷新并等待事件落地）。
+     * `GroupCache.listGroupsRefreshed()`（触发刷新并等待事件落地），无缓存用 `getGroupListSnapshot()`。
      * @see GroupCache.listGroupsRefreshed
      */
     async getGroupList(force = false): Promise<Group[]> {
@@ -94,6 +96,20 @@ export class GroupApi {
             unwrap("getGroupList", raw.result, raw.errMsg);
         }
         return [];
+    }
+
+    /** 无缓存时按需获取完整列表。空快照与超时必须可区分。 */
+    async getGroupListSnapshot(): Promise<Group[]> {
+        const channel = this.opts.channel ?? new NTEventChannel<GroupListener, "Group">("Group");
+        const groups = await this.listQuery.read(
+            this,
+            channel,
+            this.opts.channel === undefined ? this.session : undefined,
+        );
+        if (groups === undefined) {
+            throw kernelError("等待群列表快照超时", "TIMEOUT");
+        }
+        return groups;
     }
 
     /** 群详情（groupCode 为群号字符串）。 */

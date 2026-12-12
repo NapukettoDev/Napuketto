@@ -39,7 +39,8 @@
         "config": "node --experimental-strip-types tooling/sandbox/index.ts config",
         "sandbox": "node --experimental-strip-types tooling/sandbox/index.ts init",
         "config:sync": "node tooling/sync-docker-config.ts",
-        "check": "biome check . && tsc --noEmit && pnpm test:quiet",
+        "check": "pnpm check:static && pnpm test:quiet",
+        "check:static": "biome check . && tsc --noEmit",
         "fix": "biome check --write . && tsc --noEmit",
         "format": "biome format --write .",
         "lint": "biome lint .",
@@ -51,11 +52,11 @@
         "test:health": "vitest run --coverage && pnpm exec fallow health --coverage coverage/coverage-final.json",
         "changeset": "changeset",
         "release": "pnpm release:version && pnpm release:build && pnpm release:publish",
-        "release:dryrun": "pnpm release:version && pnpm release:build && pnpm -r publish --dry-run --no-git-checks",
+        "release:dryrun": "pnpm release:version && pnpm release:build && pnpm release:publish --dry-run",
         "release:version": "pnpm changeset version && pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile",
         "release:build": "pnpm -r build",
         "release:test": "pnpm test",
-        "release:publish": "pnpm -r publish --access public --no-git-checks"
+        "release:publish": "node tooling/release/publish.ts"
     },
     "devDependencies": {
         "@napuketto/adapter": "workspace:*",

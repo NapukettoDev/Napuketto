@@ -14,6 +14,7 @@ import { BaseProtocolAdapter, type ConfigBase, resolveProtocolConfig } from "../
 import { findRevokeElement } from "../internal/domain/gray-tip.js";
 import { subscribeRawMessages } from "../internal/domain/raw-message.js";
 import { type AdapterLoggerLike, logEventFailure } from "../internal/infra/log.js";
+import { openTransports } from "../internal/infra/transport-lifecycle.js";
 import { createSatoriActionRegistry } from "./action/index.js";
 import type { SatoriApiOptions } from "./api/satori-api.js";
 import { SatoriApi } from "./api/satori-api.js";
@@ -92,6 +93,7 @@ export class NapukettoSatoriAdapter extends BaseProtocolAdapter<SatoriConfig> {
                 config,
                 broadcaster,
                 registry: this.registry,
+                logger: this.logger,
                 login: () => this.currentLogin(),
                 mediaProxy: {
                     cacheDir: this.api.cacheDir,
@@ -99,7 +101,7 @@ export class NapukettoSatoriAdapter extends BaseProtocolAdapter<SatoriConfig> {
                     mediaCache: this.api.mediaCache,
                 },
             });
-            await Promise.all(this.transports.adapters.map((t) => t.open()));
+            await openTransports(this.transports.adapters);
         }
         await this.api.mediaCache.start();
         this.subscribe();

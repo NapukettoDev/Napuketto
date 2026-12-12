@@ -67,4 +67,6 @@ L0–L2 全失败 → 自动下载解包；autoDownload=false 时直接报错
 
 ## 发布物与原生信任边界
 
+`tooling/release/pack-loader.ts` 只允许清单、文档、编译入口、7-Zip 资产和指定原生文件进入归档。发布脚本在独立临时目录生成 `loader.tgz`，核验后记录整个文件的 SHA-256，在交给 `npm publish ./loader.tgz` 前复核摘要。任一步失败即中止，不能回落到工作区目录重新打包。
+
 发布准备阶段以主仓 gitlink 定位原生提交，逐字节比对归档中双平台 stub 与该提交 Git blob，私有原生源码不进入发布 artifact。npm provenance 绑定公开发布工作流与 tarball 摘要；部署方应通过受信渠道验收自定义 stub、`QQ` 安装物及非标准宿主使用的 `node.exe` 并限制写入权限。仓库、npm 包与镜像严禁内置任何腾讯二进制或逆向地址数据。

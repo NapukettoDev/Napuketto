@@ -107,7 +107,11 @@ describe("WsServer", () => {
     });
 
     it("待发缓冲加上 UTF-8 新帧超过上限时只断开慢连接", async () => {
-        const { server, url } = await start({ maxBufferedBytes: 64 });
+        const errors: string[] = [];
+        const { server, url } = await start({
+            maxBufferedBytes: 64,
+            onDispatchError: (category) => errors.push(category),
+        });
         const sockets: WsSocket[] = [];
         server.onConnection = (socket) => sockets.push(socket);
         const slow = await connectOk(url);
@@ -128,6 +132,7 @@ describe("WsServer", () => {
         expect(send).not.toHaveBeenCalled();
         await expect(slowClosed).resolves.toMatchObject({ code: 1006 });
         await expect(healthyMessage).resolves.toBe("汉");
+        expect(errors).toEqual(["ws_send"]);
     });
 
     it("非 JSON 消息被忽略（不进 onRequest），后续 JSON 消息仍正常分发", async () => {
@@ -237,7 +242,10 @@ describe("WsServer", () => {
     });
 
     it("分发或响应序列化异常后，同一连接仍可处理后续请求", async () => {
-        const { server, url } = await start();
+        const errors: string[] = [];
+        const { server, url } = await start({
+            onDispatchError: (category) => errors.push(category),
+        });
         server.onRequest = (req, respond) => {
             if (req === "throw") throw new Error("分发失败");
             if (req === "bigint") {
@@ -249,10 +257,12 @@ describe("WsServer", () => {
         const ws = await connectOk(url);
         cleanups.push(async () => ws.terminate());
         const response = waitJsonMessage(ws);
+        ws.send("not-json");
         ws.send('"throw"');
         ws.send('"bigint"');
         ws.send('"ok"');
         await expect(response).resolves.toBe("ok");
+        expect(errors).toEqual(["ws_parse", "ws_handler", "ws_encode"]);
     });
 
     it("open 幂等：重复 open 不重建 server（直接返回）", async () => {

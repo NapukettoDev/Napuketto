@@ -18,6 +18,7 @@ const fixture = fileURLToPath(new URL("./fixtures/wrapper.cjs", import.meta.url)
 async function runHost(
     t,
     {
+        configEnv = {},
         fail = "",
         oldKernel = false,
         diagnostics = false,
@@ -53,6 +54,7 @@ async function runHost(
         cwd: root,
         env: {
             ...inherited,
+            ...configEnv,
             HOST_TEST_TRACE: traceFile,
             HOST_TEST_FAIL: fail,
             HOST_TEST_QR_UIN: fixtureQrUin ?? "10000",
@@ -308,3 +310,20 @@ test("opt-in kernel probe records the group method surface after session initial
     const evidence = JSON.parse(await readFile(join(cfg, "napuketto-probe.json"), "utf8"));
     assert.ok(evidence.services.getGroupService.methods.includes("kickMemberV2"));
 });
+
+for (const [name, configEnv] of [
+    ["malformed inline", { NAPUKETTO_CONFIG_JSON: '{"token":"fixture-secret",' }],
+    ["missing explicit file", { NAPUKETTO_CONFIG: "missing.toml" }],
+    ["unmatched login", { NAPUKETTO_CONFIG_JSON: JSON.stringify({ accounts: [{ qq: "55555" }] }) }],
+    [
+        "invalid section",
+        { NAPUKETTO_CONFIG_JSON: JSON.stringify({ accounts: [{ qq: "10000", onebot11: [] }] }) },
+    ],
+]) {
+    test(`host rejects ${name} with exit 78 before ready`, async (t) => {
+        const { code, frames, bootLog } = await runHost(t, { configEnv });
+        assert.equal(code, 78, bootLog);
+        assert.ok(!phases(frames).includes("ready"));
+        assert.ok(!bootLog.includes("fixture-secret"));
+    });
+}

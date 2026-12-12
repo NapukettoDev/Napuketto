@@ -8,9 +8,8 @@
 #        尚未发布到 npm 的版本；若有则触发 publish。
 #   2. publish（environment: release 审批 + id-token: write）：
 #      - 检出含私有 submodule（packages/loader/native）的 main，构建并测试。
-#      - 用 tooling/release/pack-loader.ts 核对 loader 原生 stub 与 gitlink。
-#      - 用 pnpm release:publish（pnpm -r publish --access public --no-git-checks）
-#        按拓扑序发布，并推送新增的 per-package git tag（每次最多 5 个 ref）。
+#      - pnpm release:publish 校验并直接发布 loader.tgz，递归发布其余包。
+#      - 成功后推送新增的 per-package git tag（每次最多 5 个 ref）。
 #   3. notify-koishi：发包成功后通知 Adapter-Koishi 同步依赖。
 
 name: Release
@@ -85,7 +84,7 @@ jobs:
 
             - if: steps.pending.outputs.has == 'true'
               name: 安装依赖
-              run: pnpm install --frozen-lockfile
+              run: pnpm install --frozen-lockfile --ignore-scripts
 
             - if: steps.pending.outputs.has == 'true'
               name: 创建或更新 Version Packages PR
@@ -179,13 +178,10 @@ jobs:
                   cache: pnpm
 
             - name: 安装依赖
-              run: pnpm install --frozen-lockfile
+              run: pnpm install --frozen-lockfile --ignore-scripts
 
             - name: 构建（发布产物 dist）
               run: pnpm release:build
-
-            - name: 核对 loader 原生发布物
-              run: node tooling/release/pack-loader.ts "$RUNNER_TEMP"
 
             - name: 发布前测试
               run: pnpm release:test

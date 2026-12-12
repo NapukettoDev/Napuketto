@@ -12,6 +12,7 @@ import { type IpcServerOptions, startIpcServer } from "../ipc/server.js";
 import { startProtocols } from "../protocols/protocols.js";
 import { consumeQrOnlyMarker, env, isEnvEnabled } from "../runtime/env.js";
 import { HostBootError } from "../runtime/errors.js";
+import { readHostConfig } from "../runtime/load-config.js";
 import { resolveLoaderLogConfig, resolveLogFilePath } from "../runtime/log-config.js";
 import type {
     BootstrapEnv,
@@ -86,9 +87,8 @@ export async function bootstrapWithCore(
     appid: string,
     hostIpc?: IpcServerOptions,
 ): Promise<boolean> {
-    // 日志配置（napuketto.toml [log] 段 + env 覆盖；失败回退缺省）——kernel 与
-    // loader 两个 logger 的格式/级别/时间戳统一从这里来
-    const logCfg = resolveLoaderLogConfig(kernel);
+    const config = readHostConfig(kernel);
+    const logCfg = resolveLoaderLogConfig(kernel, config);
     const { core, attach } = host.createCore(buildCoreCreateOptions(logCfg, bootEnv));
 
     // ⭐ IPC 模式：登录前就启动 stdin 服务端（只含 login.refreshQr 动作）。
@@ -109,13 +109,14 @@ export async function bootstrapWithCore(
         // 无 IPC 通道时无需清理
     };
     const assembly = createAssemblyLifecycle({
-        startProtocols: (loginResult) => startProtocols(kernel, session, loginResult, logCfg),
+        startProtocols: (loginResult) =>
+            startProtocols(kernel, session, loginResult, config, logCfg),
         attachIpcServices: (newServices) =>
             ipc === undefined ? noop : attachIpcServices(ipc.actions, newServices),
         attachOb11IpcBridge: (newServices) =>
             ipc === undefined
                 ? Promise.resolve(noop)
-                : attachOb11IpcBridge(ipc.actions, newServices),
+                : attachOb11IpcBridge(ipc.actions, newServices, config),
     });
 
     if (isShuttingDown()) {

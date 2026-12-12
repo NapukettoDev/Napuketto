@@ -9,6 +9,7 @@ export type {
     FlashTransferUploadResult,
 } from "./flash-transfer.js";
 export { FlashTransferApi } from "./flash-transfer.js";
+export { GroupListQuery } from "./group/group-list.js";
 export {
     findPendingGroupRequest,
     GroupApi,

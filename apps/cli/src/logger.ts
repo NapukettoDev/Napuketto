@@ -50,6 +50,11 @@ export function resolveCliLogConfig(dataDir?: string): LogConfig {
             section = undefined;
         }
     }
+    return configureCliLogger(section, cachedDataRoot);
+}
+
+export function configureCliLogger(section: unknown, dataDir?: string): LogConfig {
+    cachedDataRoot = resolveDataRoot(dataDir);
     try {
         cachedConfig = parseLogConfig(section, process.env);
     } catch {

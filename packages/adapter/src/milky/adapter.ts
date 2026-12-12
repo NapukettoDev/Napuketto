@@ -23,6 +23,7 @@ import {
     type ProtocolHooks,
     resolveProtocolConfig,
 } from "../framework/index.js";
+import { openTransports } from "../internal/infra/transport-lifecycle.js";
 import { createMilkyActionRegistry } from "./action/index.js";
 import { MilkyApi, type MilkyApiOptions } from "./api.js";
 import { type MilkyConfig, milkyConfigSchema } from "./config.js";
@@ -136,7 +137,7 @@ export class NapukettoMilkyAdapter extends BaseProtocolAdapter<MilkyConfig> {
                 ...(this.calibLogger !== undefined ? { logger: this.calibLogger } : {}),
             });
             this.stopTransports = set.close;
-            await Promise.all(set.adapters.map((a) => a.open()));
+            await openTransports(set.adapters);
         }
         await this.api.mediaCache.start();
         this.pipeline.subscribe();

@@ -12,10 +12,8 @@ export {
 export { type AccountStatusRow, aggregateStatus } from "./status-view.js";
 export {
     type AccountRuntime,
-    type AccountRuntimePatch,
     accountDir,
     listAccountRuntimes,
-    patchAccountRuntime,
     readAccountRuntime,
     readSupervisorRuntime,
     runtimeStatePath,

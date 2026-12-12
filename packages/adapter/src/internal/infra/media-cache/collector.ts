@@ -7,7 +7,12 @@ import { checkRoot, inspect } from "./fs-inspector.js";
 import { COLLECT_RE, type Entry, hasLiveClaim, hasLiveLease, META, missing } from "./schema.js";
 import { isPinned } from "./scope.js";
 
-export async function collect(root: string, cacheName: string, now: () => number): Promise<number> {
+export async function collect(
+    root: string,
+    cacheName: string,
+    now: () => number,
+    pending: Set<RemovalProgress>,
+): Promise<number> {
     let total = 0;
     for (const name of await readdir(root)) {
         const dir = join(root, name);
@@ -20,9 +25,14 @@ export async function collect(root: string, cacheName: string, now: () => number
         }
         if (entry === undefined) continue;
         if (canCollect(entry, now)) {
-            await remove(dir, cacheName).catch((err: unknown) => {
-                if (!missing(err)) throw err;
-            });
+            const progress: RemovalProgress = { dir };
+            try {
+                await remove(progress, cacheName);
+            } catch (err) {
+                if (missing(err)) continue;
+                if (progress.claim || progress.emptied) pending.add(progress);
+                throw err;
+            }
         } else {
             total += entry.bytes;
         }
@@ -39,13 +49,32 @@ function canCollect(entry: Entry, now: () => number): boolean {
     );
 }
 
-export async function remove(dir: string, cacheName: string): Promise<void> {
+export interface RemovalProgress {
+    dir: string;
+    claim?: string;
+    emptied?: boolean;
+}
+
+async function releaseClaim(dir: string, progress: RemovalProgress): Promise<void> {
+    if (!progress.claim) return;
+    await unlink(join(dir, progress.claim)).catch((err: unknown) => {
+        if (!missing(err)) throw err;
+    });
+    delete progress.claim;
+}
+
+export async function remove(progress: RemovalProgress, cacheName: string): Promise<void> {
+    const { dir } = progress;
     await checkRoot(dirname(dir), cacheName);
     if ((await realpath(dir)) !== dir || !(await lstat(dir)).isDirectory()) return;
+    // 元数据可能已经删除。仅重试本次创建的声明与空目录，不重新接管未知内容。
+    await releaseClaim(dir, progress);
+    if (progress.emptied) return await removeEmptyDir(dir);
     const claim = `.collect-${process.pid}-${randomUUID()}`;
     const marker = join(dir, claim);
     // 先发布回收声明，再复查租约。并发读取者会看到声明，或回收方会看到租约，避免读取与删除并行。
     await writeFile(marker, "", { flag: "wx", mode: 0o600 });
+    progress.claim = claim;
     try {
         const entry = await inspect(dir);
         if (
@@ -56,11 +85,14 @@ export async function remove(dir: string, cacheName: string): Promise<void> {
         )
             return;
         await removeContents(entry, claim, cacheName);
+        progress.emptied = true;
     } finally {
-        await unlink(marker).catch((err: unknown) => {
-            if (!missing(err)) throw err;
-        });
+        await releaseClaim(dir, progress);
     }
+    await removeEmptyDir(dir);
+}
+
+async function removeEmptyDir(dir: string): Promise<void> {
     await rmdir(dir).catch((err: unknown) => {
         if (!missing(err) && !(err instanceof Error && "code" in err && err.code === "ENOTEMPTY"))
             throw err;

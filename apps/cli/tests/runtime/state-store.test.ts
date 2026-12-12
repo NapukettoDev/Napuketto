@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import process from "node:process";
 import { expect, vi } from "vitest";
+import { ManagedAccount } from "../../src/runtime/process/managed-account.js";
 import { forceStopAccount } from "../../src/runtime/process/supervisor.js";
 import {
     type AccountRuntime,
@@ -184,3 +185,29 @@ cliTest.skipIf(process.platform !== "win32")(
         }
     },
 );
+
+cliTest("旧进程迟到的宿主消息和退出事件不得覆盖新一轮状态", async ({ cli }) => {
+    const slot = new ManagedAccount(cli.dataDir, "10001");
+    const old = await spawnFixture("old");
+    const next = await spawnFixture("current");
+    try {
+        slot.begin(old.child, "old");
+        await old.stop();
+        slot.exit(old.child, 1, "old");
+        slot.restartCount++;
+        slot.begin(next.child, "current");
+        const read = () => readAccountRuntime(cli.dataDir, "10001");
+        const running = read();
+        old.child.emit("message", { type: "host", selfHostPid: old.pid });
+        slot.exit(old.child, 78, "old");
+        expect(read()).toEqual(running);
+        expect(running).toMatchObject({ pid: next.pid, status: "running", restartCount: 1 });
+        await next.stop();
+        slot.exit(next.child, 0, "current");
+        next.child.emit("message", { type: "host", selfHostPid: old.pid });
+        expect(read()).toEqual({ ...running, status: "exited", exitCode: 0 });
+    } finally {
+        await old.stop();
+        await next.stop();
+    }
+});

@@ -10,9 +10,11 @@ import { getErrorMessage, isRecord } from "../../shared/type-guards.js";
 import { env } from "../runtime/env.js";
 import { ConfigError } from "../runtime/errors.js";
 import {
-    loadProtocolSections,
+    type HostConfig,
     localMediaBaseDir,
+    type ProtocolSections,
     parseProtocolSeed,
+    protocolSections,
 } from "../runtime/load-config.js";
 import { importFileUrl, loadOb11BridgeModules } from "../runtime/module-loader.js";
 import type { Ob11ModuleLike } from "../runtime/protocol-types.js";
@@ -50,7 +52,10 @@ function preservesMessageBudget(config: unknown, budget: unknown): boolean {
 }
 
 /** 确认动态载入的 adapter 认识媒体配置，再从主配置注入账号策略。 */
-function resolveBridgeConfig(schema: Ob11ModuleLike["ob11ConfigSchema"], services: KernelServices) {
+function resolveBridgeConfig(
+    schema: Ob11ModuleLike["ob11ConfigSchema"],
+    { cfgFile, sections }: ProtocolSections,
+) {
     const defaultMedia = { outboundPolicy: "public-only", localMediaRoots: [] };
     const budget = { maxItems: 3, maxBytes: 4096 };
     const probe = schema.parse({ media: { ...defaultMedia, messageBudget: budget } });
@@ -64,7 +69,8 @@ function resolveBridgeConfig(schema: Ob11ModuleLike["ob11ConfigSchema"], service
         throw new Error("注入的 OB11 adapter 未保留媒体策略与消息预算");
     }
     const defaults = parseProtocolSeed("onebot11", schema, { media: defaultMedia });
-    const { cfgFile, ob11Section } = loadProtocolSections(services.kernel, services.self.uin);
+    const ob11Section = sections.onebot11;
+    parseProtocolSeed("onebot11", schema, ob11Section);
     const media = ob11Section["media"];
     const seed = media === undefined ? defaults : parseProtocolSeed("onebot11", schema, { media });
     const configuredBudget = messageBudget(media);
@@ -94,6 +100,7 @@ function mountOb11Actions(
 export async function attachOb11IpcBridge(
     actions: Map<string, IpcActionHandler>,
     services: KernelServices,
+    config: HostConfig,
     deps: Ob11BridgeDeps = {},
 ): Promise<() => void> {
     const e: Ob11BridgeEnv = deps.env ?? {
@@ -123,7 +130,10 @@ export async function attachOb11IpcBridge(
         });
 
         const schema = adapter.ob11ConfigSchema;
-        const { cfgFile, ...bridgeConfig } = resolveBridgeConfig(schema, services);
+        const { cfgFile, ...bridgeConfig } = resolveBridgeConfig(
+            schema,
+            protocolSections(config, services.self.uin),
+        );
         const broadcaster = new network.EventBroadcaster();
         const protocolConfig = new adapterCore.ProtocolConfig({
             path: join(e.cfgDir ?? ".", "ob11-ipc.toml"),

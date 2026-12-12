@@ -152,7 +152,11 @@ cliTest(
             await waitFor(stdout).toContain("并取消守护重启");
             await unlink(join(cli.dataDir, `recoverable-${FIRST}`));
             await new Promise((resolve) => setTimeout(resolve, 1650));
-            expect(accountRuntime(FIRST)?.startedAt).toBe(firstStart);
+            expect(accountRuntime(FIRST)).toMatchObject({
+                startedAt: firstStart,
+                status: "exited",
+                exitCode: EXIT_RECOVERABLE_HOST_FAILURE,
+            });
             const beforeStart = stdout().length;
             child.stdin.write(`start ${FIRST}\r`);
             await waitFor(() => ready(FIRST, beforeStart)).toBe(true);
@@ -243,4 +247,54 @@ cliTest(
         }
     },
     15_000,
+);
+
+cliTest("spawn 失败仍留下可读的 exited 记录", async ({ cli }) => {
+    await writeFile(cli.configPath, config(account(FIRST)));
+    const result = await cli.run(["supervisor", "--no-interactive"], {
+        ...env,
+        TEST_MISSING_EXECUTABLE: "1",
+    });
+    expect(result.code, result.stdout + result.stderr).toBe(1);
+    expect(readAccountRuntime(cli.dataDir, FIRST)).toMatchObject({
+        pid: 0,
+        status: "exited",
+        exitCode: 1,
+        kind: "supervisor-child",
+    });
+});
+
+cliTest(
+    "重启和关停均保留当前进程上报的宿主身份",
+    async ({ cli }) => {
+        await writeFile(cli.configPath, config(account(FIRST)));
+        const { child, closed } = openConsole(cli, { TEST_HOST_IDENTITY: "1" });
+        const read = () => readAccountRuntime(cli.dataDir, FIRST);
+        try {
+            await waitFor(() => read()?.selfHostPid).toBeGreaterThan(0);
+            const old = read()?.pid;
+            child.stdin.write(`restart ${FIRST}\r`);
+            await waitFor(() => read()?.pid !== old && read()?.selfHostPid !== undefined).toBe(
+                true,
+            );
+            const current = read();
+            child.stdin.write("stop all\r");
+            await expect(closed).resolves.toBe(0);
+            expect(read()).toMatchObject({
+                kind: "supervisor-child",
+                status: "exited",
+                exitCode: 0,
+                pid: current?.pid,
+                selfHostPid: current?.pid,
+                selfHostCmdline: `fixture-${current?.pid}`,
+                startedAt: current?.startedAt,
+            });
+        } finally {
+            if (child.exitCode === null && child.signalCode === null) {
+                child.stdin.end();
+                await closed;
+            }
+        }
+    },
+    15000,
 );

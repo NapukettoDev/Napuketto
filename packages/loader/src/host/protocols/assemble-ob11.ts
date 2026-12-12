@@ -13,8 +13,8 @@ import { log } from "../../shared/boot-log.js";
 import { getErrorMessage } from "../../shared/type-guards.js";
 import { env } from "../runtime/env.js";
 import {
-    loadProtocolSections,
     localMediaBaseDir,
+    type ProtocolSections,
     parseProtocolSeed,
 } from "../runtime/load-config.js";
 import {
@@ -57,6 +57,7 @@ export async function assembleOb11AndSatori(
     kernel: KernelLike,
     services: KernelServices,
     loginResult: LoginResultLike,
+    { cfgFile, sections }: ProtocolSections,
 ): Promise<() => Promise<void>> {
     const adapterEntry = env.NAPUKETTO_ADAPTER_ENTRY;
     const networkEntry = env.NAPUKETTO_NETWORK_ENTRY;
@@ -72,9 +73,6 @@ export async function assembleOb11AndSatori(
     const unregisterShutdown = registerShutdownHook(stop, "protocols");
     try {
         const network = await importNetworkModule(networkEntry);
-        // 全局 TOML 配置段：按登录账号 uin 从 accounts 取协议段作 seed
-        // （协议配置嵌在账号内；未配置协议的账号不装配对应协议）。
-        const { cfgFile, sections } = loadProtocolSections(kernel, loginResult.uin);
         // adapter 子路径导出（ADR-014）：onebot11 与 core 是主路径必载面。
         const adapter = await importSubpathModule(adapterEntry, "onebot11", isOb11Module);
         const adapterCore = await importSubpathModule(adapterEntry, "core", isAdapterCoreModule);

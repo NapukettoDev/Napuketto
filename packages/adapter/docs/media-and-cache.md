@@ -21,6 +21,8 @@
 
 ## OB11 发送媒体预算与协议资源上限
 
+OB11 自动首帧由 `prepareVideoThumbnail` 探测元数据，调用方通过 `cacheMediaFile` 写入缩略图并扣减剩余预算。原生发送要求有效的缩略图路径，缺失时可能只回 `sendStatus=0`。
+
 - **OB11 `media.messageBudget`**：`send_msg`、`send_group_msg`、`send_private_msg`（HTTP/WS/IPC 共用）读取 `maxItems`（1–256，默认 16）与 `maxBytes`（1–536870912，默认 120 MiB）。每个图片、语音、视频及显式视频 `thumb` 计一项，自动首帧只计字节；累计扣除本地快照、`base64://` 解码、下载、重复引用、SILK、中间 PCM 与缩略图大小。`Ob11MessageMedia*` 类型与 `onMessageMediaPrepared` 钩子由 `@napuketto/adapter` 和 `@napuketto/adapter/onebot11` 导出。合并转发只解析现有 `node.data.id`，拒绝自定义 `node.data.content`。
 - **Milky 与 Satori 发送上限**：每次发送最多准备 16 项媒体、累计 120 MiB（Milky 合并转发共用一个预算，Satori 语音中间 PCM 计入预算）。
 - **动作输入上限**：OB11 与 Milky 单次发送最多 200 段，Milky 合并转发最多 200 节点（每节点最多 200 段），历史分页与 OB11 群申请每次最多 100 条；票据域名须为 `qq.com` 子域名。

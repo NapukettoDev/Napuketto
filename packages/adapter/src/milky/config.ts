@@ -5,7 +5,7 @@
  * 单端口 HTTP 模型（/api + /event 同端口），`enabled` 缺省 false = 不启用。
  */
 import { z } from "zod";
-import { validateListenerToken } from "../framework/transport-schema.js";
+import { listenerPortSchema, validateListenerToken } from "../framework/transport-schema.js";
 import { protocolMediaSchema } from "../internal/infra/media-config.js";
 
 /** Milky 配置 schema。 */
@@ -16,7 +16,7 @@ const configFields = z.object({
     /** HTTP 监听地址。 */
     host: z.string().min(1).default("127.0.0.1"),
     /** HTTP 监听端口（/api 与 /event 同端口）。 */
-    port: z.number().int().min(0).max(65535).default(3001),
+    port: listenerPortSchema.default(3001),
     /** access_token（仅数值回环监听可以省略）。 */
     token: z.string().default(""),
     /** /event 允许的连接形态（缺省两者都开）。 */

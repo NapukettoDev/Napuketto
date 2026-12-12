@@ -10,7 +10,7 @@
 - **稳定业务与诊断动作**：
   - `login.getSelf` / `login.refreshQr`、`msg.addReaction`（委托 `MsgApi.setMsgEmojiLikeById`）、`group.respondToRequest`（对应 `Group/onRequest` 的 `IpcGroupRequestSchema`）与 `friend.getFriendList`（返回 `IpcFriendSchema[]`，`uin` 可空）。
   - `diag.*`（6 个反射调用 + `diag.richMediaTmpPaths`）默认关闭，仅 `NAPUKETTO_DIAG=1`（或 `diagnostics: true`）注册，按目标方法 allowlist 与参数上限执行。
-- **OB11 容器桥（`host/ipc/ob11-bridge.ts`）**：注入 `NAPUKETTO_ADAPTER_ENTRY` 与 `NAPUKETTO_NETWORK_ENTRY` 时动态 import adapter 子路径，提取当前账号 `onebot11.media`（默认 `public-only`）并校验 `media.localMediaRoots` 与 `media.messageBudget`，调 `subscribeOnly()` 挂载动作与 `sendEvent("ob11", post_type, [event])`（不启网络传输）。装配失败时撤销订阅并降级为纯 kernel 动作面。
+- **OB11 容器桥（`host/ipc/ob11-bridge.ts`）**：注入 `NAPUKETTO_ADAPTER_ENTRY` 与 `NAPUKETTO_NETWORK_ENTRY` 时动态 import adapter 子路径，提取当前账号 `onebot11.media`（默认 `public-only`）并校验 `media.localMediaRoots` 与 `media.messageBudget`，调 `subscribeOnly()` 挂载动作与 `sendEvent("ob11", post_type, [event])`（不启网络传输）。配置错误按 78 退出，其余装配失败时撤销订阅并降级为纯 kernel 动作面。
 
 ## 登录控制
 
@@ -27,3 +27,7 @@ logging ──采纳登录──→ assembling ──装配成功──→ ready
 - **首批事件**：装配缓存订阅、协议适配器与 IPC 转发后再注册原生桥。IPC 在 `sessioning` 期间最多暂存 128 帧、合计 16 MiB，成功写出 `ready` 后顺序发布；失败清空暂存，超限丢弃余下装配期事件。每代装配在消费者就绪后上报一次在线状态，触发的实时消息经已挂载的消费者接收。
 - **一协议一广播器**：`host/protocols/protocols.ts`（`startProtocols`）与 `assemble-ob11.ts` 为 OB11 / Satori / Milky 各自实例化 `EventBroadcaster`；KuroBridge 无广播器。可选协议按 `PROTOCOL_KEYS` 提取配置，段为空时不 `import` 对应 adapter 子路径（兑现 ADR-014）。
 - **编译期构造入参守卫（`tests/host/runtime/protocol-types.test-d.ts`）**：`runtime/protocol-types.ts` 中的 `*AdapterOptionsLike` 逐字段镜像 adapter 选项（不用 `Record<string, unknown>` 逃生舱，也不静态 `import type` 含 `private` 成员的 kernel/adapter 类型）。类型测试直接对齐 adapter 源码类型，随根 `pnpm check`（`tsc --noEmit`）四向校验导出键、选项键、必填项与原始类型兼容。
+
+## 配置快照与兼容性
+
+宿主在登录前读取一次配置，日志和两种协议入口共用。按实际登录 UIN 精确匹配账号；配置中找不到该账号、段类型错误、解析或显式读取失败均为配置错误。已匹配账号缺少 OB11 段时仅装配空传输。未指定配置且没有默认文件的独立 IPC 宿主允许使用空传输。公开 IPC schema 和解码器保留 log 帧供下游消费，宿主无需专用日志发送入口。

@@ -99,11 +99,16 @@ describe("EventBroadcaster", () => {
         const bus = new EventBroadcaster();
         const broken = makeBrokenAdapter();
         const healthy = makeAdapter();
-        bus.register(broken);
+        const errors: string[] = [];
+        bus.register(broken, (category) => {
+            errors.push(category);
+            throw new Error("诊断钩子故障");
+        });
         bus.register(healthy);
 
         expect(() => bus.emit("survives")).not.toThrow();
         expect(healthy.sent).toEqual(["survives"]);
+        expect(errors).toEqual(["broadcast"]);
     });
 
     it("emit 为泛型：任意载荷类型透传（不收窄）", () => {

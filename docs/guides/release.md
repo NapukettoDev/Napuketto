@@ -11,9 +11,8 @@ CodeQL）。`.github/workflows/release.yml` 采用 Changesets 标准 PR 模式�
 Changesets 生成的 Markdown 沿用其默认输出，避免自动探测调用项目未提供的 `@biomejs/biome` 可执行命令。
 `.github/workflows/ci.yml` 三个并行 job，job name 就是必需检查 context：
 
-- `gate (build / check / test / coverage)`：Ubuntu，install → 依赖审计 → build → check →
-  test（lcov 覆盖率上传 Codecov）。
-- `windows (test)`：Windows，同一套单测再验一个平台，不重复 check 与覆盖率。
+- `gate (build / check / test / coverage)`：Ubuntu，安装时跳过脚本，依赖审计后显式构建一次，运行 `check:static`（Biome 和 TypeScript），再运行一次 Vitest 并上传 lcov。纯版本合并队列只构建和验证导出。
+- `windows (test)`：Windows，显式构建后最多用 3 个 Vitest worker 运行同一套测试。宿主子进程 fixture 由两平台各自的 Node 测试步骤执行。
 - `audit (fallow 增量门禁)`：执行 `pnpm exec fallow architecture --boundaries`，校验全仓单向依赖边界。
 
 `merge_group` 触发不可省：merge queue 只认在队列临时 ref 上跑出来的检查。改 job name
@@ -65,5 +64,6 @@ fix(kernel): ……（简体中文说明）
 
 ## npm 发布与 Koishi 依赖同步
 
-- **本地预演**：`pnpm release:dryrun` 依次执行 `changeset version`、锁文件更新、全量构建与 `pnpm -r publish --dry-run --no-git-checks`；正式发布通过 `.github/workflows/release.yml`（或本地 `pnpm release`）。
+- **本地预演**：`pnpm release:dryrun` 会消费 Changesets、更新版本与锁文件，再构建并以 `--dry-run` 执行发布链。已有构建可直接用 `pnpm release:publish --dry-run`，跳过版本修改。
+- **发布顺序**：本地和 CI 都调用 `pnpm release:publish`。Loader 没有工作区运行时依赖，先打包校验，正式发布时跳过 npm 已有的版本。其余包由排除 Loader 的 pnpm 递归发布命令按依赖顺序处理。预演时两个命令均启用 dry-run。
 - **Koishi 适配器同步**：npm 发布任务成功后，`release.yml` 的 `notify-koishi` job 通知 Adapter-Koishi 重新检查五个 `@napuketto/*` 包的 npm latest。发布 App 须同时安装到 Adapter-Koishi，通知只申请该仓库的 `Contents: Write` 权限。通知失败可单独重跑该 job，或在 Adapter-Koishi 手动运行依赖同步。

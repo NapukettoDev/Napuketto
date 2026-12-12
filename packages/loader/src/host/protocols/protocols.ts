@@ -8,6 +8,7 @@ import { log, logFatal } from "../../shared/boot-log.js";
 import { getErrorMessage } from "../../shared/type-guards.js";
 import { env, isEnvEnabled } from "../runtime/env.js";
 import { isConfigError } from "../runtime/errors.js";
+import { type HostConfig, protocolSections } from "../runtime/load-config.js";
 import type {
     HostSessionLike,
     KernelLike,
@@ -29,8 +30,10 @@ export async function startProtocols(
     kernel: KernelLike,
     session: HostSessionLike,
     loginResult: LoginResultLike,
+    config: HostConfig,
     logCfg?: LogConfigLike,
 ): Promise<KernelServices | null> {
+    const selected = protocolSections(config, loginResult.uin);
     const services = createKernelServices(kernel, session, loginResult, logCfg);
     if (isShuttingDown()) {
         services.dispose();
@@ -42,7 +45,12 @@ export async function startProtocols(
     }
     const unregister = registerShutdownHook(() => services.dispose());
     try {
-        services.stopAdapters = await assembleOb11AndSatori(kernel, services, loginResult);
+        services.stopAdapters = await assembleOb11AndSatori(
+            kernel,
+            services,
+            loginResult,
+            selected,
+        );
     } catch (e) {
         services.dispose();
         // 配置校验失败重抛（ConfigError 契约）：沿 bootstrap 链传给

@@ -1,6 +1,6 @@
 /**
  * 主配置类型与手写校验器（不引入 zod）：一个 QQ 账号一个 [[accounts]] 段，协议与通信配置嵌在账号内，
- * 账号必填；协议段为宽松对象，装配时由对应协议包 zod 严格校验（validate/apply 例外，见 protocol-validate.ts）。
+ * 账号必填；协议段为宽松对象，装配时由对应协议包 zod 严格校验。
  * 全部校验错误为 ConfigError（CLI exit 78 一族），内联与文件两形态共用本校验器。
  */
 import {
@@ -12,6 +12,13 @@ import {
     resolveDataRoot,
 } from "@napuketto/kernel";
 import { type ProtocolName, qqInvalidReason } from "./template.js";
+
+/** 显式账号可以覆盖 enabled，但不能绕过主配置。 */
+export function configuredAccount(config: CliConfig, qq: string): CliAccountConfig {
+    const account = config.accounts.find((item) => item.qq === qq);
+    if (!account) throw configError(`主配置中找不到指定账号 ${qq}`);
+    return account;
+}
 
 /** 默认自动重启。 */
 const DEFAULT_AUTO_RESTART = true;
@@ -121,8 +128,8 @@ function parseRestartDelayMs(raw: Record<string, unknown>): number {
     return raw["restartDelayMs"];
 }
 
-/** 独立启动仅读取全局补丁开关，无需校验账号。 */
-export function parseNativeMediaPatch(input: unknown): boolean {
+/** 全局补丁开关。 */
+function parseNativeMediaPatch(input: unknown): boolean {
     if (!isRecord(input)) {
         throw configError("主配置必须是对象");
     }
@@ -243,9 +250,9 @@ function stripUndefinedFormat(log: LogConfig): LogConfig {
  * [log] 段解析（kernel parseLogConfig 错误归一为 ConfigError）：日志段非法同属
  * 「配置未就绪」一族（exit 78）；错误文案保持 kernel 原文（主配置 log.xxx ...）。
  */
-function parseLogSection(input: unknown): LogConfig {
+function parseLogSection(input: unknown, env?: NodeJS.ProcessEnv): LogConfig {
     try {
-        return parseLogConfig(input);
+        return parseLogConfig(input, env);
     } catch (err) {
         const detail = errorMessage(err);
         throw configError(`主配置 [log] 段非法: ${detail}`, { cause: err });
@@ -253,7 +260,7 @@ function parseLogSection(input: unknown): LogConfig {
 }
 
 /** 手写校验器：主配置 parse（不引入 zod）。全部校验错误为 ConfigError（exit 78 一族）。 */
-export function parseCliConfig(input: unknown): CliConfig {
+export function parseCliConfig(input: unknown, env?: NodeJS.ProcessEnv): CliConfig {
     if (!isRecord(input)) {
         throw configError("主配置必须是对象");
     }
@@ -265,7 +272,9 @@ export function parseCliConfig(input: unknown): CliConfig {
     const accounts = parseAccounts(raw);
     // [log] 段：kernel parseLogConfig 严格校验（非法值报错；未配置段 = undefined）
     const log =
-        raw["log"] !== undefined ? stripUndefinedFormat(parseLogSection(raw["log"])) : undefined;
+        raw["log"] !== undefined
+            ? stripUndefinedFormat(parseLogSection(raw["log"], env))
+            : undefined;
     return {
         dataDir,
         autoRestart,

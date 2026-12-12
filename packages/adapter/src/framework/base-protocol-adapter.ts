@@ -68,6 +68,13 @@ export interface ProtocolHooks<TConfig = unknown> {
     onReload: (config: TConfig) => Promise<void>;
 }
 
+type Operation = "start" | "stop" | "reload";
+
+interface LifecycleOperation {
+    kind: Operation;
+    result: Promise<void>;
+}
+
 /**
  * 协议适配器骨架。
  * @typeParam TConfig - 协议配置类型
@@ -78,11 +85,8 @@ export abstract class BaseProtocolAdapter<TConfig> {
     protected readonly config: ConfigBase<TConfig>;
     protected readonly hooks: ProtocolHooks<TConfig>;
     private readonly broadcaster: EventBroadcaster | undefined;
-    private started = false;
-    /** 进行中的 start（并发调用去重，复用同一次初始化）。 */
-    private startPromise: Promise<void> | null = null;
-    /** 进行中的 stop（并发调用去重）。 */
-    private stopPromise: Promise<void> | null = null;
+    private state: "stopped" | "running" | "cleanup" = "stopped";
+    private tail: LifecycleOperation | undefined;
 
     constructor(opts: {
         config: ConfigBase<TConfig>;
@@ -95,71 +99,76 @@ export abstract class BaseProtocolAdapter<TConfig> {
         this.broadcaster = opts.broadcaster ?? new EventBroadcaster();
     }
 
-    /** 启动：加载配置 → 校验 → 协议层初始化（幂等；并发调用共享同一次初始化）。 */
-    async start(): Promise<void> {
-        if (this.stopPromise !== null) {
-            // stop 进行中：等清理落地（重启动语义，避免与 stop 交错）
-            await this.stopPromise;
-        }
-        if (this.started) {
-            return;
-        }
-        if (this.startPromise !== null) {
-            await this.startPromise;
-            return;
-        }
-        const run = (async () => {
-            const config = await this.config.load();
-            await this.hooks.onStart(config);
-            this.started = true;
-        })();
-        this.startPromise = run;
-        try {
-            await run;
-        } finally {
-            this.startPromise = null;
-        }
+    start(): Promise<void> {
+        return this.enqueue("start");
     }
 
-    /** 停止：协议层清理资源（幂等；并发调用共享同一次清理；start 进行中先等其落地）。 */
-    async stop(): Promise<void> {
-        if (this.startPromise !== null) {
-            // start 进行中：等它落地（失败 = 无资源需清理，走下方 started 判断）
-            await this.startPromise.catch(() => undefined);
-        }
-        if (!this.started) {
-            return;
-        }
-        if (this.stopPromise !== null) {
-            await this.stopPromise;
-            return;
-        }
-        const run = (async () => {
-            await this.hooks.onStop();
-            this.started = false;
-        })();
-        this.stopPromise = run;
-        try {
-            await run;
-        } finally {
-            this.stopPromise = null;
-        }
+    stop(): Promise<void> {
+        return this.enqueue("stop");
     }
 
-    /**
-     * 配置热更新：重新加载 → 校验 → 协议层处理。
-     * 未 start 时 no-op：onReload 的实现假定实例已在运行（先停旧传输再按新配置
-     * 重建），对未启动实例执行会留下「传输已启动但 started=false、后续 stop() 空转」
-     * 的状态不一致——热更新语义只对运行中实例成立。
-     */
-    async reload(): Promise<void> {
-        if (!this.started) {
+    reload(): Promise<void> {
+        return this.enqueue("reload");
+    }
+
+    private enqueue(kind: Operation): Promise<void> {
+        if (kind !== "reload" && this.tail?.kind === kind) {
+            return this.tail.result;
+        }
+        const previous = this.tail?.result ?? Promise.resolve();
+        // 前一操作的拒绝交给其调用方，仍按调用顺序执行后续请求。
+        const run = () => this.transition(kind);
+        const result = previous.then(run, run).finally(() => {
+            if (this.tail?.result === result) {
+                this.tail = undefined;
+            }
+        });
+        this.tail = { kind, result };
+        return result;
+    }
+
+    private async transition(kind: Operation): Promise<void> {
+        if (kind === "stop") {
+            await this.cleanup();
             return;
         }
-        // ConfigBase.reload() 原为 load() 的别名（已在 kernel 侧作为死代码删除），
-        // 热更新语义即重新 load，行为不变。
+        if (kind === "reload" && this.state !== "running") {
+            return;
+        }
+        if (kind === "start") {
+            if (this.state === "running") {
+                return;
+            }
+            await this.cleanup();
+        }
+
+        // 配置读失败时，旧传输和订阅尚未变化。
         const config = await this.config.load();
-        await this.hooks.onReload(config);
+        this.state = "cleanup";
+        try {
+            if (kind === "start") {
+                await this.hooks.onStart(config);
+            } else {
+                await this.hooks.onReload(config);
+            }
+            this.state = "running";
+        } catch (error) {
+            try {
+                await this.cleanup();
+            } catch {
+                // 保留原始异常和待清理状态，后续 stop/start 会重试，不能覆盖尚未释放的句柄。
+            }
+            throw error;
+        }
+    }
+
+    private async cleanup(): Promise<void> {
+        if (this.state === "stopped") {
+            return;
+        }
+        this.state = "cleanup";
+        await this.hooks.onStop();
+        this.state = "stopped";
     }
 
     /** 广播协议事件给所有 network 适配器。 */

@@ -44,7 +44,7 @@ export class Ob11EventPipeline {
         if (this.unsubscribes.length > 0) {
             return;
         }
-        // 启动 / 重连基准：早于此刻的历史消息与旧好友申请不再上报（issue #122）
+        // 启动 / 重连基准：早于此刻的历史消息与旧好友申请不再上报
         this.request.markStartup();
         const { msgChannel, groupChannel, friendChannel, buddyCacheEvents } = this.deps;
         this.essence.start(groupChannel);
@@ -53,8 +53,14 @@ export class Ob11EventPipeline {
                 logger: this.deps.logger,
                 includeRevokeUpdates: true,
             }),
+        );
+        this.unsubscribes.push(
             msgChannel.on("Msg/onRecvOfflineFileMsg", (a) => this.fileNotice.offlineFile(a)),
+        );
+        this.unsubscribes.push(
             msgChannel.on("Msg/onRecvSysMsg", (a) => this.sysMsg.handleRawArg(a)),
+        );
+        this.unsubscribes.push(
             msgChannel.on("Msg/onRecvOnlineFileMsg", (a) => this.fileNotice.onlineFile(a)),
         );
         if (groupChannel !== undefined) {
@@ -71,6 +77,8 @@ export class Ob11EventPipeline {
                             ),
                         );
                 }),
+            );
+            this.unsubscribes.push(
                 groupChannel.on("Group/onGroupEssenceListChange", (a) => this.essence.change(a)),
             );
         }

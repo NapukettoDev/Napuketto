@@ -65,6 +65,8 @@ export function validateServerTokens(
     }
 }
 
+export const listenerPortSchema = z.number().int().min(0).max(65535);
+
 /**
  * 传输实例 schema（enabled/host/port/token 骨架；HTTP 反向服务器与 WS 事件
  * 服务器共用同一结构，OB11 / Satori 仅默认端口不同）。
@@ -73,7 +75,7 @@ export function createServerSchema(defaultPort: number) {
     return z.object({
         enabled: z.boolean().default(false),
         host: z.string().default("127.0.0.1"),
-        port: z.number().int().default(defaultPort),
+        port: listenerPortSchema.default(defaultPort),
         /** 实例级 token，覆盖全局 token（缺省继承全局）。 */
         token: z.string().optional(),
     });

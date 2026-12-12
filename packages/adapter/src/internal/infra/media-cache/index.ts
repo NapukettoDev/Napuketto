@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { errorMessage, kernelError } from "@napuketto/kernel";
-import { collect, remove } from "./collector.js";
+import { collect, type RemovalProgress, remove } from "./collector.js";
 import { checkDirectory, checkRoot } from "./fs-inspector.js";
 import { leaseInternal, leasePath } from "./lease.js";
 import {
@@ -22,9 +22,14 @@ import {
 } from "./schema.js";
 import { locked, pin, scopes, unpin } from "./scope.js";
 
+interface Cleanup extends RemovalProgress {
+    lease?: string;
+}
+
 /** 只回收带所有权标记且符合目录布局的适配器缓存条目。 */
 export class MediaCache {
     private readonly roots = new Set<string>();
+    private readonly pending = new Set<Cleanup>();
     private readonly cacheName: string;
     private timer: NodeJS.Timeout | undefined;
     private starting: Promise<void> | undefined;
@@ -105,53 +110,59 @@ export class MediaCache {
             failed: false,
         };
         return await scopes.run(scope, async () => {
-            let result: T;
+            let published = false;
             try {
-                result = await task();
-            } catch (err) {
-                await this.finish(scope, false).catch((cleanup: unknown) => {
-                    this.options.logger?.warn(
-                        { error: errorMessage(cleanup) },
-                        "媒体动作失败后的清理失败",
-                    );
-                });
-                throw err;
+                const result = await task();
+                if (!scope.failed) {
+                    for (const [dir, { lifetime, file }] of scope.owned) {
+                        if (lifetime === "reference") {
+                            await locked(dirname(dir), () =>
+                                this.mark(dir, "reference", this.now() + this.ttl, { file }),
+                            );
+                        }
+                    }
+                    published = true;
+                }
+                return result;
+            } finally {
+                for (const [dir, { lifetime }] of scope.owned) {
+                    if (!published || lifetime === "temporary") await this.cleanup({ dir });
+                    unpin(dir);
+                }
+                for (const [dir, { lease }] of scope.pinned) {
+                    await this.cleanup({ dir, lease });
+                    unpin(dir);
+                }
             }
-            await this.finish(scope, !scope.failed);
-            return result;
         });
     }
 
-    private async finish(scope: Scope, success: boolean): Promise<void> {
-        const cleaned = await Promise.allSettled(
-            [...scope.owned].map(([dir, { lifetime, file }]) =>
-                locked(dirname(dir), async () => {
-                    if (success && lifetime === "reference") {
-                        await this.mark(dir, "reference", this.now() + this.ttl, { file });
-                    } else {
-                        await remove(dir, this.cacheName);
-                    }
-                }),
-            ),
-        );
-        const released = await Promise.allSettled(
-            [...scope.pinned].map(([dir, { lease }]) =>
-                locked(dirname(dir), async () => {
-                    try {
-                        await checkRoot(dirname(dir), this.cacheName);
-                        if ((await lstat(dir)).isSymbolicLink() || (await realpath(dir)) !== dir) {
-                            throw kernelError("媒体缓存租约边界已改变", "INVALID_STATE");
-                        }
-                        await unlink(join(dir, lease));
-                    } finally {
-                        unpin(dir);
-                    }
-                }),
-            ),
-        );
-        for (const dir of scope.owned.keys()) unpin(dir);
-        const failure = [...cleaned, ...released].find((result) => result.status === "rejected");
-        if (failure?.status === "rejected") throw failure.reason;
+    private async cleanup(item: Cleanup): Promise<void> {
+        const { dir, lease } = item;
+        try {
+            await locked(dirname(dir), async () => {
+                if (lease === undefined) return await remove(item, this.cacheName);
+                await checkRoot(dirname(dir), this.cacheName);
+                if ((await lstat(dir)).isSymbolicLink() || (await realpath(dir)) !== dir) {
+                    throw kernelError("媒体缓存租约边界已改变", "INVALID_STATE");
+                }
+                await unlink(join(dir, lease));
+            });
+        } catch (err) {
+            if (!missing(err)) {
+                this.pending.add(item);
+                try {
+                    this.options.logger?.warn(
+                        { category: lease === undefined ? "media_remove" : "media_release" },
+                        "媒体清理失败，下次扫描重试",
+                    );
+                } catch {
+                    // 诊断输出不可用时仍要释放内存引用，并保留原动作结果。
+                }
+                return;
+            }
+        }
+        this.pending.delete(item);
     }
 
     /** 下载或写入前先分配条目；写入方可返回同条目内重命名后的文件。 */
@@ -178,7 +189,7 @@ export class MediaCache {
         try {
             const output = await this.writeEntry(dir, extension, writer, inputName);
             await locked(root, async () => {
-                const bytes = await collect(root, this.cacheName, () => this.now());
+                const bytes = await collect(root, this.cacheName, this.now, this.pending);
                 if (bytes > this.maxBytes) {
                     throw kernelError(
                         "媒体缓存容量已满（引用期限或使用中租约保护）",
@@ -197,7 +208,7 @@ export class MediaCache {
             return output;
         } catch (err) {
             try {
-                await locked(root, () => remove(dir, this.cacheName));
+                await this.cleanup({ dir });
             } finally {
                 unpin(dir);
             }
@@ -209,7 +220,7 @@ export class MediaCache {
         return await locked(root, async () => {
             await mkdir(root, { recursive: true, mode: 0o700 });
             await checkRoot(root, this.cacheName);
-            await collect(root, this.cacheName, () => this.now());
+            await collect(root, this.cacheName, this.now, this.pending);
             for (let attempt = 0; attempt < 8; attempt++) {
                 const candidate = join(root, `entry-${process.pid}-${randomUUID()}`);
                 try {
@@ -258,6 +269,7 @@ export class MediaCache {
     }
 
     async sweep(): Promise<void> {
+        for (const item of [...this.pending]) await this.cleanup(item);
         for (const configuredRoot of this.roots) {
             let root: string;
             try {
@@ -273,7 +285,7 @@ export class MediaCache {
                     if (missing(err)) return;
                     throw err;
                 }
-                await collect(root, this.cacheName, () => this.now());
+                await collect(root, this.cacheName, this.now, this.pending);
             });
         }
     }

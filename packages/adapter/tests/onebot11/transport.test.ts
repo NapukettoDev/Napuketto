@@ -458,3 +458,45 @@ describe("access_token 查询参数解析失败兜底（恶意请求行）", () 
         }
     });
 });
+
+it("WS 处理异常和编码失败返回原 echo，按错误类别限频且后续请求仍可用", async () => {
+    const warnings: unknown[] = [];
+    let index = 0;
+    const set = assembleOb11Transports({
+        config: ob11ConfigSchema.parse({ wsServers: [LOOPBACK] }),
+        broadcaster: new EventBroadcaster(),
+        selfUin: "10001",
+        logger: { warn: (obj) => warnings.push(obj) },
+        handleRequest: async (_req, respond) => {
+            index++;
+            if (index < 3) throw new Error(TOKEN);
+            if (index === 3) respond(1n);
+            else respond({ status: "ok" });
+        },
+    });
+    const port = await openLoopback(set.servers[0]);
+    const ws = new WsTestClient(`ws://127.0.0.1:${port}`);
+    try {
+        await once(ws, "open");
+        for (const echo of [0, false, { id: 3 }, "ok"]) {
+            const reply = once(ws, "message");
+            ws.send(JSON.stringify({ action: "get_status", echo }));
+            const [raw] = await reply;
+            expect(JSON.parse(String(raw))).toMatchObject(
+                echo === "ok"
+                    ? { status: "ok" }
+                    : { status: "failed", retcode: 999, data: null, echo },
+            );
+        }
+        expect(warnings).toEqual(
+            ["ws_handler", "ws_encode"].map((category) => ({
+                category,
+                transport: "onebot11.wsServer",
+                index: 0,
+            })),
+        );
+    } finally {
+        ws.terminate();
+        await set.close();
+    }
+});
