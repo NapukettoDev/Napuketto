@@ -155,10 +155,10 @@ wrapper.node 原生回调
 
 ### 协议隔离
 
-`packages/loader/src/host/protocols/protocols.ts`（`startProtocols`）与 `assemble-ob11.ts` 为每个启用协议各建一个 `EventBroadcaster`（OB11 / Satori / Milky；
+`packages/loader/src/host/protocols/protocols.ts`（`startProtocols`）为每个启用协议各建一个 `EventBroadcaster`（OB11 / Satori / Milky；
 KuroBridge 是纯出向协议，无第三方接入门面，不需要广播器）。多协议同时启用也互不串台：OB11
-端口只有 `post_type` 信封，Satori 端口只有 `op/body` 信封。可选协议一律「账号协议段非空
-才装配」：未配置的不实例化、不订阅、不占端口。IPC 模式的 OB11 出口是独立链路
+端口只有 `post_type` 信封，Satori 端口只有 `op/body` 信封。包括 OB11 在内的网络协议仅在账号协议段非空时
+导入对应的 adapter 子路径并装配。IPC 模式的 OB11 出口是独立链路
 （`packages/loader/src/host/ipc/ob11-bridge.ts` 自己的广播器 → `sendEvent("ob11", ...)`）。
 
 OB11、Satori 与 Milky 从各账号协议段读取 `media.outboundPolicy`。IPC 动作桥将当前登录账号

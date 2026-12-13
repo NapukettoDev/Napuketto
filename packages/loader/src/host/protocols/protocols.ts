@@ -1,31 +1,101 @@
-/**
- * protocols.ts：协议装配入口（登录成功后）——IPC 模式跳过 OB11/Satori（插件直接消费 kernel 服务），
- * 非 IPC（cli）装配 OB11/Satori 网络传输。kernel 服务创建在 kernel-services.ts，装配在 assemble-ob11.ts。
- */
-
-import { isShuttingDown, registerShutdownHook } from "../../lifecycle/shutdown.js";
+import { isShuttingDown, registerShutdownHook, runShutdownHook } from "../../lifecycle/shutdown.js";
 import { log, logFatal } from "../../shared/boot-log.js";
 import { getErrorMessage } from "../../shared/type-guards.js";
 import { env, isEnvEnabled } from "../runtime/env.js";
 import { isConfigError } from "../runtime/errors.js";
-import { type HostConfig, protocolSections } from "../runtime/load-config.js";
+import {
+    type HostConfig,
+    type ProtocolSections,
+    protocolSections,
+} from "../runtime/load-config.js";
+import {
+    isAdapterCoreModule,
+    isKurobridgeModule,
+    isMilkyModule,
+    isOb11Module,
+    isSatoriModule,
+} from "../runtime/module-guards.js";
+import {
+    hasSection,
+    importNetworkModule,
+    importOptionalModule,
+    importSubpathModule,
+} from "../runtime/module-loader.js";
 import type {
     HostSessionLike,
     KernelLike,
     LogConfigLike,
     LoginResultLike,
 } from "../runtime/types.js";
-import { assembleOb11AndSatori } from "./assemble-ob11.js";
 import { createKernelServices, type KernelServices } from "./kernel-services.js";
+import {
+    type AdapterHandle,
+    assembleOptionalProtocols,
+    type OptionalModules,
+    stopAdapters,
+} from "./optional.js";
 
-/**
- * 登录成功后装配协议：IPC 模式返回 kernel 服务（供 ipc/server.ts），否则装配 OB11/Satori。
- *
- * 返回 null = 服务未装配（session 缺失 / OB11/Satori 装配失败）——调用方据此判
- * 引导失败。env 未注入 adapter/network 入口时「跳过装配」仍返回服务（合法运行形态，
- * 如纯 kernel 探测），不算失败。logCfg 为日志配置（loader logger 构造与接收行
- * 过滤用）。
- */
+/** 所有协议先完成模块加载与导出检查，再依次启动。启动失败时回收本次装配的全部实例。 */
+export async function assembleNetworkProtocols(
+    services: KernelServices,
+    { cfgFile, sections }: ProtocolSections,
+): Promise<() => Promise<void>> {
+    const activeAdapters: AdapterHandle[] = [];
+    let stopping: Promise<void> | undefined;
+    const stop = () => (stopping ??= stopAdapters(activeAdapters));
+    const adapterEntry = env.NAPUKETTO_ADAPTER_ENTRY;
+    const networkEntry = env.NAPUKETTO_NETWORK_ENTRY;
+    if (!Object.values(sections).some(hasSection)) {
+        return stop;
+    }
+    if (!adapterEntry || !networkEntry) {
+        log("bootstrap: NAPUKETTO_ADAPTER_ENTRY/NETWORK_ENTRY 未设置，跳过协议装配");
+        return stop;
+    }
+    const unregisterShutdown = registerShutdownHook(stop, "protocols");
+    try {
+        const network = await importNetworkModule(networkEntry);
+        const adapterCore = await importSubpathModule(adapterEntry, "core", isAdapterCoreModule);
+        const modules: OptionalModules = {
+            onebot11: await importOptionalModule(
+                adapterEntry,
+                "onebot11",
+                sections.onebot11,
+                isOb11Module,
+            ),
+            satori: await importOptionalModule(
+                adapterEntry,
+                "satori",
+                sections.satori,
+                isSatoriModule,
+            ),
+            kurobridge: await importOptionalModule(
+                adapterEntry,
+                "kurobridge",
+                sections.kurobridge,
+                isKurobridgeModule,
+            ),
+            milky: await importOptionalModule(adapterEntry, "milky", sections.milky, isMilkyModule),
+        };
+
+        const mediaBaseDir =
+            modules.onebot11 || modules.satori ? services.mediaBaseDir() : undefined;
+        await assembleOptionalProtocols(
+            { network, adapterCore, cfgFile, services, mediaBaseDir },
+            sections,
+            modules,
+            activeAdapters,
+        );
+        return stop;
+    } catch (e) {
+        await runShutdownHook(stop, "protocols");
+        throw e;
+    } finally {
+        unregisterShutdown();
+    }
+}
+
+/** IPC 动作桥独立挂载。网络协议装配失败时释放 kernel 服务，配置错误继续上抛。 */
 export async function startProtocols(
     kernel: KernelLike,
     session: HostSessionLike,
@@ -40,17 +110,12 @@ export async function startProtocols(
         return null;
     }
     if (isEnvEnabled(env.NAPUKETTO_IPC)) {
-        log("bootstrap: IPC 模式，跳过 OB11/Satori 装配（koishi 插件直接消费 kernel 服务）");
+        log("bootstrap: IPC 模式，跳过网络协议装配");
         return services;
     }
     const unregister = registerShutdownHook(() => services.dispose());
     try {
-        services.stopAdapters = await assembleOb11AndSatori(
-            kernel,
-            services,
-            loginResult,
-            selected,
-        );
+        services.stopAdapters = await assembleNetworkProtocols(services, selected);
     } catch (e) {
         services.dispose();
         // 配置校验失败重抛（ConfigError 契约）：沿 bootstrap 链传给

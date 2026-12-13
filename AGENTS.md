@@ -24,7 +24,7 @@ Napuketto：基于原生模块（`wrapper.node`）的自托管机器人框架，
    - **自建宿主路线**：标准 Node + stub（Win PE `QQNT.dll` / Linux ELF `LD_PRELOAD`），注入/worker 路线已淘汰。业务层优先官方 NAPI，逆向仅限 loader 私有 native 组件。
    - **零磁盘篡改**：只允许运行期内存操作，严禁改 QQ 安装目录二进制。
 4. **范围禁区**：不做 framework 模式、WebUI、插件系统、Proxy 事件老方案。
-5. **配置单一来源**：根 `napuketto.toml`（账号必填，协议嵌在 `[[accounts]]` 内，未写 = 不启用，OB11 缺段按空传输装配）。 优先级：`NAPUKETTO_CONFIG_JSON`（最高，零落盘）> `--data-dir` > `NAPUKETTO_DATA` > `<根>/.napuketto`。 配置校验失败退出码固定为 `78`。
+5. **配置单一来源**：根 `napuketto.toml`（账号必填，协议嵌在 `[[accounts]]` 内，网络协议缺段或空段不加载，OB11 IPC 动作桥独立挂载）。 优先级：`NAPUKETTO_CONFIG_JSON`（最高，零落盘）> `--data-dir` > `NAPUKETTO_DATA` > `<根>/.napuketto`。 配置校验失败退出码固定为 `78`。
 
 ## 代码风格与红线
 

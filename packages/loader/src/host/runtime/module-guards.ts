@@ -1,6 +1,6 @@
 /**
  * module-guards.ts：动态 `import()` 模块的运行时结构校验器。
- * bootstrap / assemble-ob11 / ob11-bridge 用 file:// 动态 import kernel / adapter / network，返回类型是
+ * bootstrap / protocols / ob11-bridge 用 file:// 动态 import kernel / adapter / network，返回类型是
  * `unknown`；这里以方法面守卫收窄，缺导出时抛显式错误，而不是 `as unknown as *ModuleLike` 到运行期才炸。
  */
 

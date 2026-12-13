@@ -25,9 +25,10 @@ logging ──采纳登录──→ assembling ──装配成功──→ ready
 ## 协议装配与编译期守卫
 
 - **首批事件**：装配缓存订阅、协议适配器与 IPC 转发后再注册原生桥。IPC 在 `sessioning` 期间最多暂存 128 帧、合计 16 MiB，成功写出 `ready` 后顺序发布；失败清空暂存，超限丢弃余下装配期事件。每代装配在消费者就绪后上报一次在线状态，触发的实时消息经已挂载的消费者接收。
-- **一协议一广播器**：`host/protocols/protocols.ts`（`startProtocols`）与 `assemble-ob11.ts` 为 OB11 / Satori / Milky 各自实例化 `EventBroadcaster`；KuroBridge 无广播器。可选协议按 `PROTOCOL_KEYS` 提取配置，段为空时不 `import` 对应 adapter 子路径（兑现 ADR-014）。
+- **按账号加载网络协议**：非 IPC 宿主只导入当前账号下非空协议段对应的 adapter 子路径。缺少 `onebot11` 或段为空时，跳过 OB11 的动作注册、媒体缓存、事件订阅和心跳。只要段中有字段，即使传输数组为空，也要加载并校验。所有协议段均为空时，跳过 network 和 adapter 的导入。
+- **一协议一广播器**：OB11 / Satori / Milky 各自实例化 `EventBroadcaster`，KuroBridge 无广播器。所有所需模块导入成功后才启动适配器，启动失败时回收已装配的实例。
 - **编译期构造入参守卫（`tests/host/runtime/protocol-types.test-d.ts`）**：`runtime/protocol-types.ts` 中的 `*AdapterOptionsLike` 逐字段镜像 adapter 选项（不用 `Record<string, unknown>` 逃生舱，也不静态 `import type` 含 `private` 成员的 kernel/adapter 类型）。类型测试直接对齐 adapter 源码类型，随根 `pnpm check`（`tsc --noEmit`）四向校验导出键、选项键、必填项与原始类型兼容。
 
 ## 配置快照与兼容性
 
-宿主在登录前读取一次配置，日志和两种协议入口共用。按实际登录 UIN 精确匹配账号；配置中找不到该账号、段类型错误、解析或显式读取失败均为配置错误。已匹配账号缺少 OB11 段时仅装配空传输。未指定配置且没有默认文件的独立 IPC 宿主允许使用空传输。公开 IPC schema 和解码器保留 log 帧供下游消费，宿主无需专用日志发送入口。
+宿主在登录前读取一次配置，日志和两种协议入口共用。按实际登录 UIN 精确匹配账号。配置中找不到该账号、段类型错误、解析或显式读取失败均为配置错误。IPC 动作桥独立于网络协议段，账号缺少 OB11 段或独立 IPC 宿主未指定配置且没有默认文件时，仍可使用默认媒体策略挂载动作和事件。公开 IPC schema 和解码器保留 log 帧供下游消费，宿主无需专用日志发送入口。

@@ -80,6 +80,29 @@ cliTest("默认启动优先读取合法内联配置，保留既有 TOML 且不�
     expect(await readdir(cli.root)).toEqual([]);
 });
 
+cliTest("config validate 仅加载非空协议段的 adapter 子路径", async ({ cli }) => {
+    const trace = `
+        import { registerHooks } from "node:module";
+        registerHooks({
+            resolve(specifier, context, next) {
+                if (specifier.startsWith("@napuketto/adapter")) console.error("protocol", specifier);
+                return next(specifier, context);
+            }
+        });
+    `;
+    const accounts = [
+        { qq: "10001", onebot11: {} },
+        { qq: "10002", milky: { enabled: true, port: 0 } },
+    ];
+    const result = await cli.run(
+        ["config", "validate"],
+        { NAPUKETTO_CONFIG_JSON: JSON.stringify({ accounts }) },
+        ["--import", `data:text/javascript,${encodeURIComponent(trace)}`],
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stderr.match(/^protocol .+$/gm)).toEqual(["protocol @napuketto/adapter/milky"]);
+});
+
 cliTest("config validate 报告实际生效的来源", async ({ cli }) => {
     await writeFile(cli.configPath, FILE_CONFIG);
 

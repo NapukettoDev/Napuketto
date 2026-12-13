@@ -103,6 +103,6 @@ CLI（单账号或 supervisor）
    载具层；业务层优先走官方 NAPI。逆向产物（RVA / Offset 表）不进公共仓库。
 7. **native 私有**：`packages/loader/native` 是私有 Git submodule，只分发编译后的 stub；
    公共仓库与 npm 包不包含逆向产物或腾讯二进制。
-8. **配置单一来源**：配置优先级为 `NAPUKETTO_CONFIG_JSON`（零落盘内联）> `--config` / `NAPUKETTO_CONFIG` > `<项目根>/napuketto.toml`。账号必填；可选协议没写协议段即不启用（OB11 始终装配，缺段时传输为空、不监听端口）。
+8. **配置单一来源**：配置优先级为 `NAPUKETTO_CONFIG_JSON`（零落盘内联）> `--config` / `NAPUKETTO_CONFIG` > `<项目根>/napuketto.toml`。账号必填。网络协议按账号的非空协议段加载，OB11 IPC 动作桥独立挂载。
 
 红线与当前决策的理由见 [decisions.md](decisions.md)。

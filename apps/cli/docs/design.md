@@ -30,7 +30,7 @@ apps/cli/src/
 │   ├── store.ts                 # CliConfigStore + 默认值 + 模板落盘 + 来源决议/加载
 │   ├── inline.ts                # NAPUKETTO_CONFIG_JSON 文本/文档/严格解析
 │   ├── sandbox.ts               # 沙箱写入路径校验
-│   ├── protocol-validate.ts     # config validate/apply 的协议段懒加载校验
+│   ├── protocol-validate.ts     # 启动、重载和配置命令共用的按需协议校验
 │   ├── template.ts              # 纯 TOML 片段渲染入口（tsdown 独立入口，路径固定）
 │   ├── raw.d.ts                 # *.toml?raw 模块声明
 │   └── wizard/                  # 向导专用纯逻辑
@@ -123,12 +123,10 @@ cli 内部的读取分两档，调用方必须按场景选择：
 
 启动入口一次性校验主配置、日志与协议段，单账号、supervisor 和宿主共用结果。显式 `-q` 只选择主配置内的账号，配置缺项时在定位 QQ 前返回 78。Windows 收图补丁默认关闭。托管子进程经环境接收序列化快照，文件来源另传原路径供相对媒体目录解析；内联来源不读写 TOML。显式重载验证完成后只影响后续启动。启动时先应用日志环境变量，再生成快照，未显式指定的文件级别跟随全局级别。默认启动和 supervisor 使用配置的退避延迟，显式多账号启动使用默认延迟。
 
-**`config validate` / `config apply` 的协议段校验**：主配置解析保持协议段为宽松对象，
-但这两条路径会懒加载 `@napuketto/adapter` 的四个协议 schema，对**非空**协议段做与
-loader 装配同口径的字段校验（空段 = 不启用，跳过）。`config apply` 必须在写盘前完成
-同一层校验，否则非法协议段会落进主配置、演化成「apply 通过但启动 exit 78」。
-启动和交互式 `reload` 使用同一校验器。新增协议时要同步登记进
-`config/protocol-validate.ts`。
+**协议段校验**覆盖启动、交互式 `reload`、`config validate` 和 `config apply` 等入口。
+CLI 按配置顺序检查全部账号，遇到非空协议段时才从 `@napuketto/adapter/<协议名>` 加载对应的
+schema，跳过缺段和空表。即使指定 `-q`，其他账号的非空段也要校验。宿主只装配实际登录账号的协议。
+`config apply` 写盘前必须通过同一校验。新增协议时同步登记进 `config/protocol-validate.ts`。
 
 各账号的 OB11、Milky、Satori 可配置 `media.localMediaRoots`。模板缺省空数组，
 现有集成可将共享媒体或导出目录加到对应账号协议段。路径基准与 IPC 相同，参考[配置指南](../../../docs/guides/configuration.md)。

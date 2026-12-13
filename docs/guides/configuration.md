@@ -83,7 +83,7 @@ enabled = true        # 可选，默认 true；supervisor 只拉起启用的账�
 
 | 协议 | 启用条件 | 高频字段 | 文档与 schema |
 |---|---|---|---|
-| OneBot 11 | 始终装配，缺段用默认值 | token、httpServers、wsServers | [onebot11.md](../protocols/onebot11.md) / [schema](../../packages/adapter/src/onebot11/helper/config.ts) |
+| OneBot 11 | 账号段非空，IPC 动作桥独立挂载 | token、httpServers、wsServers | [onebot11.md](../protocols/onebot11.md) / [schema](../../packages/adapter/src/onebot11/helper/config.ts) |
 | Satori | 账号段非空 | token、httpServers、wsServers | [satori.md](../protocols/satori.md) / [schema](../../packages/adapter/src/satori/helper/config.ts) |
 | KuroBridge | 账号段非空且含 url | url、token、commandPrefix | [kurobridge.md](../protocols/kurobridge.md) / [schema](../../packages/adapter/src/kurobridge/config.ts) |
 | Milky | 账号段非空且 enabled=true | enabled、host、port、token | [milky.md](../protocols/milky.md) / [schema](../../packages/adapter/src/milky/config.ts) |

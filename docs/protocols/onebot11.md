@@ -25,8 +25,10 @@ heartbeatInterval = 30000     # WS 探测心跳间隔（毫秒）
 ```
 
 另有 `httpPostUrls`（正向上报，支持 `timeoutMs`）、`wsReverseUrls`（正向 WS 客户端，支持 `heartbeatInterval` 与 `rejectUnauthorized`）与 `[accounts.onebot11.media]`（`outboundPolicy`、`localMediaRoots`、`messageBudget`），全量字段见
-`packages/adapter/src/onebot11/helper/config.ts` 与[配置指南](../guides/configuration.md#协议段)。OB11 始终装配；账号没写协议段时使用默认值
-（传输数组为空，不监听端口）。
+`packages/adapter/src/onebot11/helper/config.ts` 与[配置指南](../guides/configuration.md#协议段)。
+
+普通宿主仅在当前账号的 `onebot11` 段非空时加载 OB11。省略该段或仅写空表会跳过事件订阅与心跳。
+显式写入 `httpServers = []` 等字段仍会加载并校验配置。IPC 动作桥独立挂载，无需配置网络传输。
 
 ## 传输
 
