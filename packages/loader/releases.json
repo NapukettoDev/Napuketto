@@ -50,6 +50,14 @@
             "buildDate": "2026-12-08"
         },
         {
+            "version": "9.9.38-55723",
+            "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/4bf75e37/QQ_9.9.38_261216_x64_01.exe",
+            "sha256": "bc4d2872c1deddb0473869f789d6a214bfb44ca5c8a9f51864370e5196cebbc6",
+            "appid": 0,
+            "source": "official",
+            "buildDate": "2026-12-16"
+        },
+        {
             "version": "3.2.34-53644",
             "platform": "linux",
             "arch": "x64",
