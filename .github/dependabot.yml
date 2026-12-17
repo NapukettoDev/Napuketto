@@ -29,6 +29,8 @@ updates:
       ignore:
           # workspace 内部包：changesets 联动升版本，Dependabot 改了会打断发布链
           - dependency-name: "@napuketto/*"
+          # Node.js 版本基线由项目手动维护，避免 @types/node 自动跨版本升级
+          - dependency-name: "@types/node"
 
     - package-ecosystem: github-actions
       directory: "/"
