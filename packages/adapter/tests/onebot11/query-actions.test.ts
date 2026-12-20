@@ -76,6 +76,44 @@ it("精华列表按群和消息序号复用已登记 ID，未登记的列表项�
     }
 });
 
+it("陌生人查询同步返回整数 qq_level 和 level", async () => {
+    const profileApi = {
+        getStrangerInfo: vi.fn().mockResolvedValue({
+            user_id: 10001,
+            uid: "u_fixture",
+            nickname: "Fixture",
+            age: 0,
+            qid: "",
+            qq_level: 53,
+            sex: "male" as const,
+            long_nick: "",
+            reg_time: 915120000,
+            is_vip: false,
+            is_years_vip: false,
+            vip_level: 0,
+            remark: "",
+            status: 20,
+            login_days: 0,
+        }),
+    };
+    const api = new OneBotApi(
+        stub<OneBotApiOptions>({
+            self: { uin: "10001", nickname: "Bot" },
+            profileApi: stub<OneBotApiOptions["profileApi"]>(profileApi),
+        }),
+    );
+    const action = createOb11ActionRegistry({ api }).get("get_stranger_info");
+    if (action === undefined) throw new Error("缺少 get_stranger_info 动作");
+    expect(await action.handle({ user_id: 123456 })).toMatchObject({
+        retcode: 0,
+        data: {
+            user_id: 123456,
+            qq_level: 53,
+            level: 53,
+        },
+    });
+});
+
 it.each([0, -1, 10001.5, Number.MAX_SAFE_INTEGER + 1])(
     "陌生人查询通过 HTTP 和 WS 拒绝非法 QQ 号 %s",
     async (user_id) => {

@@ -4,6 +4,7 @@
  * ——字段缺失是 QQ 详情接口的常态，不能抛错。
  */
 import type { UserDetailInfoByUin } from "../../types/index.js";
+import type { RawQqLevel } from "../../types/services/profile-service.js";
 
 /** 陌生人信息（get_stranger_info 返回）。 */
 export interface StrangerInfo {
@@ -29,13 +30,42 @@ interface MergedDetail {
     coreInfo?: { nick?: string; remark?: string } | undefined;
     baseInfo?: { age?: number; qid?: string; sex?: number; longNick?: string } | undefined;
     vasInfo?: { svipFlag?: boolean; yearVipFlag?: boolean; vipLevel?: number } | undefined;
-    commonExt?: { qqLevel?: number; regTime?: number } | undefined;
+    qqLevel?: RawQqLevel | undefined;
+    regTime?: number | undefined;
     status?: number | undefined;
 }
 
 /** 宽松取值：undefined 时给默认值（null 也归默认）。 */
 function orDefault<T>(value: T | undefined, fallback: T): T {
     return value ?? fallback;
+}
+
+/** 非负整数归一化（负数 / NaN / Infinity 归零）。 */
+function toNonNegInt(value: number | undefined): number {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+        return 0;
+    }
+    return Math.trunc(value);
+}
+
+/**
+ * 归一化 QQ 等级：兼容直接整数与 QQNT 原生图标对象
+ * （企鹅=256 / 皇冠=64 / 太阳=16 / 月亮=4 / 星星=1）。
+ */
+export function normalizeQqLevel(raw: RawQqLevel | undefined): number {
+    if (typeof raw === "number") {
+        return toNonNegInt(raw);
+    }
+    if (raw !== null && typeof raw === "object") {
+        return (
+            toNonNegInt(raw.penguinNum) * 256 +
+            toNonNegInt(raw.crownNum) * 64 +
+            toNonNegInt(raw.sunNum) * 16 +
+            toNonNegInt(raw.moonNum) * 4 +
+            toNonNegInt(raw.starNum)
+        );
+    }
+    return 0;
 }
 
 /** 合并两份详情：优先 info（uid 完整详情），字段缺失回退 byUin（uin 初查详情）。 */
@@ -46,7 +76,8 @@ function mergeDetail(info: UserDetailInfoByUin, byUin: UserDetailInfoByUin): Mer
         coreInfo: pickField(infoSimple, byUinSimple, (s) => s?.coreInfo),
         baseInfo: pickField(infoSimple, byUinSimple, (s) => s?.baseInfo),
         vasInfo: pickField(infoSimple, byUinSimple, (s) => s?.vasInfo),
-        commonExt: pickField(info.detail, byUin.detail, (d) => d?.commonExt),
+        qqLevel: pickField(info.detail, byUin.detail, (d) => d?.commonExt?.qqLevel),
+        regTime: pickField(info.detail, byUin.detail, (d) => d?.commonExt?.regTime),
         status: pickField(infoSimple, byUinSimple, (s) => s?.status?.status),
     };
 }
@@ -78,10 +109,10 @@ export function flattenStrangerInfo(
         nickname: orDefault(d.coreInfo?.nick, ""),
         age: orDefault(d.baseInfo?.age, 0),
         qid: orDefault(d.baseInfo?.qid, ""),
-        qq_level: orDefault(d.commonExt?.qqLevel, 0),
+        qq_level: normalizeQqLevel(d.qqLevel),
         sex: mapSex(d.baseInfo?.sex),
         long_nick: orDefault(d.baseInfo?.longNick, ""),
-        reg_time: orDefault(d.commonExt?.regTime, 0),
+        reg_time: orDefault(d.regTime, 0),
         is_vip: orDefault(d.vasInfo?.svipFlag, false),
         is_years_vip: orDefault(d.vasInfo?.yearVipFlag, false),
         vip_level: orDefault(d.vasInfo?.vipLevel, 0),

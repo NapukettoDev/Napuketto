@@ -51,7 +51,8 @@ export function createFriendQueryActions(api: OneBotApi): Ob11Action[] {
                 return {
                     ...info,
                     user_id: payload.user_id,
-                } satisfies StrangerInfo;
+                    level: info.qq_level,
+                } satisfies StrangerInfo & { level: number };
             },
         }),
         defineOb11Action({

@@ -5,6 +5,18 @@
  */
 import type { GeneralCallResult } from "./msg-service.js";
 
+/** QQNT 原生 qqLevel 对象结构（企鹅/皇冠/太阳/月亮/星星）。 */
+export interface RawQqLevelObject {
+    penguinNum?: number;
+    crownNum?: number;
+    sunNum?: number;
+    moonNum?: number;
+    starNum?: number;
+}
+
+/** QQNT 原生 qqLevel 可能是整数或图标计数对象。 */
+export type RawQqLevel = number | RawQqLevelObject;
+
 /** 用户详情（getUserDetailInfoByUin / getUserDetailInfo 返回，宽松自研描述，待探测校准）。 */
 export interface UserDetailInfoByUin {
     detail?: {
@@ -17,7 +29,7 @@ export interface UserDetailInfoByUin {
             status?: { status?: number };
             relationFlags?: Record<string, unknown>;
         };
-        commonExt?: { qqLevel?: number; regTime?: number };
+        commonExt?: { qqLevel?: RawQqLevel; regTime?: number };
     };
     [key: string]: unknown;
 }
