@@ -115,9 +115,17 @@ export interface StrangerInfo {
     nickname: string;
     sex?: Sex;
     age?: number;
-    /** go-cqhttp 扩展。 */
+    /** go-cqhttp / NapCat 扩展。 */
     qid?: string;
     level?: number;
+    qq_level?: number;
+    long_nick?: string;
+    reg_time?: number;
+    is_vip?: boolean;
+    is_years_vip?: boolean;
+    vip_level?: number;
+    remark?: string;
+    status?: number;
     login_days?: number;
     uid?: string;
 }
