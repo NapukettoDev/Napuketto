@@ -1,5 +1,13 @@
 # @napuketto/adapter
 
+## 1.0.1
+
+### Patch Changes
+
+- b7d8558: 将 NT 原生 `commonExt.qqLevel` 图标对象换算为整数等级，并在 OneBot 11 `get_stranger_info` 同步输出 `level` 字段
+- Updated dependencies [b7d8558]
+  - @napuketto/kernel@1.0.1
+
 ## 1.0.0
 
 ### Major Changes
