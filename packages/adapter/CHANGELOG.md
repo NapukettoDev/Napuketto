@@ -1,5 +1,18 @@
 # @napuketto/adapter
 
+## 1.0.0
+
+### Major Changes
+
+- 71511b2: chore(release): 全仓发布 1.0.0 正式版本（进入标准 SemVer 周期）
+
+### Patch Changes
+
+- Updated dependencies [71511b2]
+  - @napuketto/kernel@1.0.0
+  - @napuketto/media@1.0.0
+  - @napuketto/network@1.0.0
+
 ## 0.29.2
 
 ### Patch Changes

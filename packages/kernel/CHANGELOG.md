@@ -1,5 +1,11 @@
 # @napuketto/kernel
 
+## 1.0.0
+
+### Major Changes
+
+- 71511b2: chore(release): 全仓发布 1.0.0 正式版本（进入标准 SemVer 周期）
+
 ## 0.21.1
 
 ### Patch Changes
