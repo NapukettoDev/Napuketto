@@ -13,12 +13,12 @@ engineStrict: true
 # （CI 的 node-version 口径），不再用 26。
 catalog:
   zod: ^4.6.7
-  hono: ^5.0.1
-  "@hono/node-server": ^2.1.11
-  ws: ^8.23.1
+  hono: ^5.0.3
+  "@hono/node-server": ^2.1.13
+  ws: ^8.23.3
   "@types/ws": ^8.18.2
   "@types/node": ^24.13.4
-  tsdown: ^0.23.8
+  tsdown: ^0.23.10
   vitest: ^5.1.2
   "@vitest/coverage-v8": ^5.1.2
 

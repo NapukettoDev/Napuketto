@@ -18,11 +18,27 @@ updates:
           day: monday
           time: "09:00"
           timezone: Asia/Shanghai
+      # 对齐 pnpm minimumReleaseAge（24h）并留出缓冲，避免新包未满冷却期就开 PR 导致 frozen-lockfile 失败
+      cooldown:
+          default-days: 2
       open-pull-requests-limit: 5
       groups:
           dependencies:
               patterns:
                   - "*"
+              # 静态门禁工具升级常引入新规则或格式变化，需要人工跑 pnpm fix / 调整规则，避免连坐常规依赖
+              exclude-patterns:
+                  - "@biomejs/biome"
+                  - "fallow"
+                  - "typescript"
+              update-types:
+                  - patch
+                  - minor
+          tooling:
+              patterns:
+                  - "@biomejs/biome"
+                  - "fallow"
+                  - "typescript"
               update-types:
                   - patch
                   - minor

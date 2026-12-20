@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants, createWriteStream } from "node:fs";
-import { open, realpath, rename, rm, stat } from "node:fs/promises";
+import { type FileHandle, open, realpath, rename, rm, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -13,7 +13,7 @@ export { checkMediaSignal } from "./media-semaphore.js";
 const WINDOWS_DRIVE = /^[a-z]:[\\/]/i;
 const NETWORK_OR_DEVICE_PATH = /^[\\/]{2}/;
 const PROTOCOL_PREFIX = /^[a-z][a-z\d+.-]*:/i;
-export const MAX_VIDEO_PIXELS = 3840 * 2160;
+export const MAX_VIDEO_PIXELS: number = 3840 * 2160;
 const MAX_FFMPEG_ALLOCATION = String(128 * 1024 * 1024);
 export const mediaProcesses: MediaSemaphore = new MediaSemaphore(2, 16);
 const MEDIA_ENV = new Set([
@@ -50,7 +50,24 @@ export const FFMPEG_WORK_OPTIONS: readonly string[] = [
     "-xerror",
 ];
 
-export function mediaProcessOptions(timeout: number, cancelSignal?: AbortSignal) {
+export interface MediaProcessOptions {
+    readonly cancelSignal?: AbortSignal;
+    readonly reject: false;
+    readonly timeout: number;
+    readonly killSignal: "SIGTERM";
+    readonly forceKillAfterDelay: number;
+    readonly cleanup: true;
+    readonly stdin: "ignore";
+    readonly windowsHide: true;
+    readonly maxBuffer: number;
+    readonly extendEnv: false;
+    readonly env: NodeJS.ProcessEnv;
+}
+
+export function mediaProcessOptions(
+    timeout: number,
+    cancelSignal?: AbortSignal,
+): MediaProcessOptions {
     return {
         ...(cancelSignal === undefined ? {} : { cancelSignal }),
         reject: false,
@@ -67,10 +84,10 @@ export function mediaProcessOptions(timeout: number, cancelSignal?: AbortSignal)
                 MEDIA_ENV.has(process.platform === "win32" ? key.toUpperCase() : key),
             ),
         ),
-    } as const satisfies Options;
+    } satisfies Options;
 }
 
-export function mediaOutputLimit(hardLimit: number, callerLimit = hardLimit): number {
+export function mediaOutputLimit(hardLimit: number, callerLimit: number = hardLimit): number {
     if (!Number.isSafeInteger(callerLimit) || callerLimit < 0) {
         throw new MediaSizeLimitError("媒体输出上限必须是非负安全整数");
     }
@@ -92,7 +109,7 @@ function assertLocalPath(input: string): void {
 /** Absolute paths protect option-like filenames; realpath also checks symlink targets. No root sandbox. */
 export async function localMediaPath(
     input: string,
-    maxBytes = Number.MAX_SAFE_INTEGER,
+    maxBytes: number = Number.MAX_SAFE_INTEGER,
 ): Promise<string> {
     assertLocalPath(input);
     try {
@@ -121,7 +138,7 @@ async function assertMediaOutput(path: string, maxBytes: number): Promise<void> 
     }
 }
 
-export async function openMediaInput(path: string) {
+export async function openMediaInput(path: string): Promise<FileHandle> {
     return await open(
         path,
         constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NONBLOCK),

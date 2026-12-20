@@ -56,7 +56,7 @@ pnpm start
 </details>
 
 <details>
-<summary>使用 Docker 部署（仅支持 linux/amd64）</summary>
+<summary>使用 Docker 部署</summary>
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/NapukettoDev/Napuketto/main/docker/compose.yaml -o compose.yaml
