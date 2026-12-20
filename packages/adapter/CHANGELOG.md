@@ -1,5 +1,12 @@
 # @napuketto/adapter
 
+## 0.29.2
+
+### Patch Changes
+
+- Updated dependencies [f5e730a]
+  - @napuketto/media@0.7.4
+
 ## 0.29.1
 
 ### Patch Changes
