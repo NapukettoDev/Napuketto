@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
-# Napuketto 官方运行镜像（linux/amd64）
+# Napuketto 官方运行镜像（linux/amd64、linux/arm64）
 #
 # 设计要点：
 # - **不内置腾讯二进制**（ADR-019）：官方 Linux deb 由 loader 在首启时下载、解包到
@@ -87,7 +87,8 @@ RUN groupadd --gid 1000 node \
 # wrapper.node 的运行期依赖（详见 docs/guides/operations.md「Linux 原生宿主」）：
 #   libx11-6 / libx11-xcb1 / libxext6 / libxcb1 —— 加载期 DT_NEEDED，不需要 X server
 #   libgnutls30 —— libbugly 的隐藏依赖（loader 会 LD_PRELOAD）
-#   libgssapi-krb5-2 / libgcrypt20 / libuuid1 / libstdc++6 / zlib1g —— 传递依赖
+#   libgssapi-krb5-2 / libgcrypt20 / libuuid1 / libstdc++6 / zlib1g —— 传递依赖（arm64 需 preload libuuid1）
+#   7zip —— Linux arm64 首启解官方 deb 用（x64 优先用 loader 内置 7zz）
 #   ca-certificates —— loader 从腾讯 CDN 下载 deb（https）
 #   tzdata —— TZ 生效
 # setpriv 在 util-linux 包里（Debian 基础镜像自带），不再安装 gosu。
@@ -105,6 +106,7 @@ RUN apt-get update \
         libgnutls30 \
         libstdc++6 \
         zlib1g \
+        7zip \
     && rm -rf /var/lib/apt/lists/*
 
 # strip 过的 node + 已安装的 CLI（含 bin/napuketto 软链）

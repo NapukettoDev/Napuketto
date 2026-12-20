@@ -16,11 +16,11 @@ export const LINE_SPLIT = /\r?\n/;
 export const LINUX_HOME_DIRNAME = "home";
 
 /**
- * loader 包内 Linux stub 路径（native/prebuilt/linux-x64/libnapuketto_stub.so）。
- * 只入库 x64（经真机验证）；arm64 等其他架构用 `NAPUKETTO_LINUX_STUB` 显式指定。
+ * loader 包内 Linux stub 路径（`native/prebuilt/linux-<arch>/libnapuketto_stub.so`）。
+ * 支持通过 `NAPUKETTO_LINUX_STUB` 显式覆盖。
  */
-export function defaultLinuxStubPath(): string {
-    return join(packageRoot(), "native", "prebuilt", "linux-x64", "libnapuketto_stub.so");
+export function defaultLinuxStubPath(arch: string = process.arch): string {
+    return join(packageRoot(), "native", "prebuilt", `linux-${arch}`, "libnapuketto_stub.so");
 }
 
 /** 按架构给 gnutls 候选路径（Ubuntu/Debian 多架构目录）。 */
@@ -31,9 +31,17 @@ export function gnutlsCandidates(arch: string = process.arch): string[] {
     return ["/usr/lib/x86_64-linux-gnu/libgnutls.so.30"];
 }
 
-/** 解析系统 libgnutls.so.30（候选路径 > ldconfig -p）。找不到返回 null。 */
-export function resolveGnutls(arch: string = process.arch): string | null {
-    for (const candidate of gnutlsCandidates(arch)) {
+/** 按架构给 libuuid 候选路径（arm64 wrapper.node 缺少 DT_NEEDED，需与 stub 一并 preload）。 */
+export function uuidCandidates(arch: string = process.arch): string[] {
+    if (arch === "arm64") {
+        return ["/usr/lib/aarch64-linux-gnu/libuuid.so.1"];
+    }
+    return ["/usr/lib/x86_64-linux-gnu/libuuid.so.1"];
+}
+
+/** 解析系统共享库（候选路径 > ldconfig -p）。找不到返回 null。 */
+function resolveSharedLib(candidates: readonly string[], soname: string): string | null {
+    for (const candidate of candidates) {
         if (existsSync(candidate)) {
             return candidate;
         }
@@ -43,7 +51,7 @@ export function resolveGnutls(arch: string = process.arch): string | null {
         return null;
     }
     for (const line of probe.stdout.split(LINE_SPLIT)) {
-        if (!line.includes("libgnutls.so.30")) {
+        if (!line.includes(soname)) {
             continue;
         }
         const path = line.split("=>")[1]?.trim();
@@ -52,6 +60,16 @@ export function resolveGnutls(arch: string = process.arch): string | null {
         }
     }
     return null;
+}
+
+/** 解析系统 libgnutls.so.30（候选路径 > ldconfig -p）。找不到返回 null。 */
+export function resolveGnutls(arch: string = process.arch): string | null {
+    return resolveSharedLib(gnutlsCandidates(arch), "libgnutls.so.30");
+}
+
+/** 解析系统 libuuid.so.1（候选路径 > ldconfig -p）。找不到返回 null。 */
+export function resolveUuid(arch: string = process.arch): string | null {
+    return resolveSharedLib(uuidCandidates(arch), "libuuid.so.1");
 }
 
 /** LD_PRELOAD 禁止出现的分隔符（冒号与任意空白字符，以及 NUL）。 */
@@ -65,9 +83,18 @@ function assertSafePreloadPath(entry: string, label: string): string {
     return entry;
 }
 
-/** LD_PRELOAD 值：stub 必须在前，gnutls 紧随（顺序无关但保持稳定）。 */
-export function linuxPreload(stubPath: string, gnutlsPath: string): string {
-    return `${assertSafePreloadPath(stubPath, "stub")}:${assertSafePreloadPath(gnutlsPath, "gnutls")}`;
+/** LD_PRELOAD 值：stub 必须在前，gnutls 紧随，额外库（如 arm64 的 libuuid）追加其后。 */
+export function linuxPreload(
+    stubPath: string,
+    gnutlsPath: string,
+    extraPaths: readonly string[] = [],
+): string {
+    const entries = [
+        assertSafePreloadPath(stubPath, "stub"),
+        assertSafePreloadPath(gnutlsPath, "gnutls"),
+        ...extraPaths.map((entry) => assertSafePreloadPath(entry, "extra")),
+    ];
+    return entries.join(":");
 }
 
 /** 解析 Linux 原生 node：当前进程就是 node 直接用，否则 `which node`。 */

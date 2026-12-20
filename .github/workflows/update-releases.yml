@@ -5,7 +5,7 @@ name: update-releases
 #   抓取 QQ 官方下载配置（rainbow pcConfig.json，im.qq.com 新版 SPA 的数据源）
 #   → 解析最新版号与下载链接 → 下载安装包计算 sha256 → 用内置 7-Zip 解析安装包
 #   内部版本目录名（含构建号）→ 更新 releases.json（保留历史、按版本递增）。
-# Linux 仅自动登记 x64，旧版清单或单架构下载失败不阻塞 Windows。
+# Linux 自动登记 x64 与 arm64，旧版清单或单架构下载失败不阻塞 Windows。
 # CDN 路径拦截区分大小写，源站路径匹配不区分，下载前将 QQNTV2 转为小写。
 # 更新失败通过追踪 issue 报警。脚本由 Node 直接执行，离线入口守卫见
 # tooling/releases/update-releases.import.test.ts。

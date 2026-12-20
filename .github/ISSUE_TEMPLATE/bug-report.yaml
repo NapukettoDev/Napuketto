@@ -32,6 +32,7 @@ body:
           options:
               - Windows 10 / 11（标准 Node + stub QQNT.dll）
               - Linux x64（LD_PRELOAD stub 宿主）
+              - Linux arm64（LD_PRELOAD stub 宿主）
               - Docker 官方镜像（ghcr.io/napukettodev/napuketto）
               - 其他或不确定
       validations:

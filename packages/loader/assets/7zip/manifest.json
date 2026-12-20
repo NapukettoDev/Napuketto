@@ -11,6 +11,17 @@
             "License-linux.txt": "bfcb66ce77b67efd57465ecce23425841e1defba4307fcb012080cccfc11a870"
         }
     },
+    "linux-arm64": {
+        "version": "25.01",
+        "archive": {
+            "name": "7z2501-linux-arm64.tar.xz",
+            "url": "https://github.com/ip7z/7zip/releases/download/25.01/7z2501-linux-arm64.tar.xz",
+            "sha256": "39c5140f02ce4436599303c59a149f654cb1bbc47cdc105a942120d747ae040d"
+        },
+        "files": {
+            "7zz": "e5ab3818754b9f10b6b446da29586c2dc4920b1065d6870448864b2afd2f36d8"
+        }
+    },
     "windows-x64": {
         "version": "26.02",
         "archive": {

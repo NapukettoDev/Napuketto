@@ -341,8 +341,8 @@ importers:
         specifier: ^2.4.0
         version: 2.4.0
       silkr:
-        specifier: ^1.0.0
-        version: 1.0.0
+        specifier: ^1.2.0
+        version: 1.2.0
     devDependencies:
       tsdown:
         specifier: 'catalog:'
@@ -822,34 +822,54 @@ packages:
   '@sec-ant/readable-stream@0.4.1':
     resolution: {integrity: sha512-831qok9r2t8AlxLko40y2ebgSDhenenCatLVeW/uBtnHPyhHOvG0C7TvfgecV+wHzIm5KUICgzmVpWS+IMEAeg==}
 
-  '@silkr/silkr-darwin-arm64@1.0.0':
-    resolution: {integrity: sha512-6bWWuEqIyYsSNh2G5nODT000MTMOl/10TXFZCrtjCo973NWt7aTr3UXzREiPb5bcpFvBisc9zTKdOgEec3FypQ==}
+  '@silkr/silkr-darwin-arm64@1.2.0':
+    resolution: {integrity: sha512-dVSQFaxiowjEHTa/ePTkK0op853EByx9pPNKGPG+La3J3TI7p8YBGIAqYxwp00TPM1qX8Sdd2MiG+VAAF+r/pA==}
     engines: {node: ^20.17.0 || ^22.13.0 || >=23.5.0}
     cpu: [arm64]
     os: [darwin]
 
-  '@silkr/silkr-darwin-x64@1.0.0':
-    resolution: {integrity: sha512-1j4uj0ZqguVPDDtlzyTFbvY9zydHE3zY03MldnntERpSNFnNOFhgooRNcJqIhc0VyceLjGdCcMXZshDc5rYsPg==}
+  '@silkr/silkr-darwin-x64@1.2.0':
+    resolution: {integrity: sha512-c2A6LaJj0BnjNrHh9uv3qBY+hEDH9PGBD1lHdoiI47iRA67bawCewqxU+IrPaQjB6C2AF1L2uY/apevTJLAP4Q==}
     engines: {node: ^20.17.0 || ^22.13.0 || >=23.5.0}
     cpu: [x64]
     os: [darwin]
 
-  '@silkr/silkr-linux-x64-gnu@1.0.0':
-    resolution: {integrity: sha512-IG9Z10wcSCGU6avz6LGciivV0Gozi6rZosnnMWa/fWZKvygZfHAsTBmgVlvKlYSsnCHWgfAiAPBDYBo5zW88oA==}
+  '@silkr/silkr-linux-arm64-gnu@1.2.0':
+    resolution: {integrity: sha512-N95CgiAbpwE6BW1uGzVTPjEG3csnTx89+FuOdt2a8LLpqzPXsMLeL7Bbyd7U9WpzQjwHP7ZObxzqnZiO7MpNmw==}
+    engines: {node: ^20.17.0 || ^22.13.0 || >=23.5.0}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@silkr/silkr-linux-arm64-musl@1.2.0':
+    resolution: {integrity: sha512-KNzUPwhzahgDXBkPGjHDRuLPIY1YaLZ2VlZ+uKTaFZxCzb6Gao83Fam7qCDmlzutbjYJdIa/0gWQHqpr4acyPw==}
+    engines: {node: ^20.17.0 || ^22.13.0 || >=23.5.0}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@silkr/silkr-linux-x64-gnu@1.2.0':
+    resolution: {integrity: sha512-eunrmWhqyyZGFLGhVxOMVXcvmvnSBdLKsHM+YOEglFIYtM+i6MaWxwjlYX8MjgKy0gCdlc+URX1yffNtvmObvg==}
     engines: {node: ^20.17.0 || ^22.13.0 || >=23.5.0}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@silkr/silkr-linux-x64-musl@1.0.0':
-    resolution: {integrity: sha512-1Y4FQSmkb1icKzOHWzZ1OloCnGlnYMW6jAUa/OHfsXoDKOOxISaf4uKZnb2E8FXcE0T7SCmiB/kIXkxt9hQIOQ==}
+  '@silkr/silkr-linux-x64-musl@1.2.0':
+    resolution: {integrity: sha512-spapnC1TDQuTqRmLoCPEuVA7R0H2wgMVpAEG5o72UlNWWodMLYgr6RNTrTyW0iQVY3cz2oimaaSeztEmdwhElQ==}
     engines: {node: ^20.17.0 || ^22.13.0 || >=23.5.0}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@silkr/silkr-win32-x64-msvc@1.0.0':
-    resolution: {integrity: sha512-/ovUh4ZIe3gCp0vM3m4v3ncEaO0supT+rYq/NHX5cOuQsXOg1COJ/xMbU846ZDJX8Dwloj8kXAdPt4KDn+S6zA==}
+  '@silkr/silkr-win32-arm64-msvc@1.2.0':
+    resolution: {integrity: sha512-JU5yI8F36gHNGuKSOHiLmBCF3BygJTdBzncWB0gchrIHKMpN9PgpLN4Js2vGlmQ/j+lVrJloOAYmCpwZqfWO7w==}
+    engines: {node: ^20.17.0 || ^22.13.0 || >=23.5.0}
+    cpu: [arm64]
+    os: [win32]
+
+  '@silkr/silkr-win32-x64-msvc@1.2.0':
+    resolution: {integrity: sha512-8iMBPpDe7R9/2bi7VtZrwLY0/IqwOrWTAJEgBq5wqe5mrZxUKkLCPQKNSEh2YDhNWsQV+upcrrPy/fjpkgtivg==}
     engines: {node: ^20.17.0 || ^22.13.0 || >=23.5.0}
     cpu: [x64]
     os: [win32]
@@ -1422,8 +1442,8 @@ packages:
     resolution: {integrity: sha512-bzyZ1e88w9O1iNJbKnOlvYTrWPDl46O1bG0D3XInv+9tkPrxrN8jUUTiFlDkkmKWgn1M6CfIA13SuGqOa9Korw==}
     engines: {node: '>=14'}
 
-  silkr@1.0.0:
-    resolution: {integrity: sha512-rOdG8bPVK2M+6lisbMwP6mGLyKOvW0/RnCGGj5/WcQxe4lc0QiHmGwncKR7RA/8j/phaudXskBjNJg68vxLm+Q==}
+  silkr@1.2.0:
+    resolution: {integrity: sha512-CWOeV5yLYR6b4uw61Q/E2thcuIdVL0FPgiNKvbq/59fYJXnaClZB++F8yj4l3R6aXN+l+9ijpI+sZSQ3xPPv5w==}
     engines: {node: ^20.17.0 || ^22.13.0 || >=23.5.0}
 
   sisteransi@2.0.0:
@@ -2021,19 +2041,28 @@ snapshots:
 
   '@sec-ant/readable-stream@0.4.1': {}
 
-  '@silkr/silkr-darwin-arm64@1.0.0':
+  '@silkr/silkr-darwin-arm64@1.2.0':
     optional: true
 
-  '@silkr/silkr-darwin-x64@1.0.0':
+  '@silkr/silkr-darwin-x64@1.2.0':
     optional: true
 
-  '@silkr/silkr-linux-x64-gnu@1.0.0':
+  '@silkr/silkr-linux-arm64-gnu@1.2.0':
     optional: true
 
-  '@silkr/silkr-linux-x64-musl@1.0.0':
+  '@silkr/silkr-linux-arm64-musl@1.2.0':
     optional: true
 
-  '@silkr/silkr-win32-x64-msvc@1.0.0':
+  '@silkr/silkr-linux-x64-gnu@1.2.0':
+    optional: true
+
+  '@silkr/silkr-linux-x64-musl@1.2.0':
+    optional: true
+
+  '@silkr/silkr-win32-arm64-msvc@1.2.0':
+    optional: true
+
+  '@silkr/silkr-win32-x64-msvc@1.2.0':
     optional: true
 
   '@sindresorhus/merge-streams@4.0.0': {}
@@ -2493,13 +2522,16 @@ snapshots:
 
   signal-exit@4.1.0: {}
 
-  silkr@1.0.0:
+  silkr@1.2.0:
     optionalDependencies:
-      '@silkr/silkr-darwin-arm64': 1.0.0
-      '@silkr/silkr-darwin-x64': 1.0.0
-      '@silkr/silkr-linux-x64-gnu': 1.0.0
-      '@silkr/silkr-linux-x64-musl': 1.0.0
-      '@silkr/silkr-win32-x64-msvc': 1.0.0
+      '@silkr/silkr-darwin-arm64': 1.2.0
+      '@silkr/silkr-darwin-x64': 1.2.0
+      '@silkr/silkr-linux-arm64-gnu': 1.2.0
+      '@silkr/silkr-linux-arm64-musl': 1.2.0
+      '@silkr/silkr-linux-x64-gnu': 1.2.0
+      '@silkr/silkr-linux-x64-musl': 1.2.0
+      '@silkr/silkr-win32-arm64-msvc': 1.2.0
+      '@silkr/silkr-win32-x64-msvc': 1.2.0
 
   sisteransi@2.0.0: {}
 

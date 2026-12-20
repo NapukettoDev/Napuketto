@@ -8,7 +8,11 @@ import { z } from "zod";
 
 const LOADER_DIR = "packages/loader";
 const NATIVE_DIR = `${LOADER_DIR}/native`;
-const STUBS = ["prebuilt/win32-x64/QQNT.dll", "prebuilt/linux-x64/libnapuketto_stub.so"];
+const STUBS = [
+    "prebuilt/win32-x64/QQNT.dll",
+    "prebuilt/linux-x64/libnapuketto_stub.so",
+    "prebuilt/linux-arm64/libnapuketto_stub.so",
+];
 const NATIVE_FILES = new Set([
     ...STUBS.map((stub) => `package/native/${stub}`),
     "package/native/prebuilt/win32-x64/NOTICE.md",

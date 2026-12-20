@@ -10,7 +10,7 @@
 
 - 涉及包（包名 → 是否可发布 → 是否需要与其依赖一起升版）：
 - 影响的字段：files / exports / main / types / bin / peerDependencies / publishConfig
-- 是否影响 `@napuketto/loader` 的 native 产物入包（`native/prebuilt/win32-x64/QQNT.dll`、`native/prebuilt/linux-x64/libnapuketto_stub.so`）：
+- 是否影响 `@napuketto/loader` 的 native 产物入包（`native/prebuilt/win32-x64/QQNT.dll`、`native/prebuilt/linux-x64/libnapuketto_stub.so`、`native/prebuilt/linux-arm64/libnapuketto_stub.so`）：
 - 是否影响镜像链（`image.yml` 按 `@napuketto/cli@<版本>` tag 触发，等 npm 就绪后构建 full / slim 两个变体）：
 - 是否需要先于其它包发布（拓扑顺序约束）：
 

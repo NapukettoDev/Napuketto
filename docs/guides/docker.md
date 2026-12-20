@@ -6,7 +6,7 @@
 
 ## 部署形态与进程拓扑
 
-官方镜像 `ghcr.io/napukettodev/napuketto` 只发布 `linux/amd64`，容器内与原生部署共用同一套进程拓扑：
+官方镜像 `ghcr.io/napukettodev/napuketto` 发布 `linux/amd64` 与 `linux/arm64` 多架构清单，容器内与原生部署共用同一套进程拓扑：
 
 ```text
 entrypoint(sh) → setpriv node → CLI(supervisor) → 每账号 boot 进程 → 自建宿主 → dlopen wrapper.node
@@ -20,7 +20,7 @@ entrypoint(sh) → setpriv node → CLI(supervisor) → 每账号 boot 进程 �
 ## 前置条件
 
 - **Docker**：Engine 24+ 或 Docker Desktop，含 compose v2。
-- **架构**：仅 `linux/amd64`；arm64 未承诺交付。
+- **架构**：`linux/amd64`、`linux/arm64`。
 - **资源与出网**：镜像约 520MB（slim 240MB）+ 数据卷 300MB + 首启解包峰值 1GB；需能访问 `ghcr.io` 与 `qqdl.gtimg.cn`。
 
 ## 镜像变体与部署文件

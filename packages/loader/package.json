@@ -38,6 +38,7 @@
     "files": [
         "dist",
         "assets/7zip",
+        "native/prebuilt/linux-arm64",
         "native/prebuilt/linux-x64",
         "native/prebuilt/win32-x64",
         "releases.json"

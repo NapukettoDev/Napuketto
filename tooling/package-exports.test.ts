@@ -191,9 +191,10 @@ for (const dir of PUBLISHED_PACKAGES) {
 describe("@napuketto/loader 原生产物打包", () => {
     const { pkg } = readPackage("packages/loader");
 
-    it("files 同时包含 Windows 与 Linux stub 目录", () => {
+    it("files 同时包含 Windows 与 Linux（x64 / arm64）stub 目录", () => {
         expect(pkg.files).toContain("native/prebuilt/win32-x64");
         expect(pkg.files).toContain("native/prebuilt/linux-x64");
+        expect(pkg.files).toContain("native/prebuilt/linux-arm64");
     });
 });
 

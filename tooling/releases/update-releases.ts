@@ -42,8 +42,8 @@ const LINUX_PARAMS_RE = /var\s+params\s*=\s*(\{[\s\S]*?\})\s*;/;
 const CORE_VERSION_RE = /\/(\d+\.\d+\.\d+)\/release\//;
 /** 前缀 `./` 必须保留：deb 内 data.tar 路径带 `./`，否则 7z 静默匹配 0 文件。 */
 const LINUX_PKG_JSON = "./opt/QQ/resources/app/package.json";
-/** 当前自动维护的 Linux 架构（arm64 真机验证通过后直接加入即可）。 */
-const LINUX_ARCHES: readonly QqReleaseArch[] = ["x64"];
+/** 当前自动维护的 Linux 架构。 */
+const LINUX_ARCHES: readonly QqReleaseArch[] = ["x64", "arm64"];
 
 type WinRel = { marketingVersion: string; updateDate: string; x64Url: string };
 type LinuxRel = { marketingVersion: string; updateDate: string; x64Deb: string; arm64Deb: string };

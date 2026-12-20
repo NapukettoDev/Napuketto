@@ -1,10 +1,11 @@
 import { constants } from "node:fs";
 import { access, lstat, readdir, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import process from "node:process";
 import { errorMessage, getErrorCode, resolveQqGlobalPath } from "@napuketto/kernel";
 import {
     checkInstanceLock,
+    defaultLinuxStubPath,
     defaultStubDir,
     INSTANCE_LOCK_FILE,
     resolveQqFiles,
@@ -172,8 +173,7 @@ export async function inspectStub(stubDir?: string): Promise<DoctorFinding> {
     const windows = process.platform === "win32";
     const path = windows
         ? join(stubDir ?? process.env["NAPUKETTO_STUB_DIR"] ?? defaultStubDir(), "QQNT.dll")
-        : (process.env["NAPUKETTO_LINUX_STUB"] ??
-          join(dirname(defaultStubDir()), "linux-x64", "libnapuketto_stub.so"));
+        : (process.env["NAPUKETTO_LINUX_STUB"] ?? defaultLinuxStubPath());
     if ((await stat(path, { throwIfNoEntry: false }).catch(() => undefined))?.isFile()) {
         return { id, status: "pass", message: `找到 stub：${path}` };
     }

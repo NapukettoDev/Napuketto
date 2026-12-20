@@ -14,7 +14,9 @@ import { downloadFile } from "./download.js";
 import {
     assertSevenZipHash,
     findBundledSevenZip,
+    type LinuxSevenZipManifest,
     linuxSevenZip,
+    linuxSevenZipForArch,
     matchesSevenZipHash,
 } from "./manifests/seven-zip.js";
 
@@ -133,79 +135,102 @@ export async function runSevenZip(
 }
 
 /** 7-Zip 官方归档或其 HTTPS 镜像。二者使用同一份归档摘要。 */
-export function linuxSevenZipUrl(): string {
-    const url = URL.parse(process.env["NAPUKETTO_7Z_URL"] ?? linuxSevenZip.archive.url);
+export function linuxSevenZipUrl(arch: string = process.arch): string {
+    const entry = linuxSevenZipForArch(arch) ?? linuxSevenZip;
+    const url = URL.parse(process.env["NAPUKETTO_7Z_URL"] ?? entry.archive.url);
     if (url?.protocol !== "https:") {
         throw new Error("NAPUKETTO_7Z_URL 必须是有效的 HTTPS 地址");
     }
     return url.href;
 }
 
-/** Linux x64 优先使用内置 7zz，其次复用已验证缓存，再下载固定版本。 */
+/**
+ * 确保 Linux 7-Zip 可用：
+ *   - 显式 `NAPUKETTO_7Z_PATH` 优先；
+ *   - x64：内置 `assets/7zip/7zz` > 数据根缓存 > 自动下载官方 linux-x64；
+ *   - arm64：系统 PATH（`7zz`/`7z`）> 数据根缓存 > 自动下载官方 linux-arm64（不内置进 npm 包）；
+ *   - 其他架构：仅系统 PATH。
+ */
 export async function ensureLinuxSevenZip(
     options: { dataRoot?: string; arch?: string } = {},
 ): Promise<{ exe: string; source: string }> {
-    // 0. 非 x64（arm64 等）：内置 7zz 是 x86-64 ELF，执行会直接 cannot execute
-    //    → 只能用系统 7-Zip（数据根缓存与官网下载兜底同样都是 x64 产物，跳过）
-    if (!bundledSevenZipSupported("linux", options.arch ?? process.arch)) {
+    const envPath = process.env["NAPUKETTO_7Z_PATH"];
+    if (envPath !== undefined && envPath !== "" && existsSync(envPath)) {
+        return { exe: envPath, source: "环境变量 NAPUKETTO_7Z_PATH" };
+    }
+
+    const arch = options.arch ?? process.arch;
+    const spec = linuxSevenZipForArch(arch);
+
+    // 1. 内置资产（仅 x64 随发布包内置）
+    if (bundledSevenZipSupported("linux", arch)) {
+        const bundled = findBundledSevenZip(join(packageRoot(), "assets", "7zip"), "linux");
+        if (bundled !== null) {
+            // npm 安装可能丢失执行位，保险设置（失败不阻塞：execFile 报 EACCES 时由调用方提示）
+            await chmod(bundled, 0o755).catch(() => {
+                // best-effort：缺执行位时后续解包会明确报 EACCES，不在此中断
+            });
+            return { exe: bundled, source: "内置资产 assets/7zip" };
+        }
+    } else {
+        // 非 x64 优先用系统 7-Zip（如 Docker 预装 7zip 时零网络请求、也不需要 xz-utils）
         const system = findSystemSevenZip();
         if (system !== null) {
             return { exe: system, source: "系统 PATH（当前架构无内置 7zz）" };
         }
-        throw new Error(
-            `当前架构（${options.arch ?? process.arch}）没有可用的 7-Zip：内置 7zz 是 x86-64 二进制，` +
-                "无法在本机执行。请安装系统 7-Zip（Debian/Ubuntu: apt install 7zip 或 p7zip-full；" +
-                "Fedora: dnf install p7zip），或用 NAPUKETTO_7Z_PATH 指定可执行文件",
-        );
+        if (spec === null) {
+            throw new Error(
+                `当前架构（${arch}）没有可用的 7-Zip：内置 7zz 是 x86-64 二进制，` +
+                    "无法在本机执行。请安装系统 7-Zip（Debian/Ubuntu: apt install 7zip 或 p7zip-full；" +
+                    "Fedora: dnf install p7zip），或用 NAPUKETTO_7Z_PATH 指定可执行文件",
+            );
+        }
     }
 
-    // 1. 内置资产（发布包自带）：dist 与 assets 同层（tsdown 构建后 dist/，资产在包根 assets/）
-    const bundled = findBundledSevenZip(join(packageRoot(), "assets", "7zip"), "linux");
-    if (bundled !== null) {
-        // npm 安装可能丢失执行位，保险设置（失败不阻塞：execFile 报 EACCES 时由调用方提示）
-        await chmod(bundled, 0o755).catch(() => {
-            // best-effort：缺执行位时后续解包会明确报 EACCES，不在此中断
-        });
-        return { exe: bundled, source: "内置资产 assets/7zip" };
-    }
-
-    // 旧版缓存可复用，但必须与官方文件一致。
+    // 2. 数据根缓存（按当前架构官方 SHA-256 校验，防止跨架构复用错误二进制）
+    const activeSpec = spec ?? linuxSevenZip;
     const dataRoot = resolveDataRoot(options.dataRoot);
     const cacheDir = join(dataRoot, "runtime", "7zip");
     const exe = join(cacheDir, "7zz");
-    if (existsSync(exe) && matchesSevenZipHash(exe, linuxSevenZip.files["7zz"])) {
+    if (existsSync(exe) && matchesSevenZipHash(exe, activeSpec.files["7zz"])) {
         return { exe, source: "数据根缓存 runtime/7zip" };
     }
 
-    await downloadLinuxSevenZip(cacheDir, exe);
-    return { exe, source: "自动下载（7-Zip 官方 linux 版）" };
+    // 3. 自动下载官方 7-Zip 归档（x64 / arm64）
+    await downloadLinuxSevenZip(cacheDir, exe, activeSpec, arch);
+    return { exe, source: `自动下载（7-Zip 官方 linux-${arch} 版）` };
 }
 
 /** 下载官方 7z 归档、校验摘要、原子发布 `7zz` 到数据根缓存。 */
-async function downloadLinuxSevenZip(cacheDir: string, exe: string): Promise<void> {
-    const url = linuxSevenZipUrl();
+async function downloadLinuxSevenZip(
+    cacheDir: string,
+    exe: string,
+    spec: LinuxSevenZipManifest,
+    arch: string,
+): Promise<void> {
+    const url = linuxSevenZipUrl(arch);
     mkdirSync(cacheDir, { recursive: true });
     const stagingDir = await mkdtemp(join(cacheDir, ".download-"));
     try {
-        const archive = join(stagingDir, linuxSevenZip.archive.name);
-        await downloadFile({ dest: archive, url, expectedSha256: linuxSevenZip.archive.sha256 });
+        const archive = join(stagingDir, spec.archive.name);
+        await downloadFile({ dest: archive, url, expectedSha256: spec.archive.sha256 });
         try {
             execFileSync("tar", ["-xJf", archive, "-C", stagingDir, "7zz"], { stdio: "pipe" });
         } catch (err) {
             const message = getErrorMessage(err);
             throw new Error(
-                `7z linux 解压失败: ${message}（需 tar + xz-utils；或设 NAPUKETTO_7Z_PATH 指定系统 7z）`,
+                `7z linux-${arch} 解压失败: ${message}（需 tar + xz-utils；或安装系统 7zip / 设 NAPUKETTO_7Z_PATH）`,
                 { cause: err },
             );
         }
         const stagedExe = join(stagingDir, "7zz");
-        assertSevenZipHash(stagedExe, linuxSevenZip.files["7zz"]);
+        assertSevenZipHash(stagedExe, spec.files["7zz"]);
         await chmod(stagedExe, 0o755);
         try {
             await rename(stagedExe, exe);
         } catch (err) {
             // 另一实例可能已经发布了同一文件。
-            if (!existsSync(exe) || !matchesSevenZipHash(exe, linuxSevenZip.files["7zz"])) {
+            if (!existsSync(exe) || !matchesSevenZipHash(exe, spec.files["7zz"])) {
                 throw err;
             }
         }

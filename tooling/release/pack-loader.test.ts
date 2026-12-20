@@ -38,9 +38,11 @@ it("转交与 gitlink 对应的真实 npm tarball，stub 字节变化或缺件�
     });
     const stub = join(native, "prebuilt/win32-x64/QQNT.dll");
     const linux = join(native, "prebuilt/linux-x64/libnapuketto_stub.so");
+    const linuxArm64 = join(native, "prebuilt/linux-arm64/libnapuketto_stub.so");
     const files = new Map([
         [stub, "windows stub"],
         [linux, "linux stub"],
+        [linuxArm64, "linux arm64 stub"],
         [join(native, "private.cpp"), "private source fixture"],
         [join(loader, "dist/index.mjs"), "export {};"],
         [join(loader, "dist/index.d.mts"), "export {};"],

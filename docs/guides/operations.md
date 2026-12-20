@@ -132,7 +132,7 @@ stdout/stderr 并过滤原生噪音（`isNativeNoiseLine`）；IPC 模式 stdout
 
 ### Linux 原生宿主
 
-Linux 只有一条路线：标准 `node` + 最小 `.so` stub + 官方 ELF `wrapper.node`（`LD_PRELOAD=libnapuketto_stub.so:libgnutls.so.30`）。
+Linux 只有一条路线：标准 `node` + 最小 `.so` stub + 官方 ELF `wrapper.node`（x64 预加载 `libnapuketto_stub.so:libgnutls.so.30`，arm64 额外预加载 `libuuid.so.1`）。
 Wine 路径与其历史宿主开关已彻底删除（Linux 平台分支由 `process.platform` 判定）；机制见
 [loader 平台分支](../../packages/loader/docs/artifacts-and-platform.md#平台分支)。
 
@@ -140,8 +140,8 @@ Wine 路径与其历史宿主开关已彻底删除（Linux 平台分支由 `proc
 |---|---|---|
 | `libgnutls.so.30` | libbugly 隐藏依赖，必须 preload | 启动报未找到或 gnutls 符号错 |
 | `libx11-6` 等 X11 库 | wrapper.node 的 DT_NEEDED | dlopen 报 libX11.so.6 缺失 |
-| `libuuid1` | arm64 的 wrapper.node 缺 uuid 依赖 | 首次 uuid_generate 报符号错误 |
-| 内置 `7zz` | deb 解包 | 解包阶段报 7-Zip 错误 |
+| `libuuid1` | arm64 的 wrapper.node 缺 uuid 依赖（loader 自动 preload） | 启动报未找到 libuuid.so.1 或首次 uuid_generate 报符号错误 |
+| 7-Zip（`7zz` / `7z`） | deb 解包（x64 内置 `7zz`；arm64 优先系统 PATH，缺失时自动下载官方 `linux-arm64` 归档） | 解包阶段报 7-Zip 错误 |
 
 Ubuntu 24.04 的 gnutls 包名是 `libgnutls30t64`，Debian 12 是 `libgnutls30`；X11 需要
 `libx11-6`、`libx11-xcb1`、`libxext6`、`libxcb1`。排障顺序：
@@ -152,7 +152,7 @@ Ubuntu 24.04 的 gnutls 包名是 `libgnutls30t64`，Debian 12 是 `libgnutls30`
 - 仍失败 → `ldd <wrapper.node>` 对照上表的系统库补齐。
 
 `HOME` 与 `XDG_*` 收敛机制见 [runtime.md](../architecture/runtime.md#登录与-session)；崩溃记录在
-`<数据根>/home/.config/QQ/crash_files/`。当前只承诺 `linux/amd64`；arm64 未做交付验证。
+`<数据根>/home/.config/QQ/crash_files/`。支持 `linux/amd64` 与 `linux/arm64`。
 
 ### 上线前检查
 

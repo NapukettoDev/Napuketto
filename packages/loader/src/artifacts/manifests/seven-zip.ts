@@ -7,8 +7,31 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import manifest from "../../../assets/7zip/manifest.json" with { type: "json" };
 
-export const linuxSevenZip = manifest["linux-x64"];
+export interface LinuxSevenZipManifest {
+    readonly version: string;
+    readonly archive: {
+        readonly name: string;
+        readonly url: string;
+        readonly sha256: string;
+    };
+    readonly files: {
+        readonly "7zz": string;
+    };
+}
+
+export const linuxSevenZip: LinuxSevenZipManifest = manifest["linux-x64"];
+export const linuxArm64SevenZip: LinuxSevenZipManifest = manifest["linux-arm64"];
 export const windowsSevenZip = manifest["windows-x64"];
+
+export function linuxSevenZipForArch(arch: string): LinuxSevenZipManifest | null {
+    if (arch === "x64") {
+        return linuxSevenZip;
+    }
+    if (arch === "arm64") {
+        return linuxArm64SevenZip;
+    }
+    return null;
+}
 
 export function matchesSevenZipHash(file: string, expectedSha256: string): boolean {
     return createHash("sha256").update(readFileSync(file)).digest("hex") === expectedSha256;

@@ -48,6 +48,7 @@ export type {
 export { ENV } from "./boot/env-keys.js";
 export type { LaunchOptions, LaunchResult } from "./boot/launcher.js";
 export { defaultStubDir, launchSelfHost } from "./boot/launcher.js";
+export { defaultLinuxStubPath } from "./boot/linux-native.js";
 export type { SystemNodeInfo, WinHostNodeResolvers, WinNodeInfo } from "./boot/win-node.js";
 export {
     ensureWinNode,

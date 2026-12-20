@@ -23,6 +23,7 @@ import {
     resolveGnutls,
     resolveLinuxHome,
     resolveLinuxNode,
+    resolveUuid,
 } from "./linux-native.js";
 import { resolveHostNodePath } from "./win-node.js";
 
@@ -198,7 +199,7 @@ function launchLinuxNative(options: LaunchOptions, selfHostPath: string): Return
         options.linuxStubPath ?? process.env["NAPUKETTO_LINUX_STUB"] ?? defaultLinuxStubPath();
     if (!existsSync(stub)) {
         throw new Error(
-            `Linux stub 未找到: ${stub}（应随 @napuketto/loader 的 native/prebuilt/linux-x64/ 发布；` +
+            `Linux stub 未找到: ${stub}（应随 @napuketto/loader 的 native/prebuilt/linux-${process.arch}/ 发布；` +
                 "可用 --stub-dir 之外的 NAPUKETTO_LINUX_STUB 指定）",
         );
     }
@@ -209,6 +210,17 @@ function launchLinuxNative(options: LaunchOptions, selfHostPath: string): Return
                 "Ubuntu 24.04 请安装 libgnutls30t64，Debian 12 安装 libgnutls30",
         );
     }
+    const extraPreload: string[] = [];
+    if (process.arch === "arm64") {
+        const uuid = resolveUuid("arm64");
+        if (uuid === null) {
+            throw new Error(
+                "未找到系统 libuuid.so.1（arm64 wrapper.node 缺少 libuuid 的 DT_NEEDED，缺失会在首次 uuid_generate 报符号错误）；" +
+                    "请安装 libuuid1",
+            );
+        }
+        extraPreload.push(uuid);
+    }
     const node = resolveLinuxNode();
     if (node === null) {
         throw new Error(
@@ -216,7 +228,7 @@ function launchLinuxNative(options: LaunchOptions, selfHostPath: string): Return
         );
     }
     const env = buildLaunchEnv(options, "linux");
-    env["LD_PRELOAD"] = linuxPreload(stub, gnutls);
+    env["LD_PRELOAD"] = linuxPreload(stub, gnutls, extraPreload);
     env[ENV.STUB_DIR] = stub;
     if (options.diagnostics === true) {
         options.onStage?.("诊断动作已启用（仅本地调试；diag.* 按方法 allowlist 执行）");
@@ -234,8 +246,9 @@ function launchLinuxNative(options: LaunchOptions, selfHostPath: string): Return
     if (options.cwd !== undefined) {
         mkdirSync(options.cwd, { recursive: true, mode: 0o700 });
     }
+    const extraNote = extraPreload.length > 0 ? `，extra=${extraPreload.join(",")}` : "";
     options.onStage?.(
-        `Linux 原生宿主：${node} self-host.cjs（stub=${stub}，gnutls=${gnutls}，HOME=${home}）`,
+        `Linux 原生宿主：${node} self-host.cjs（stub=${stub}，gnutls=${gnutls}${extraNote}，HOME=${home}）`,
     );
     const child = spawn(node, [selfHostPath], {
         ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),

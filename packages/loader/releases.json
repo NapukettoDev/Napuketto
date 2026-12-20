@@ -78,6 +78,28 @@
             "appid": 537403759,
             "source": "official",
             "buildDate": "2026-11-03"
+        },
+        {
+            "version": "3.2.36-55723",
+            "platform": "linux",
+            "arch": "x64",
+            "coreVersion": "9.9.38",
+            "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/1f13231a/QQ_3.2.36_261216_amd64_01.deb",
+            "sha256": "68da7d61a0798f79e65788fb8c07497e1800954c3b7110e510a576d21312f48c",
+            "appid": 537403759,
+            "source": "official",
+            "buildDate": "2026-12-16"
+        },
+        {
+            "version": "3.2.36-55723",
+            "platform": "linux",
+            "arch": "arm64",
+            "coreVersion": "9.9.38",
+            "url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/1f13231a/QQ_3.2.36_261216_arm64_01.deb",
+            "sha256": "d523b00a52fb8cc81cf40700943fa51dd57b925c2210fda80de5ebdfa364d167",
+            "appid": 0,
+            "source": "official",
+            "buildDate": "2026-12-16"
         }
     ]
 }
