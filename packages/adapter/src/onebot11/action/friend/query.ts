@@ -5,10 +5,10 @@
  * - get_stranger_info：ProfileApi.getStrangerInfo
  * - get_doubt_friends_add_request（可疑好友申请，NapCat 扩展）
  */
-import type { DoubtFriendRequestInfo, FriendCategory, StrangerInfo } from "@napuketto/kernel";
+import type { DoubtFriendRequestInfo, FriendCategory } from "@napuketto/kernel";
 import { z } from "zod";
 import type { OneBotApi } from "../../api/onebot-api.js";
-import type { FriendInfo } from "../../types/index.js";
+import type { FriendInfo, StrangerInfo } from "../../types/index.js";
 import { defineOb11Action, type Ob11Action, positiveIdSchema } from "../base-action.js";
 
 /** 可疑好友申请默认获取数量。 */
@@ -52,7 +52,7 @@ export function createFriendQueryActions(api: OneBotApi): Ob11Action[] {
                     ...info,
                     user_id: payload.user_id,
                     level: info.qq_level,
-                } satisfies StrangerInfo & { level: number };
+                } satisfies StrangerInfo;
             },
         }),
         defineOb11Action({

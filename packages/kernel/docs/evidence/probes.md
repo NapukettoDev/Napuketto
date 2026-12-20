@@ -53,3 +53,7 @@ QQNT `9.9.37-54395` 的 `groupService.getGroupRemainAtTimes(groupCode)` 返回 `
 ### 合并转发发送与回查（`multiForwardMsgWithComment` / `getMultiMsg`）
 
 QQNT `9.9.37-54395` 下 `buildMultiForwardMsg` + `sendMsg` 不会向服务端上传合并包，回查 `arkElement.bytesData` 中 `meta.detail.resid` 为空串；改用 `multiForwardMsgWithComment(msgInfos, srcContact, dstContact, commentElements, msgAttrs)`（5 参）后返回 `{ result: 0, errMsg: "success" }`，`onMsgInfoListUpdate` 推送 `sendStatus: 2` 且 `elementType: 10`（`arkElement.bytesData` 含 `app: "com.tencent.multimsg"` 与非空 `meta.detail.resid`，`multiForwardMsgElement` 为 `null`）。回查内容需调用 `getMultiMsg(peer, rootMsgId, parentMsgId)`（顶层合并转发第三参传 `msgId` 本身，传 `resId` 返回 `result: 5`）。
+
+### 用户详情 QQ 等级（`getUserDetailInfoByUin` / `getUserDetailInfo`）
+
+Linux QQNT `3.2.35-54395` 下查询公开 QQ `10001` 时，`detail.commonExt.qqLevel` 返回图标计数对象 `{ penguinNum: 0, crownNum: 0, sunNum: 3, moonNum: 1, starNum: 1 }` 而非整数；按 `penguinNum * 256 + crownNum * 64 + sunNum * 16 + moonNum * 4 + starNum` 换算为整数等级 `53`。
