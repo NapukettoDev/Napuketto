@@ -46,7 +46,7 @@ PR 模板在 `.github/PULL_REQUEST_TEMPLATE/`，按领域拆。它们**不会自
 每个**用户可见**改动（feat / fix / refactor 涉发布内容）随改动提交
 `.changeset/<名字>.md`，不要攒到发版前：
 
-- 0.x 阶段：API 破坏性改动 → `minor`（`0.1.x → 0.2.x`）；修复 → `patch`。
+- 标准 SemVer（1.0+）：API 破坏性改动 → `major`；向后兼容的新功能 → `minor`；修复 → `patch`。
 - 依赖联动由 changesets 自动处理（kernel 升版本会带动 adapter / loader / cli）。
 - 纯 chore 不需要：文档、lockfile、子模块指针、删脚本、无行为变化的改名。
 

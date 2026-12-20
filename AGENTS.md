@@ -57,5 +57,5 @@ Napuketto：基于原生模块（`wrapper.node`）的自托管机器人框架，
    # 4. 最终交卷前全量验证（pnpm check 已含 biome + tsc + test:quiet，勿重复跑 test:quiet）
    pnpm check && pnpm exec fallow architecture --boundaries
    ```
-3. **版本记录（Changesets 强制）**：凡涉及用户可见改动（feat / fix / refactor），必须在 `.changeset/` 编写条目（0.x 阶段：破坏性改动用 `minor`，修复用 `patch`；纯文档/chore 无需编写）。
+3. **版本记录（Changesets 强制）**：凡涉及用户可见改动（feat / fix / refactor），必须在 `.changeset/` 编写条目（1.0+ 标准 SemVer：破坏性改动用 `major`，新功能用 `minor`，修复用 `patch`；纯文档/chore 无需编写）。
 4. **提交约束**：一切改动走 PR；若修改了 `package.json`、`pnpm-workspace.yaml` 或 submodule 指针，必须同步提交更新后的 `pnpm-lock.yaml`（git hook 强制校验）。
