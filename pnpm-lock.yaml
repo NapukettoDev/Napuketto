@@ -183,8 +183,8 @@ catalogs:
       specifier: ^5.1.2
       version: 5.1.2
     ws:
-      specifier: ^8.23.3
-      version: 8.23.3
+      specifier: ^8.23.4
+      version: 8.23.4
     zod:
       specifier: ^4.6.7
       version: 4.6.7
@@ -235,7 +235,7 @@ importers:
         version: 5.1.2(@types/node@24.19.2)(@vitest/coverage-v8@5.1.2)(vite@8.3.5(@types/node@24.19.2)(yaml@2.9.1))
       ws:
         specifier: 'catalog:'
-        version: 8.23.3
+        version: 8.23.4
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -304,7 +304,7 @@ importers:
         version: 0.23.10(typescript@7.1.2)
       ws:
         specifier: 'catalog:'
-        version: 8.23.3
+        version: 8.23.4
 
   packages/kernel:
     dependencies:
@@ -335,8 +335,8 @@ importers:
         specifier: ^10.2.1
         version: 10.2.1
       file-type:
-        specifier: ^22.3.0
-        version: 22.3.0
+        specifier: ^22.4.0
+        version: 22.4.0
       image-size:
         specifier: ^2.4.0
         version: 2.4.0
@@ -358,7 +358,7 @@ importers:
         version: 5.0.3
       ws:
         specifier: 'catalog:'
-        version: 8.23.3
+        version: 8.23.4
     devDependencies:
       '@types/ws':
         specifier: 'catalog:'
@@ -885,6 +885,9 @@ packages:
   '@tokenizer/token@0.3.0':
     resolution: {integrity: sha512-OvjF+z51L3ov0OyAU0duzsYuvO01PH7x4t6DJx+guahgTnBHkhJdG7soQeTSFLWN3efnHyibZ4Z8l2EuWwJN3A==}
 
+  '@tokenizer/token@1.0.0':
+    resolution: {integrity: sha512-Tjk9lFJpKHumVDx+AnOG4JZcdIiD2gbuJxDxaaS+5RJc3uM7vlxrH8UxTMehO1wg6JARkcohRqaECQ3vyw39gw==}
+
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
 
@@ -1171,8 +1174,8 @@ packages:
     resolution: {integrity: sha512-d+l3qxjSesT4V7v2fh+QnmFnUWv9lSpjarhShNTgBOfA0ttejbQUAlHLitbjkoRiDulW0OPoQPYIGhIC8ohejg==}
     engines: {node: '>=18'}
 
-  file-type@22.3.0:
-    resolution: {integrity: sha512-PrPedgnnWl5bWz3JHgar0QSzRvzeyFh7dZ9JpYOgcPZu4KALS9zw4MMa6qXRYyjeBsAlpaWB2boLuG991+0HIQ==}
+  file-type@22.4.0:
+    resolution: {integrity: sha512-4oLhG4uOjHQWnJIR5bIXVws8K123Cxh2+wynhWsUIwUhEbIepfMHKS0huZfJvFplD9Ur0AHVxSzE38dspus9Gg==}
     engines: {node: '>=22'}
 
   fsevents@2.3.3:
@@ -1472,6 +1475,10 @@ packages:
     resolution: {integrity: sha512-aulFJcD6YK8V1G7iRB5tigAP4TsHBZZrOV8pjV++zdUwmeV8uzbY7yn6h9MswN62adStNZFuCIx4haBnRuMDaw==}
     engines: {node: '>=18'}
 
+  strtok3@10.10.1:
+    resolution: {integrity: sha512-uuXU2KlNtsS0DzVX2XrWkinJexA8aKUORvf4h1sbejC8YB572RgXo5iwo3hK/io/dEp77eR2101wHZF3Tm2z9A==}
+    engines: {node: '>=18'}
+
   strtok3@10.7.0:
     resolution: {integrity: sha512-iAqrCpp7UXD2FZiHWhLXqdJ6CmNeVzRkkHAyyhhKMVtbVm2KtPX3D/bJNonvtcyLTHS4rwqP2pz9fsjK1K4z0Q==}
     engines: {node: '>=18'}
@@ -1665,8 +1672,8 @@ packages:
     engines: {node: '>=20.11'}
     hasBin: true
 
-  ws@8.23.3:
-    resolution: {integrity: sha512-ezVYJPCegmCKBHT601xMRCmEkPIfkpOPwDjbAtrqG2JTYl5BlJgC5EUDoHRCq81oSMoqA0Tr0S4pns1xtL+PSg==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -2077,6 +2084,8 @@ snapshots:
 
   '@tokenizer/token@0.3.0': {}
 
+  '@tokenizer/token@1.0.0': {}
+
   '@types/chai@5.2.3':
     dependencies:
       '@types/deep-eql': 4.0.2
@@ -2284,10 +2293,10 @@ snapshots:
     dependencies:
       is-unicode-supported: 2.1.0
 
-  file-type@22.3.0:
+  file-type@22.4.0:
     dependencies:
       '@tokenizer/inflate': 0.6.0
-      strtok3: 10.7.0
+      strtok3: 10.10.1
       token-types: 6.2.0
       uint8array-extras: 1.6.0
     transitivePeerDependencies:
@@ -2549,6 +2558,10 @@ snapshots:
 
   strip-final-newline@4.0.0: {}
 
+  strtok3@10.10.1:
+    dependencies:
+      '@tokenizer/token': 1.0.0
+
   strtok3@10.7.0:
     dependencies:
       '@tokenizer/token': 0.3.0
@@ -2682,7 +2695,7 @@ snapshots:
 
   why-is-node-running@3.2.1: {}
 
-  ws@8.23.3: {}
+  ws@8.23.4: {}
 
   yaml@2.9.1: {}
 

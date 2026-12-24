@@ -52,7 +52,7 @@
     },
     "dependencies": {
         "execa": "^10.2.1",
-        "file-type": "^22.3.0",
+        "file-type": "^22.4.0",
         "image-size": "^2.4.0",
         "silkr": "^1.2.0"
     },
