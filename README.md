@@ -102,7 +102,7 @@ pnpm exec napuketto doctor
 
 ## English
 
-**Napuketto** is a self-hosted, multi-protocol bot runtime for Node.js 24.11.0+ (Windows / Linux x64) and Docker (`linux/amd64`), built around a supervised per-account host architecture with configuration in a single `napuketto.toml`.
+**Napuketto** is a self-hosted, multi-protocol bot runtime for Node.js 24.11.0+ (Windows / Linux ) and Docker , built around a supervised per-account host architecture with configuration in a single `napuketto.toml`.
 
 - **Protocols & Adapters**: Supports **Milky**, **Satori**, **OneBot 11**, and **KuroBot**, plus an embedded [Koishi](https://github.com/NapukettoDev/Adapter-Koishi) adapter.
 - **Quick Start**: Scaffold a project with `pnpm create napuketto` or deploy via Docker.
