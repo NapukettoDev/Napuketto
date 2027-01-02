@@ -73,7 +73,7 @@ jobs:
               name: Setup pnpm
               uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
               with:
-                  version: 12.4.1
+                  version: 12.31.0
 
             - if: steps.pending.outputs.has == 'true'
               name: Setup Node
@@ -165,7 +165,7 @@ jobs:
             - name: Setup pnpm
               uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
               with:
-                  version: 12.4.1
+                  version: 12.31.0
 
             - name: Setup Node
               uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -315,7 +315,7 @@ jobs:
             - name: Setup pnpm
               uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
               with:
-                  version: 12.4.1
+                  version: 12.31.0
 
             - name: Setup Node
               uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
