@@ -1,4 +1,4 @@
-import type { EssenceMsgItem, RawMessage } from "@napuketto/kernel";
+import type { EssenceMsgItem, GroupApi, RawMessage } from "@napuketto/kernel";
 import { ChatType, WebApi } from "@napuketto/kernel";
 import { expect, it, vi } from "vitest";
 import { createOb11ActionRegistry } from "../../src/onebot11/action/index.js";
@@ -152,5 +152,111 @@ it.each([
         ...failure,
         retcode: 1400,
         echo: "request",
+    });
+});
+
+it("get_group_member_info 与 set_group_card 兼容纯十进制字符串 ID（HTTP 与 WS）", async () => {
+    const setMemberCardName = vi.fn();
+    const api = new OneBotApi(
+        stub<OneBotApiOptions>({
+            self: { uin: "10001", nickname: "Bot" },
+            groupApi: stub<GroupApi>({
+                getGroupMemberInfo: vi.fn().mockResolvedValue([
+                    {
+                        uid: "u_234567",
+                        uin: "234567",
+                        nick: "Alice",
+                        cardName: "OldCard",
+                        role: 2,
+                    },
+                ]),
+                getGroupMemberList: vi.fn().mockResolvedValue([]),
+                uinToUid: vi.fn().mockResolvedValue(new Map([["234567", "u_234567"]])),
+                setMemberCardName,
+            }),
+        }),
+    );
+    const registry = createOb11ActionRegistry({ api });
+    const memberInfoAction = registry.get("get_group_member_info");
+    const setCardAction = registry.get("set_group_card");
+    if (memberInfoAction === undefined || setCardAction === undefined) {
+        throw new Error("缺少群成员查询或名片修改动作");
+    }
+
+    const memberRes = await memberInfoAction.websocketHandle(
+        { group_id: "123456", user_id: 234567 },
+        "member-check",
+    );
+    expect(memberRes).toMatchObject({
+        status: "ok",
+        retcode: 0,
+        echo: "member-check",
+        data: { group_id: 123456, user_id: 234567, card: "OldCard" },
+    });
+
+    const cardRes = await setCardAction.websocketHandle(
+        { group_id: "123456", user_id: "234567", card: "test" },
+        "card-check",
+    );
+    expect(cardRes).toEqual({
+        status: "ok",
+        retcode: 0,
+        data: null,
+        message: "",
+        echo: "card-check",
+    });
+    expect(setMemberCardName).toHaveBeenCalledWith("123456", "u_234567", "test");
+
+    const httpCardRes = await setCardAction.handle({
+        group_id: "123456",
+        user_id: "234567",
+        card: "http-test",
+    });
+    expect(httpCardRes).toMatchObject({ status: "ok", retcode: 0 });
+});
+
+it.each([
+    "",
+    " ",
+    "0",
+    "0123",
+    " 123",
+    "123 ",
+    "-1",
+    "+123",
+    "1.5",
+    "1e5",
+    "9007199254740992",
+    true,
+    false,
+    null,
+])("positiveIdSchema 通过 HTTP 和 WS 拒绝非法字符串或非数值 ID（%j）", async (invalidId) => {
+    const registry = createOb11ActionRegistry({ api: createApi() });
+    const memberInfoAction = registry.get("get_group_member_info");
+    const setCardAction = registry.get("set_group_card");
+    if (memberInfoAction === undefined || setCardAction === undefined) {
+        throw new Error("缺少群成员查询或名片修改动作");
+    }
+    const failure = { status: "failed", data: null, message: "参数校验失败" };
+    expect(await memberInfoAction.handle({ group_id: invalidId, user_id: 234567 })).toEqual({
+        ...failure,
+        retcode: 400,
+    });
+    expect(
+        await memberInfoAction.websocketHandle({ group_id: invalidId, user_id: 234567 }, "req"),
+    ).toEqual({
+        ...failure,
+        retcode: 1400,
+        echo: "req",
+    });
+    expect(
+        await setCardAction.websocketHandle(
+            { group_id: 123456, user_id: invalidId, card: "test" },
+            "req",
+        ),
+    ).toEqual({
+        ...failure,
+        retcode: 1400,
+        echo: "req",
     });
 });

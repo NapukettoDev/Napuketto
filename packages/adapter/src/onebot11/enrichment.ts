@@ -12,7 +12,11 @@ import { firstNonEmptyString } from "../internal/domain/text.js";
 import { resolveUidToUinWithFallback } from "../internal/domain/uid-uin.js";
 import type { AdapterLoggerLike } from "../internal/infra/log.js";
 import type { OneBotApi } from "./api/onebot-api.js";
-import { collectReceiveNeeds, type ReceiveTranslateContext } from "./helper/index.js";
+import {
+    collectReceiveNeeds,
+    type ReceiveTranslateContext,
+    resolveReplyRefs,
+} from "./helper/index.js";
 import type { SysMsgEnvelope, SysMsgField, SysMsgKindRuleOB11 } from "./helper/sysmsg.js";
 
 const FRIEND_CACHE_TTL_MS = 60_000;
@@ -73,15 +77,12 @@ export class Ob11Enrichment {
     /**
      * 消息事件翻译上下文（接收方向 ID 转换）。
      * at uid → 一次批量 uidToUin；群消息另查发送者角色（GroupCache 缓存优先，
-     * 失败回退缺省 member）；reply 有效 NT msgId 经 MessageUnique.alloc 幂等登记，
-     * 缺失 msgId 但含 msgSeq 时 fail-soft 拉取近段 60 条历史反查并登记。
+     * 失败回退缺省 member）；reply 优先复用同会话 msgSeq 映射或已知 msgId，
+     * 未命中时 fail-soft 拉取近段历史按 seq 精确匹配，仍未命中再回退 msgId 登记。
      */
     async messageContext(msg: RawMessage): Promise<ReceiveTranslateContext> {
         const peer: Peer = { chatType: msg.chatType, peerUid: msg.peerUid };
-        const { atUids, replyMsgIds, replyMsgSeqs } = collectReceiveNeeds(toCanonicalElements(msg));
-        for (const msgId of replyMsgIds) {
-            this.api.messageUnique.alloc(msgId, peer);
-        }
+        const { atUids, replyRefs } = collectReceiveNeeds(toCanonicalElements(msg));
         let uidToUin: Map<string, string> | undefined;
         if (atUids.length > 0) {
             try {
@@ -98,7 +99,12 @@ export class Ob11Enrichment {
             }
         }
         const [replySeqToOb11Id, senderRole, resolvedNickname] = await Promise.all([
-            this.resolveReplySeqs(peer, replyMsgSeqs),
+            resolveReplyRefs(peer, replyRefs, {
+                messageUnique: this.api.messageUnique,
+                fetchMessages: (targetPeer, query) =>
+                    this.api.msgApi.fetchMessages(targetPeer, query),
+                logger: this.calibLogger,
+            }),
             msg.chatType === ChatType.GROUP
                 ? this.api.groupMemberRole(msg.peerUid, msg.senderUid)
                 : Promise.resolve(undefined),
@@ -205,48 +211,6 @@ export class Ob11Enrichment {
             );
             return undefined;
         }
-    }
-
-    /**
-     * reply 仅有 msgSeq 时，通过近段 60 条历史消息反查 NT msgId 并幂等分配 OB11 ID。
-     * fail-soft：拉取失败或未命中不阻塞消息事件上报，未命中项由翻译层跳过不发 `"0"`。
-     */
-    private async resolveReplySeqs(
-        peer: Peer,
-        replyMsgSeqs: string[],
-    ): Promise<Map<string, number> | undefined> {
-        if (replyMsgSeqs.length === 0) {
-            return undefined;
-        }
-        const msgs = await this.api.msgApi.fetchMessages(peer, { count: 60 }).catch((err) => {
-            this.calibLogger?.debug(
-                { peerUid: peer.peerUid, error: errorMessage(err) },
-                "ob11: reply seq 反查近段历史拉取失败",
-            );
-            return [];
-        });
-        if (msgs.length === 0) {
-            return undefined;
-        }
-        const pending = new Set(replyMsgSeqs);
-        const out = new Map<string, number>();
-        for (const m of msgs) {
-            if (!pending.has(m.msgSeq) || m.msgId === "" || m.msgId === "0") {
-                continue;
-            }
-            out.set(m.msgSeq, this.api.messageUnique.alloc(m.msgId, peer));
-            pending.delete(m.msgSeq);
-            if (pending.size === 0) {
-                break;
-            }
-        }
-        if (pending.size > 0) {
-            this.calibLogger?.debug(
-                { peerUid: peer.peerUid, missingSeqs: [...pending] },
-                "ob11: reply seq 未在近段历史命中",
-            );
-        }
-        return out.size > 0 ? out : undefined;
     }
 
     /** sysmsg 规则的 uid→uin 解析器（collectUids 声明才批量转换；失败/缺省恒 0）。 */

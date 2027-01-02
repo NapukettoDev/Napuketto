@@ -69,23 +69,44 @@ export interface ReceiveTranslateContext {
     senderNickname?: string;
 }
 
+/** 入站 reply 引用线索（NT msgId 与同会话 msgSeq 均可选，至少保留一项有效值）。 */
+export interface ReceiveReplyRef {
+    msgId?: string;
+    msgSeq?: string;
+}
+
 /** 引用 ID / seq 是否有效（非空且非占位 `"0"`）。 */
 function isValidReplyRef(value: string | undefined): value is string {
     return value !== undefined && value !== "" && value !== "0";
 }
 
+function extractReplyRef(el: Extract<CanonicalElement, { type: "reply" }>): ReceiveReplyRef | null {
+    const msgId = isValidReplyRef(el.messageId) ? el.messageId : undefined;
+    const msgSeq = isValidReplyRef(el.msgSeq) ? el.msgSeq : undefined;
+    if (msgId === undefined && msgSeq === undefined) {
+        return null;
+    }
+    return {
+        ...(msgId !== undefined ? { msgId } : {}),
+        ...(msgSeq !== undefined ? { msgSeq } : {}),
+    };
+}
+
 /**
- * 收集 canonical 元素里需要转换的 at uid / reply NT msgId / reply msgSeq（接收方向）。
- * 调用方据此批量 uidToUin、幂等登记 reply msgId 或按 seq 兜底反查。
+ * 收集 canonical 元素里需要转换的 at uid / reply 引用线索（接收方向）。
+ * 调用方据此批量 uidToUin、优先按同会话 seq 复用/校准 reply 或幂等登记 msgId。
  */
 export function collectReceiveNeeds(elements: CanonicalElement[]): {
     atUids: string[];
     replyMsgIds: string[];
     replyMsgSeqs: string[];
+    replyRefs: ReceiveReplyRef[];
 } {
     const atUids = new Set<string>();
     const replyMsgIds = new Set<string>();
     const replyMsgSeqs = new Set<string>();
+    const replyRefs: ReceiveReplyRef[] = [];
+    const seenReplyKeys = new Set<string>();
     for (const el of elements) {
         if (
             el.type === "at" &&
@@ -95,10 +116,14 @@ export function collectReceiveNeeds(elements: CanonicalElement[]): {
         ) {
             atUids.add(el.target);
         } else if (el.type === "reply") {
-            if (isValidReplyRef(el.messageId)) {
-                replyMsgIds.add(el.messageId);
-            } else if (isValidReplyRef(el.msgSeq)) {
-                replyMsgSeqs.add(el.msgSeq);
+            const ref = extractReplyRef(el);
+            if (ref === null) continue;
+            if (ref.msgId !== undefined) replyMsgIds.add(ref.msgId);
+            if (ref.msgSeq !== undefined) replyMsgSeqs.add(ref.msgSeq);
+            const key = `${ref.msgId ?? ""}\0${ref.msgSeq ?? ""}`;
+            if (!seenReplyKeys.has(key)) {
+                seenReplyKeys.add(key);
+                replyRefs.push(ref);
             }
         }
     }
@@ -106,32 +131,31 @@ export function collectReceiveNeeds(elements: CanonicalElement[]): {
         atUids: [...atUids],
         replyMsgIds: [...replyMsgIds],
         replyMsgSeqs: [...replyMsgSeqs],
+        replyRefs,
     };
 }
 
-/** 接收方向 reply 段 ID 映射（NT msgId 优先，缺失时按 msgSeq 兜底，绝不透传 `"0"`）。 */
+/**
+ * 接收方向 reply 段 ID 映射。
+ * 优先采用同会话 msgSeq 精确解析出的 OB11 ID（规避 QQNT 漂移 replayMsgId），
+ * 再查 NT msgId 映射，彻底无法解析时绝不透传 `"0"`。
+ */
 function applyReceiveReply(
     el: Extract<CanonicalElement, { type: "reply" }>,
     ctx: ReceiveTranslateContext,
 ): CanonicalElement {
-    if (isValidReplyRef(el.messageId)) {
-        const id = ctx.msgIdToOb11Id?.(el.messageId);
-        if (id !== undefined) {
-            return { ...el, messageId: String(id) };
-        }
-        if (isValidReplyRef(el.msgSeq)) {
-            const seqId = ctx.replySeqToOb11Id?.get(el.msgSeq);
-            if (seqId !== undefined) {
-                return { ...el, messageId: String(seqId) };
-            }
-        }
-        return el;
-    }
     if (isValidReplyRef(el.msgSeq)) {
         const seqId = ctx.replySeqToOb11Id?.get(el.msgSeq);
         if (seqId !== undefined) {
             return { ...el, messageId: String(seqId) };
         }
+    }
+    if (isValidReplyRef(el.messageId)) {
+        const id = ctx.msgIdToOb11Id?.(el.messageId);
+        if (id !== undefined) {
+            return { ...el, messageId: String(id) };
+        }
+        return el;
     }
     return el.messageId === "" ? el : { ...el, messageId: "" };
 }

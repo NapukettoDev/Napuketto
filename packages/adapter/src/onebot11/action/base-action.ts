@@ -14,8 +14,18 @@ import { withMediaScope } from "../../internal/infra/media-cache.js";
 import type { MessageUnique } from "../helper/message-unique.js";
 import { resolveMsgIdAndPeer } from "../helper/message-unique.js";
 
-/** OB11 QQ 号 / 群号参数 schema（正整数，拦截 0 / 负数 / 浮点 / 超出安全整数）。 */
-export const positiveIdSchema = z.int().positive();
+/** 纯十进制正整数字符串（拒绝空串、空白、前导零、符号、小数与科学计数法）。 */
+const POSITIVE_DECIMAL_ID_RE = /^[1-9]\d*$/;
+
+/** OB11 QQ 号 / 群号参数 schema（正安全整数或纯十进制正整数字符串，统一归一为 number）。 */
+export const positiveIdSchema = z.union([
+    z.int().positive(),
+    z
+        .string()
+        .regex(POSITIVE_DECIMAL_ID_RE)
+        .transform((value) => Number(value))
+        .pipe(z.int().positive()),
+]);
 
 /** 校验失败 retcode：HTTP 入口。 */
 const INVALID_RETCODE_HTTP = 400;
@@ -164,7 +174,12 @@ export async function fetchMsgById(
 ): Promise<{ msg: RawMessage; peer: Peer; msgId: string }> {
     const { msgId, peer } = resolveMsgIdAndPeer(messageId, messageUnique);
     const msgs = await msgApi.fetchMsgsByMsgId(peer, [msgId]);
-    const [msg] = msgs;
+    const msg = msgs.find(
+        (candidate) =>
+            candidate.msgId === msgId &&
+            candidate.chatType === peer.chatType &&
+            candidate.peerUid === peer.peerUid,
+    );
     if (msg === undefined) {
         throw kernelError(`消息 ${messageId} 不存在或已被撤回`, "NOT_FOUND");
     }

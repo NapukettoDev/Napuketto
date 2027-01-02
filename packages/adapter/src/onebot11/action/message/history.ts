@@ -19,7 +19,9 @@ import type { OneBotApi } from "../../api/onebot-api.js";
 import {
     collectReceiveNeeds,
     type GroupSenderRole,
+    type ReceiveReplyRef,
     type ReceiveTranslateContext,
+    resolveReplyRefs,
     toOb11MessageInfo,
 } from "../../helper/index.js";
 import type { OB11MessageInfo } from "../../types/index.js";
@@ -129,35 +131,35 @@ async function fetchAndTranslateHistory(
     const seq = messageSeq === undefined ? "0" : String(messageSeq);
     const anchor = seq === "0" || seq === "" ? undefined : await findHistoryAnchor(peer, seq, deps);
     const msgs = await readHistoryPage(peer, count, deps.msgApi, anchor);
-    // 收集全部消息 at uid → 一次批量 uidToUin；有效 reply msgId 幂等登记，
-    // 仅有 msgSeq 的 reply 在本批历史内反查并登记。
+    // 收集全部消息 at uid → 一次批量 uidToUin；reply 优先复用同会话 seq 索引与本批历史 seq 映射，
+    // 未命中再回退到 msgId 幂等登记。
     const atUids = new Set<string>();
-    const replyMsgSeqs = new Set<string>();
+    const replyRefs: ReceiveReplyRef[] = [];
     const seqToMsgId = new Map<string, string>();
     for (const m of msgs) {
         if (m.msgSeq !== "" && m.msgSeq !== "0" && m.msgId !== "" && m.msgId !== "0") {
             seqToMsgId.set(m.msgSeq, m.msgId);
         }
-        const {
-            atUids: uids,
-            replyMsgIds,
-            replyMsgSeqs: seqs,
-        } = collectReceiveNeeds(toCanonicalElements(m));
+        const { atUids: uids, replyRefs: refs } = collectReceiveNeeds(toCanonicalElements(m));
         for (const u of uids) {
             atUids.add(u);
         }
-        for (const id of replyMsgIds) {
-            deps.messageUnique.alloc(id, peer);
-        }
-        for (const seq of seqs) {
-            replyMsgSeqs.add(seq);
+        for (const ref of refs) {
+            replyRefs.push(ref);
         }
     }
     const replySeqToOb11Id = new Map<string, number>();
-    for (const seq of replyMsgSeqs) {
-        const hitMsgId = seqToMsgId.get(seq);
-        if (hitMsgId !== undefined) {
-            replySeqToOb11Id.set(seq, deps.messageUnique.alloc(hitMsgId, peer));
+    for (const ref of replyRefs) {
+        if (ref.msgSeq !== undefined) {
+            const hitMsgId =
+                deps.messageUnique.getMsgIdBySeq(peer, ref.msgSeq) ?? seqToMsgId.get(ref.msgSeq);
+            if (hitMsgId !== undefined && hitMsgId !== "" && hitMsgId !== "0") {
+                replySeqToOb11Id.set(ref.msgSeq, deps.messageUnique.alloc(hitMsgId, peer));
+                continue;
+            }
+        }
+        if (ref.msgId !== undefined) {
+            deps.messageUnique.alloc(ref.msgId, peer);
         }
     }
     let uidToUin: Map<string, string> | undefined;
@@ -213,13 +215,16 @@ export function createHistoryActions(api: OneBotApi): Ob11Action[] {
                     api.messageUnique,
                     api.msgApi,
                 );
-                // 收集 at uid → 批量 uidToUin；有效 reply msgId 幂等登记，确保下游 get_msg 可继续追踪
+                // 收集 at uid → 批量 uidToUin；reply 优先按同会话 seq 索引/近段历史校准，再回退 msgId 登记
                 const elements = toCanonicalElements(msg);
-                const { atUids, replyMsgIds } = collectReceiveNeeds(elements);
+                const { atUids, replyRefs } = collectReceiveNeeds(elements);
                 const peer = { chatType: msg.chatType, peerUid: msg.peerUid };
-                for (const id of replyMsgIds) {
-                    api.messageUnique.alloc(id, peer);
-                }
+                const replySeqToOb11Id = await resolveReplyRefs(peer, replyRefs, {
+                    messageUnique: api.messageUnique,
+                    fetchMessages: (targetPeer, query) =>
+                        api.msgApi.fetchMessages(targetPeer, query),
+                    logger: api.logger,
+                });
                 let uidToUin: Map<string, string> | undefined;
                 if (atUids.length > 0) {
                     try {
@@ -242,6 +247,7 @@ export function createHistoryActions(api: OneBotApi): Ob11Action[] {
                 const ctx: ReceiveTranslateContext = {
                     ...(uidToUin !== undefined ? { uidToUin } : {}),
                     ...(senderRole !== undefined ? { senderRole } : {}),
+                    ...(replySeqToOb11Id !== undefined ? { replySeqToOb11Id } : {}),
                     msgIdToOb11Id: (m) => api.messageUnique.getMessageId(m),
                 };
                 return toOb11MessageInfo(msg, api.messageUnique, ctx);

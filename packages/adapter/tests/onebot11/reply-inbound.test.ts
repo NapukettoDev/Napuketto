@@ -245,4 +245,184 @@ describe("OB11 入站 reply ID 解析（Issue #240）", () => {
         expect(replyId).not.toBe("0");
         expect(resolveMsgIdAndPeer(replyId, messageUnique).msgId).toBe("74100499");
     });
+
+    it("原消息已登记且引用带漂移 replayMsgId + 相同 replayMsgSeq → 复用原 ID 且 get_msg 返回图片段", async () => {
+        const messageUnique = new MessageUnique();
+        const originalMsg = makeGroupMsg({
+            msgId: "74100007",
+            msgSeq: "42",
+            elements: [
+                {
+                    elementType: ElementType.PIC,
+                    picElement: {
+                        fileName: "cat.png",
+                        md5HexStr: "0123456789abcdef0123456789abcdef",
+                        originImageUrl: "https://example.invalid/cat.png",
+                    },
+                },
+            ],
+        });
+        const originalId = messageUnique.allocMessage(originalMsg);
+        const fetchMessages = vi.fn().mockResolvedValue([]);
+        const fetchMsgsByMsgId = vi.fn().mockImplementation((_peer: Peer, msgIds: string[]) => {
+            return Promise.resolve(msgIds.includes("74100007") ? [originalMsg] : []);
+        });
+        const api = {
+            messageUnique,
+            msgApi: { fetchMessages, fetchMsgsByMsgId },
+            uidToUin: vi.fn().mockResolvedValue(new Map()),
+            groupMemberRole: vi.fn().mockResolvedValue("member"),
+            groupMemberRoles: vi.fn().mockResolvedValue(new Map()),
+        } as unknown as OneBotApi;
+        const enrichment = new Ob11Enrichment({ api });
+
+        const replyMsg = makeGroupMsg({
+            msgId: "74100008",
+            msgSeq: "43",
+            elements: [
+                {
+                    elementType: ElementType.REPLY,
+                    replyElement: {
+                        replayMsgId: "79999999",
+                        replayMsgSeq: "42",
+                    },
+                },
+                { elementType: ElementType.TEXT, textElement: { content: "看看这张图" } },
+            ],
+        });
+
+        const ctx = await enrichment.messageContext(replyMsg);
+        const event = toOb11MessageEvent(replyMsg, "10000", messageUnique, "array", ctx);
+        const segments = Array.isArray(event.message) ? event.message : [];
+
+        // 直接命中本地 seq 索引，无需拉取近段历史，且复用原消息 ID
+        expect(fetchMessages).not.toHaveBeenCalled();
+        expect(segments[0]).toEqual({ type: "reply", data: { id: String(originalId) } });
+        expect(messageUnique.getMessageId("79999999")).toBeUndefined();
+
+        const getMsgAction = createHistoryActions(api).find((a) => a.name === "get_msg");
+        const result = await getMsgAction?.handle({ message_id: originalId });
+        expect(result?.status).toBe("ok");
+        const info = result?.status === "ok" ? (result.data as OB11MessageInfo) : undefined;
+        expect(info?.message.some((seg) => seg.type === "image")).toBe(true);
+    });
+
+    it("原消息未登记且引用带漂移 replayMsgId + replayMsgSeq → 按同会话近段历史校准真实 msgId", async () => {
+        const originalMsg = makeGroupMsg({
+            msgId: "74100007",
+            msgSeq: "42",
+            elements: [{ elementType: ElementType.TEXT, textElement: { content: "原消息正文" } }],
+        });
+        const otherGroupMsg = makeGroupMsg({
+            peerUid: "999999999",
+            peerUin: "999999999",
+            msgId: "88888888",
+            msgSeq: "42",
+            elements: [{ elementType: ElementType.TEXT, textElement: { content: "他群干扰" } }],
+        });
+        const fetchMessages = vi.fn().mockResolvedValue([otherGroupMsg, originalMsg]);
+        const { enrichment, messageUnique } = makeEnrichment({ fetchMessages });
+
+        const replyMsg = makeGroupMsg({
+            msgId: "74100008",
+            msgSeq: "43",
+            elements: [
+                {
+                    elementType: ElementType.REPLY,
+                    replyElement: {
+                        replayMsgId: "79999999",
+                        replayMsgSeq: "42",
+                    },
+                },
+                { elementType: ElementType.TEXT, textElement: { content: "回复重启前消息" } },
+            ],
+        });
+
+        const ctx = await enrichment.messageContext(replyMsg);
+        const event = toOb11MessageEvent(replyMsg, "10000", messageUnique, "array", ctx);
+        const segments = Array.isArray(event.message) ? event.message : [];
+        const replyId = segments[0]?.type === "reply" ? String(segments[0].data.id) : "";
+
+        expect(fetchMessages).toHaveBeenCalledTimes(1);
+        expect(resolveMsgIdAndPeer(replyId, messageUnique)).toEqual({
+            msgId: "74100007",
+            peer: { chatType: ChatType.GROUP, peerUid: "661952433" },
+        });
+        expect(messageUnique.getMessageId("79999999")).toBeUndefined();
+    });
+
+    it("get_msg 读回时校验会话与目标 msgId，错位消息返回 102", async () => {
+        const messageUnique = new MessageUnique();
+        const peer: Peer = { chatType: ChatType.GROUP, peerUid: "661952433" };
+        const ob11Id = messageUnique.alloc("74100600", peer);
+        const wrongMsg = makeGroupMsg({
+            peerUid: "111111111",
+            peerUin: "111111111",
+            msgId: "74100600",
+            elements: [],
+        });
+        const api = {
+            messageUnique,
+            msgApi: {
+                fetchMsgsByMsgId: vi.fn().mockResolvedValue([wrongMsg]),
+                fetchMessages: vi.fn().mockResolvedValue([]),
+            },
+            uidToUin: vi.fn().mockResolvedValue(new Map()),
+            groupMemberRole: vi.fn().mockResolvedValue("member"),
+            groupMemberRoles: vi.fn().mockResolvedValue(new Map()),
+        } as unknown as OneBotApi;
+
+        const getMsgAction = createHistoryActions(api).find((a) => a.name === "get_msg");
+        const result = await getMsgAction?.handle({ message_id: ob11Id });
+        expect(result).toMatchObject({ status: "failed", retcode: 102 });
+    });
+
+    it("get_group_msg_history 中带漂移 replayMsgId 的引用复用同会话 seq 原消息 ID", async () => {
+        const messageUnique = new MessageUnique();
+        const originalMsg = makeGroupMsg({
+            msgId: "74100701",
+            msgSeq: "71",
+            elements: [{ elementType: ElementType.TEXT, textElement: { content: "原文" } }],
+        });
+        const replyMsg = makeGroupMsg({
+            msgId: "74100702",
+            msgSeq: "72",
+            elements: [
+                {
+                    elementType: ElementType.REPLY,
+                    replyElement: {
+                        replayMsgId: "79999971",
+                        replayMsgSeq: "71",
+                    },
+                },
+                { elementType: ElementType.TEXT, textElement: { content: "历史引用" } },
+            ],
+        });
+        const api = {
+            messageUnique,
+            msgApi: {
+                fetchMsgsByMsgId: vi.fn().mockResolvedValue([]),
+                fetchMessages: vi.fn().mockResolvedValue([replyMsg, originalMsg]),
+            },
+            uidToUin: vi.fn().mockResolvedValue(new Map()),
+            groupMemberRole: vi.fn().mockResolvedValue("member"),
+            groupMemberRoles: vi.fn().mockResolvedValue(new Map()),
+        } as unknown as OneBotApi;
+
+        const historyAction = createHistoryActions(api).find(
+            (a) => a.name === "get_group_msg_history",
+        );
+        const result = await historyAction?.handle({ group_id: 661952433, count: 2 });
+        expect(result?.status).toBe("ok");
+        const data =
+            result?.status === "ok" ? (result.data as { messages: OB11MessageInfo[] }) : undefined;
+        const origInfo = data?.messages.find((m) => m.message_seq === 71);
+        const replyInfo = data?.messages.find((m) => m.message_seq === 72);
+        expect(origInfo).toBeDefined();
+        expect(replyInfo?.message[0]).toEqual({
+            type: "reply",
+            data: { id: String(origInfo?.message_id) },
+        });
+        expect(messageUnique.getMessageId("79999971")).toBeUndefined();
+    });
 });
