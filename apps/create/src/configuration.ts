@@ -11,8 +11,7 @@ interface CustomAccount extends AccountTemplateInput {
 }
 
 export type Configuration =
-    | { preset: "full" | "docker" }
-    | { preset: "custom"; account: CustomAccount };
+    { preset: "full" | "docker" } | { preset: "custom"; account: CustomAccount };
 
 const LOCAL_HOST = "127.0.0.1";
 const ALL_INTERFACES = "0.0.0.0";

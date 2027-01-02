@@ -93,8 +93,7 @@ export interface LoadedCliConfig {
 
 /** 生效配置来源（内联优先；只解析来源，不读文件、不落模板）。 */
 export type ResolvedCliConfigSource =
-    | { source: "inline"; text: string }
-    | { source: "file"; path: string; dataRoot: string };
+    { source: "inline"; text: string } | { source: "file"; path: string; dataRoot: string };
 
 /**
  * 解析生效配置来源（loadCliConfigWithSource 与 config validate 无参分支共用）：

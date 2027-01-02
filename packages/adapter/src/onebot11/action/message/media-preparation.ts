@@ -28,11 +28,7 @@ const HTTP_MEDIA_RE = /^https?:/i;
 type MediaDeps = Pick<OneBotApi, "getLocalMediaRoots" | "getMediaOutboundPolicy" | "logger">;
 type MediaElement = Extract<CanonicalElement, { type: "image" | "voice" | "video" }>;
 type MediaByteKind =
-    | "copiedBytes"
-    | "decodedBytes"
-    | "downloadedBytes"
-    | "transcodedBytes"
-    | "reusedReferenceBytes";
+    "copiedBytes" | "decodedBytes" | "downloadedBytes" | "transcodedBytes" | "reusedReferenceBytes";
 type MutableMediaStats = {
     -readonly [Key in keyof Ob11MessageMediaStats]: Ob11MessageMediaStats[Key];
 };

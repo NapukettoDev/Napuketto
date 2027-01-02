@@ -132,12 +132,7 @@ export interface KurobridgeConnectionOptions {
 
 /** 连接层内部状态。 */
 type ConnectionState =
-    | "idle"
-    | "connecting"
-    | "establishing"
-    | "established"
-    | "backoff"
-    | "stopped";
+    "idle" | "connecting" | "establishing" | "established" | "backoff" | "stopped";
 
 /**
  * 已知 type → 具体 schema 校验（返回扁平消息；body 非法返回 null 由调用方统一 warn）。
