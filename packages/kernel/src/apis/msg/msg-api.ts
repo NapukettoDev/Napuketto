@@ -18,12 +18,14 @@ import {
     type NodeIQQNTWrapperSession,
     type NudgeParam,
     type Peer,
+    type PicElement,
     type PttElement,
     type RawMessage,
 } from "../../types/index.js";
 import { checkLooseResult, unwrapResult } from "../result.js";
 import { fetchForwardMessage, forwardSingleMessage, sendForwardMessage } from "./forward.js";
 import { MediaPreparer } from "./media-prep.js";
+import { type DownloadImageOptions, downloadImage, ensureMessageImages } from "./pic.js";
 import { downloadPtt, fetchPttText } from "./ptt.js";
 import { fetchMessages, fetchMsgsByMsgId, fetchSingleMsg } from "./queries.js";
 import { confirmSend, MsgIdSequencer, SEND_CONFIRM_TIMEOUT_MS } from "./send-confirm.js";
@@ -76,6 +78,8 @@ export class MsgApi {
     private readonly ids = new MsgIdSequencer();
     /** 富媒体元素准备器（md5 / 目标路径 / copyFile 落盘）。 */
     private readonly media: MediaPreparer;
+    /** 同实例内在途图片原图下载去重表（无全局单例）。 */
+    private readonly inFlightPicDownloads = new Map<string, Promise<PicElement>>();
 
     constructor(session: NodeIQQNTWrapperSession, channel?: MsgEventChannel, util?: unknown) {
         this.service = requireKernelService(session.getMsgService(), "getMsgService", [
@@ -217,6 +221,28 @@ export class MsgApi {
     /** 语音主动下载（get_record 本地未命中兜底）。 */
     async downloadPtt(msgId: string, target: Peer): Promise<PttElement> {
         return downloadPtt(this.service, msgId, target);
+    }
+
+    /** 图片原图主动下载（get_image 本地文件与完整 URL 均缺失时兜底）。 */
+    async downloadImage(
+        msgId: string,
+        elementId: string,
+        target: Peer,
+        opts?: DownloadImageOptions,
+    ): Promise<PicElement> {
+        return downloadImage(
+            this.service,
+            this.inFlightPicDownloads,
+            msgId,
+            elementId,
+            target,
+            opts,
+        );
+    }
+
+    /** 对单条消息缺失本地文件与完整 URL 的图片尝试按需下载，并返回刷新后的消息。 */
+    async ensureMessageImages(msg: RawMessage, opts?: DownloadImageOptions): Promise<RawMessage> {
+        return ensureMessageImages(this.service, this.inFlightPicDownloads, msg, opts);
     }
 
     /** 发送输入状态（set_input_status；eventType=1 输入中，0 停止）。 */

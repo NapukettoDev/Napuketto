@@ -62,6 +62,8 @@ export interface PicElement {
     fileSubId?: string | null;
     thumbFileSize?: number | null;
     summary?: string | null;
+    /** 传输状态：实测 0=未下载、2=已下载、3=下载中、4=已完成。 */
+    transferStatus?: number | null;
 }
 
 /** 语音元素（silk）。 */

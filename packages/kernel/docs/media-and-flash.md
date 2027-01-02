@@ -21,9 +21,10 @@
 
 ## 入站图片路径防御与引用解析
 
-- **入站图片来源**：入站 pic 的本地路径（`picPath` / `sourcePath`）可能在事件后才落盘。关闭收图补丁时使用原生交付的本地文件或完整 URL。
-  1. **桥层落盘宽限**（`native/bridge/pic-path-grace.ts`）：`MsgBridge` 发射 `Msg/onRecvMsg` 与 `Msg/onMsgInfoListUpdate` 前，对本批消息全部 pic 本地路径候选做有界并行等待（任一存在即放行；缺省上限 2s / 250ms 轮询）。无 pic 或路径已在时保持同步发射。
-  2. **canonical 来源裁决**（`native/message-codec.ts`）：候选链取第一个普通文件（`picPath` → `sourcePath`）。完整 HTTP(S) 地址保留原始签名串，允许从 `picUrl` 或 `originImageUrl` 取得。仅有相对下载地址或资源标识时将图片保留为不可用段。URL 过期由实际消费者获取时判断。
+- **入站图片来源**：入站 pic 的本地路径（`picPath` / `sourcePath`）可能在事件后才落盘。关闭收图补丁时，原生可能交付 `transferStatus = 0` 且本地文件与完整 URL 均缺失的图片元素。
+  1. **桥层落盘宽限与主动触发**（`native/bridge/pic-path-grace.ts`、`native/bridge/msg-bridge.ts`）：`MsgBridge` 发射 `Msg/onRecvMsg` 与 `Msg/onMsgInfoListUpdate` 前，对本批消息全部 pic 本地路径候选做有界并行等待（任一可用非空普通文件存在即放行；被动轮询缺省上限 2s / 250ms）。在 `Msg/onRecvMsg` 中若存在本地路径缺失且无完整 URL、具备 `msgId`/`elementId`/`peerUid` 的图片元素，且服务提供 `downloadRichMedia`，桥层先对未触发过的元素去重发起一次原图下载（`downloadType = 1`、`thumbSize = 0`），并将该批宽限上限放宽至 6s（同时以文件非空与稳定大小规避半写入）；超时仍原样放行，由 canonical 层裁决或交由协议层按需补取。无 pic 或路径已在时保持同步发射。
+  2. **按需原图下载**（`MsgApi.downloadImage` / `MsgApi.ensureMessageImages`）：供协议层（如 OB11 `get_image`、`get_msg`）在实时事件超时或历史消息未落盘时主动拉取原图。按 `(chatType, peerUid, msgId, elementId)` 并发去重，调用 `downloadRichMedia`（`downloadType = 1`、`thumbSize = 0`、`fileModelId = "0"`、`downloadSourceType = 0`、`triggerType = 1`、`filePath = ""`），随后轮询 `getMsgsByMsgId` 观察 `transferStatus` 进入已下载态（`2` / `4`）且本地普通文件非空（若声明正整数 `fileSize` 则校验达到预期字节数）；超时或取消时按错误码返回。语音下载（`downloadPtt`）保持原有参数契约不变。
+  3. **canonical 来源裁决**（`native/message-codec.ts`）：候选链取第一个普通文件（`picPath` → `sourcePath`）。完整 HTTP(S) 地址保留原始签名串，允许从 `picUrl` 或 `originImageUrl` 取得。仅有相对下载地址或资源标识时将图片保留为不可用段。URL 过期由实际消费者获取时判断。
   - 真机实测：stub 补丁状态 `applied` 后，入站图落盘 `nt_data/Pic/<月>/Ori/`，OB11 `file` 与 Milky `resource_id` 均为 `stat` 通过的绝对路径；`Thumb/` 零文件时走原图分支。
 - **入站引用消息 ID 解析**：QQNT 实网入站引用消息中，`replyElement.replayMsgId` 常为占位 `"0"`，真实被引用消息 ID 位于 `replyElement.sourceMsgIdInRecords` 或 `RawMessage.records` 中。`native/message-codec.ts` 的 `replyToCanonical` 按以下优先级提取有效 `messageId`（跳过空串、纯空白、`"0"` 和数值 `0` 等非字符串值）：
   1. `replyElement.replayMsgId`；

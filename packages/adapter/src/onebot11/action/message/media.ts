@@ -5,6 +5,7 @@ import {
     errorMessage,
     kernelError,
     type Peer,
+    type PicElement,
     type RawElement,
     receivedImageUrl,
 } from "@napuketto/kernel";
@@ -123,30 +124,87 @@ async function downloadImage(
     }
 }
 
+function imageMetaResult(pic: PicElement, url: string | undefined): MediaInfoResult {
+    return {
+        ...(pic.fileSize != null ? { file_size: pic.fileSize } : {}),
+        ...(pic.fileName != null ? { file_name: pic.fileName } : {}),
+        ...(url === undefined ? {} : { url }),
+    };
+}
+
+async function exportLocalImage(
+    pic: PicElement,
+    api: OneBotApi,
+    signal: AbortSignal,
+    validateImage: boolean,
+): Promise<string | undefined> {
+    for (const source of [pic.sourcePath, pic.picPath]) {
+        if (!source) continue;
+        const local = await exportQqMedia(source, api.mediaBaseDir, api.cacheDir);
+        assertImageQueryActive(signal);
+        if (local === undefined) continue;
+        if (validateImage) {
+            let mime: string;
+            try {
+                mime = (await detectFileType(local, { signal })).mime;
+            } catch {
+                assertImageQueryActive(signal);
+                throw kernelError("下载内容不是图片", "NOT_FOUND");
+            }
+            assertImageQueryActive(signal);
+            if (!mime.startsWith("image/")) {
+                throw kernelError("下载内容不是图片", "NOT_FOUND");
+            }
+        }
+        return local;
+    }
+    return undefined;
+}
+
+async function downloadNativeImageFallback(
+    msgId: string,
+    elementId: string,
+    peer: Peer,
+    api: OneBotApi,
+    signal: AbortSignal,
+): Promise<MediaInfoResult> {
+    if (elementId === "" || typeof api.msgApi.downloadImage !== "function") {
+        throw kernelError("图片不可用，原生未提供可用文件或链接", "NOT_FOUND");
+    }
+    let downloaded: PicElement;
+    try {
+        downloaded = await api.msgApi.downloadImage(msgId, elementId, peer, { signal });
+    } catch (err) {
+        assertImageQueryActive(signal);
+        api.logger?.warn({ msgId, error: errorMessage(err) }, "ob11: 入站图片原生下载失败");
+        throw kernelError("图片不可用，原生未提供可用文件或链接", "NOT_FOUND");
+    }
+    assertImageQueryActive(signal);
+    const local = await exportLocalImage(downloaded, api, signal, true);
+    if (local === undefined) {
+        throw kernelError("图片不可用，原生未提供可用文件或链接", "NOT_FOUND");
+    }
+    return { ...imageMetaResult(downloaded, receivedImageUrl(downloaded)), file: local };
+}
+
 async function getImage(
     payload: GetMediaPayload,
     api: OneBotApi,
     downloads: Map<string, ImageDownload>,
 ): Promise<MediaInfoResult> {
     const signal = api.mediaCache.downloadSignal;
-    const { element } = await locateMedia(payload, "image", api);
+    const { msgId, peer, element } = await locateMedia(payload, "image", api);
     const pic = element.picElement;
     if (pic == null) throw kernelError("消息不包含图片", "NOT_FOUND");
 
     const url = receivedImageUrl(pic);
-    const result: MediaInfoResult = {
-        ...(pic.fileSize != null ? { file_size: pic.fileSize } : {}),
-        ...(pic.fileName != null ? { file_name: pic.fileName } : {}),
-        ...(url === undefined ? {} : { url }),
-    };
+    const result = imageMetaResult(pic, url);
     assertImageQueryActive(signal);
-    for (const source of [pic.sourcePath, pic.picPath]) {
-        if (!source) continue;
-        const local = await exportQqMedia(source, api.mediaBaseDir, api.cacheDir);
-        assertImageQueryActive(signal);
-        if (local !== undefined) return { ...result, file: local };
+    const local = await exportLocalImage(pic, api, signal, false);
+    if (local !== undefined) return { ...result, file: local };
+    if (url === undefined) {
+        return await downloadNativeImageFallback(msgId, element.elementId ?? "", peer, api, signal);
     }
-    if (url === undefined) throw kernelError("图片不可用，原生未提供可用文件或链接", "NOT_FOUND");
     try {
         const file = await downloadImage(url, api, signal, downloads);
         assertImageQueryActive(signal);

@@ -20,6 +20,7 @@ export {
     type PendingGroupRequest,
     toPendingGroupRequest,
 } from "./group/index.js";
+export type { DownloadImageOptions } from "./msg/index.js";
 export { MsgApi } from "./msg/index.js";
 export type { GroupFileListItem, GroupFileSystemInfo } from "./rich-media.js";
 export { RichMediaApi } from "./rich-media.js";
