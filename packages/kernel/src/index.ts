@@ -7,6 +7,7 @@
 // ---- L2：无状态语义 API（apis/）----
 export type {
     DoubtFriendRequestInfo,
+    DownloadImageOptions,
     EssenceMsgItem,
     FlashTransferUploadOptions,
     FlashTransferUploadResult,
@@ -276,8 +277,10 @@ export type {
     NudgeParam,
     Peer,
     PicElement,
+    PicRichMediaDownloadParam,
     PlatformType,
     PttElement,
+    PttRichMediaDownloadParam,
     RawElement,
     RawMessage,
     RDeliveryConfig,
@@ -285,6 +288,7 @@ export type {
     RecentContactListChanged,
     RecentContactListener,
     ReplyElement,
+    RichMediaDownloadParam,
     SendMessageElement,
     ShutUpGroupMember,
     TextElement,

@@ -41,6 +41,9 @@ export type {
     GeneralCallResult,
     NodeIKernelMsgService,
     NudgeParam,
+    PicRichMediaDownloadParam,
+    PttRichMediaDownloadParam,
+    RichMediaDownloadParam,
     SendMessageElement,
 } from "./msg-service.js";
 export { ElementType } from "./msg-service.js";

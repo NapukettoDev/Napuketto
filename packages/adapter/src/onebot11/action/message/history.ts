@@ -204,17 +204,36 @@ const getFriendMsgHistorySchema = z.object({
 });
 
 /** 消息读取域动作工厂（get_msg / get_group_msg_history / get_friend_msg_history）。 */
+async function ensureGetMsgImages(msg: RawMessage, api: OneBotApi): Promise<RawMessage> {
+    if (typeof api.msgApi.ensureMessageImages !== "function") {
+        return msg;
+    }
+    try {
+        return await api.msgApi.ensureMessageImages(msg, {
+            signal: api.mediaCache.downloadSignal,
+        });
+    } catch (err) {
+        // 补下载失败不阻断 get_msg，回退返回原消息（由 canonical 层按缺失裁决）。
+        api.logger?.warn(
+            { msgId: msg.msgId, error: errorMessage(err) },
+            "ob11: get_msg 原生图片补下载失败，回退原消息",
+        );
+        return msg;
+    }
+}
+
 export function createHistoryActions(api: OneBotApi): Ob11Action[] {
     return [
         defineOb11Action({
             name: "get_msg",
             schema: getMsgSchema,
             handle: async (payload): Promise<OB11MessageInfo> => {
-                const { msg } = await fetchMsgById(
+                const fetched = await fetchMsgById(
                     payload.message_id,
                     api.messageUnique,
                     api.msgApi,
                 );
+                const msg = await ensureGetMsgImages(fetched.msg, api);
                 // 收集 at uid → 批量 uidToUin；reply 优先按同会话 seq 索引/近段历史校准，再回退 msgId 登记
                 const elements = toCanonicalElements(msg);
                 const { atUids, replyRefs } = collectReceiveNeeds(elements);

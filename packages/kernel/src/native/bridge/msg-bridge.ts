@@ -13,7 +13,17 @@ import type {
     RawMessage,
 } from "../../types/index.js";
 import type { RichMediaMsgListener } from "../../types/listeners/msg.js";
-import { awaitPicLocalPaths, hasPendingPicPaths } from "./pic-path-grace.js";
+import {
+    ACTIVE_DOWNLOAD_TIMEOUT_MS,
+    awaitPicLocalPaths,
+    buildPicDownloadParam,
+    collectDownloadablePics,
+    type DownloadablePicTarget,
+    hasPendingPicPaths,
+} from "./pic-path-grace.js";
+
+/** 实时入站主动下载去重表容量上限（防重复 onRecvMsg 反复触发下载）。 */
+const MAX_TRIGGERED_DOWNLOADS = 256;
 
 /** 消息事件通道的固定类型（事件名前缀 "Msg"）。 */
 export type MsgEventChannel = NTEventChannel<MsgListener, "Msg">;
@@ -27,6 +37,7 @@ export class MsgBridge {
     private readonly service: NodeIKernelMsgService;
     private readonly channel: MsgEventChannel;
     private readonly richMediaChannel: RichMediaEventChannel | undefined;
+    private readonly triggeredDownloads = new Set<string>();
     private listenerId: number | null = null;
 
     constructor(
@@ -42,8 +53,41 @@ export class MsgBridge {
     }
 
     /**
+     * 对缺失本地文件且无完整 URL 的入站图片触发原图下载（按元素去重，失败不影响事件发射）。
+     * 返回是否有实际发起下载请求。
+     */
+    private triggerPicDownloads(targets: readonly DownloadablePicTarget[]): Promise<void>[] {
+        if (typeof this.service.downloadRichMedia !== "function") {
+            return [];
+        }
+        const tasks: Promise<void>[] = [];
+        for (const target of targets) {
+            const key = `${target.chatType}:${target.peerUid}:${target.msgId}:${target.elementId}`;
+            if (this.triggeredDownloads.has(key)) {
+                continue;
+            }
+            if (this.triggeredDownloads.size >= MAX_TRIGGERED_DOWNLOADS) {
+                const oldest = this.triggeredDownloads.values().next().value;
+                if (oldest !== undefined) {
+                    this.triggeredDownloads.delete(oldest);
+                }
+            }
+            this.triggeredDownloads.add(key);
+            const param = buildPicDownloadParam(target.msgId, target.elementId, target);
+            // 原生下载失败不应阻塞或丢弃同批入站消息，交由后续宽限超时与协议层兜底。
+            tasks.push(
+                Promise.resolve()
+                    .then(() => this.service.downloadRichMedia(param))
+                    .catch(() => undefined),
+            );
+        }
+        return tasks;
+    }
+
+    /**
      * 图片落盘宽限发射：候选路径全缺失的 pic 才进异步等待，其余同步发射（保持既有事件时序）。
-     * 等待由 pic-path-grace 有界并行兜底，超时后原样放行（canonical 层置空裁决）。
+     * onRecvMsg 若发现本地文件与完整 URL 均缺失的 pic，先主动触发原图下载再等待宽限；
+     * 超时后原样放行（canonical 层置空裁决，协议层可通过 get_image / get_msg 按需补取）。
      */
     private emitPicAware(
         event: "Msg/onRecvMsg" | "Msg/onMsgInfoListUpdate",
@@ -56,12 +100,24 @@ export class MsgBridge {
             // 候选路径判定失败时立即发出事件，避免单条畸形元素阻断整批消息。
             pending = false;
         }
-        if (!pending) {
+        let downloadTasks: Promise<void>[] = [];
+        if (event === "Msg/onRecvMsg") {
+            try {
+                downloadTasks = this.triggerPicDownloads(collectDownloadablePics(msgs));
+            } catch {
+                // 下载目标收集失败时不阻断整批消息。
+                downloadTasks = [];
+            }
+        }
+        if (!pending && downloadTasks.length === 0) {
             this.channel.emit(event, msgs);
             return;
         }
+        const graceOptions =
+            downloadTasks.length > 0 ? { timeoutMs: ACTIVE_DOWNLOAD_TIMEOUT_MS } : {};
         // 落盘等待失败不改变事件契约：catch 后照常发射（canonical 层按缺失裁决）。
-        void awaitPicLocalPaths(msgs)
+        void Promise.allSettled(downloadTasks)
+            .then(() => awaitPicLocalPaths(msgs, graceOptions))
             .catch(() => undefined)
             .then(() => this.channel.emit(event, msgs));
     }

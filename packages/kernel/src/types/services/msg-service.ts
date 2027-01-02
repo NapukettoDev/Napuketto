@@ -21,6 +21,32 @@ export interface GeneralCallResult {
     errMsg: string;
 }
 
+/** 语音富媒体下载参数（实测：elemId + downloadType=2 + thumbSize=0）。 */
+export interface PttRichMediaDownloadParam {
+    msgId: string;
+    elemId: string;
+    chatType: number;
+    downloadType: number;
+    thumbSize: number;
+}
+
+/** 图片原图富媒体下载参数（实测：elementId + peerUid + downloadType=1 + thumbSize=0）。 */
+export interface PicRichMediaDownloadParam {
+    msgId: string;
+    elementId: string;
+    chatType: number;
+    peerUid: string;
+    fileModelId: string;
+    downloadSourceType: number;
+    triggerType: number;
+    downloadType: number;
+    thumbSize: number;
+    filePath: string;
+}
+
+/** 富媒体主动下载参数（语音与图片契约不同，按元素类型区分）。 */
+export type RichMediaDownloadParam = PttRichMediaDownloadParam | PicRichMediaDownloadParam;
+
 /** 消息元素类型枚举（QQ wrapper 外部契约，自研描述）。 */
 export const ElementType = {
     UNKNOWN: 0,
@@ -99,17 +125,11 @@ export interface NodeIKernelMsgService {
         msgSeq: string,
     ): Promise<GeneralCallResult & { msgList?: RawMessage[] }>;
     /**
-     * 富媒体主动下载（get_record 语音下载，实测：单参数对象，resolve undefined
-     * ——结果只能经重拉消息元素观察；参数残缺时静默 no-op 不抛错；
-     * transferStatus=2 已下载态调用为 no-op，详见 kernel design.md §5）。
+     * 富媒体主动下载（语音 / 图片按需下载；实测：单参数对象，resolve undefined
+     * ——结果只能经重拉消息元素或磁盘文件观察；参数残缺时静默 no-op 不抛错；
+     * 语音用 `PttRichMediaDownloadParam`，图片原图用 `PicRichMediaDownloadParam`）。
      */
-    downloadRichMedia(param: {
-        msgId: string;
-        elemId: string;
-        chatType: number;
-        downloadType: number;
-        thumbSize: number;
-    }): Promise<void>;
+    downloadRichMedia(param: RichMediaDownloadParam): Promise<void>;
     setMsgRead(peer: Peer): Promise<GeneralCallResult>;
     /** 消息表情表态（set_msg_emoji_like；setOrCancel=true 点赞，false 取消）。 */
     setMsgEmojiLikes(

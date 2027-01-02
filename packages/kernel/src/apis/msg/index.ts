@@ -3,3 +3,4 @@
  * 语音、共享查询与图片元数据探测。
  */
 export { MsgApi } from "./msg-api.js";
+export type { DownloadImageOptions } from "./pic.js";
