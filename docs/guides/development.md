@@ -5,7 +5,7 @@
 
 ## 环境
 
-- Node.js 24.11.0 或更高版本，pnpm 12.4.1 由根 `package.json` 的
+- Node.js 24.11.0 或更高版本，pnpm 12.31.0 由根 `package.json` 的
   `packageManager` 锁定，用 corepack 或对应版本。
 - TypeScript 7（原生编译器）、tsdown、biome、vitest；版本由 `pnpm-workspace.yaml` 的
   catalog 统一。
