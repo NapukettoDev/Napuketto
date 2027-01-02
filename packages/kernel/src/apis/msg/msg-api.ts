@@ -23,7 +23,12 @@ import {
     type RawMessage,
 } from "../../types/index.js";
 import { checkLooseResult, unwrapResult } from "../result.js";
-import { fetchForwardMessage, forwardSingleMessage, sendForwardMessage } from "./forward.js";
+import {
+    fetchForwardMessage,
+    forwardSingleMessage,
+    type SendForwardMessageOptions,
+    sendForwardMessage,
+} from "./forward.js";
 import { MediaPreparer } from "./media-prep.js";
 import { type DownloadImageOptions, downloadImage, ensureMessageImages } from "./pic.js";
 import { downloadPtt, fetchPttText } from "./ptt.js";
@@ -323,8 +328,16 @@ export class MsgApi {
         target: Peer,
         sourcePeer: Peer,
         srcMsgIds: string[],
+        options?: SendForwardMessageOptions,
     ): Promise<{ msgId: string }> {
-        return sendForwardMessage(this.service, target, sourcePeer, srcMsgIds, this.channel);
+        return sendForwardMessage(
+            this.service,
+            target,
+            sourcePeer,
+            srcMsgIds,
+            this.channel,
+            options,
+        );
     }
 
     /** 获取合并转发内容（get_forward_msg；resId 取自 multiForwardMsgElement）。 */
