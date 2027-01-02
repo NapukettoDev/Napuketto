@@ -64,10 +64,20 @@ export type SendMsgDeps = Pick<
     | "groupCache"
 >;
 
+/** OB11 消息体入参（send_msg 与自定义合并转发节点共用）。 */
+export interface Ob11MessageInput {
+    message: string | unknown[];
+    auto_escape?: boolean | undefined;
+}
+
 /** NT UID 前缀（`u_...`：调用方直接给 uid，发送方向直通，不再走 uinToUid）。 */
 const UID_PREFIX = "u_";
 
-function parseSendMessage({ message, auto_escape }: SendMsgPayload): OB11MessageSegment[] {
+/** 将 OB11 消息体（段数组或 CQ 码字符串）解析为强类型段列表。 */
+export function parseOb11SendSegments({
+    message,
+    auto_escape,
+}: Ob11MessageInput): OB11MessageSegment[] {
     if (typeof message !== "string") {
         return parseOB11MessageSegments(message);
     }
@@ -77,13 +87,15 @@ function parseSendMessage({ message, auto_escape }: SendMsgPayload): OB11Message
     return cqMessageToSegments(message, MAX_MESSAGE_SEGMENTS);
 }
 
-/** 共享发送核心：解析 Peer → canonical 翻译（含 auto_escape）→ sendMessage → 映射 message_id。 */
-async function sendOb11Message(
-    payload: SendMsgPayload,
+/**
+ * OB11 发送前段准备管线：segment → canonical → 媒体准备与预算统计 →
+ * at uin→uid / reply id 转换 → 群聊 at 显示名补全。
+ */
+export async function prepareOb11SegmentsForSend(
+    segments: OB11MessageSegment[],
+    peer: Peer,
     deps: SendMsgDeps,
-): Promise<{ message_id: number }> {
-    const segments = parseSendMessage(payload);
-    const peer = await resolveTargetPeer(payload, deps, "send_msg 需要 group_id 或 user_id");
+): Promise<CanonicalElement[]> {
     let canonical = segmentsToCanonical(segments);
     const prepared = await prepareOb11MessageMedia(canonical, deps, deps.getMessageMediaBudget?.());
     canonical = prepared.elements;
@@ -120,7 +132,17 @@ async function sendOb11Message(
     });
     // 群聊 at 段补显示名（uid → 群名片/昵称）：kernel 用它作 TEXT content，
     // 缺失时聊天框只剩「@」（fail-soft，查不到不影响发送）
-    canonical = await fillAtDisplays(canonical, peer, deps);
+    return await fillAtDisplays(canonical, peer, deps);
+}
+
+/** 共享发送核心：解析 Peer → canonical 翻译（含 auto_escape）→ sendMessage → 映射 message_id。 */
+async function sendOb11Message(
+    payload: SendMsgPayload,
+    deps: SendMsgDeps,
+): Promise<{ message_id: number }> {
+    const segments = parseOb11SendSegments(payload);
+    const peer = await resolveTargetPeer(payload, deps, "send_msg 需要 group_id 或 user_id");
+    const canonical = await prepareOb11SegmentsForSend(segments, peer, deps);
     const { msgId } = await deps.msgApi.sendMessage(peer, canonical);
     return { message_id: deps.messageUnique.alloc(msgId, peer) };
 }

@@ -19,6 +19,7 @@ export type {
     GroupHonorWebInfo,
     HonorListItem,
     PinnedContact,
+    SendForwardMessageOptions,
     StrangerInfo,
 } from "./apis/index.js";
 export {

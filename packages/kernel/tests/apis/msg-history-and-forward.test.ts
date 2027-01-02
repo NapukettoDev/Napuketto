@@ -157,6 +157,44 @@ describe("P2-1: 合并转发编码、发送与回查", () => {
         expect(res).toEqual({ msgId: "7790270711841788091" });
     });
 
+    it("sendForwardMessage 透传 senderShowNames 到 multiForwardMsgWithComment", async () => {
+        const channel = new NTEventChannel<MsgListener, "Msg">("Msg");
+        const srcPeer: Peer = { chatType: ChatType.C2C, peerUid: "u_self" };
+        const dstPeer: Peer = { chatType: ChatType.GROUP, peerUid: "1101729931" };
+        let receivedInfos: Array<{ msgId: string; senderShowName: string }> = [];
+        const service = {
+            multiForwardMsgWithComment: async (
+                msgInfos: Array<{ msgId: string; senderShowName: string }>,
+            ) => {
+                receivedInfos = msgInfos;
+                queueMicrotask(() => {
+                    channel.emit("Msg/onMsgInfoListUpdate", [
+                        makeMsg({
+                            msgId: "7790270711841788092",
+                            sendStatus: 2,
+                            elements: [
+                                {
+                                    elementType: ElementType.ARK,
+                                    arkElement: { bytesData: makeMultimsgArk("res_live_2") },
+                                },
+                            ],
+                        }),
+                    ]);
+                });
+                return { result: 0, errMsg: "success" };
+            },
+        } as unknown as NodeIKernelMsgService;
+
+        const res = await sendForwardMessage(service, dstPeer, srcPeer, ["m1", "m2"], channel, {
+            senderShowNames: ["ci-bot"],
+        });
+        expect(receivedInfos).toEqual([
+            { msgId: "m1", senderShowName: "ci-bot" },
+            { msgId: "m2", senderShowName: "" },
+        ]);
+        expect(res).toEqual({ msgId: "7790270711841788092" });
+    });
+
     it("fetchForwardMessage 识别 ARK multimsg 并以 (peer, msgId, msgId) 调用 getMultiMsg", async () => {
         const peer: Peer = { chatType: ChatType.GROUP, peerUid: "1101729931" };
         const multiCalls: [Peer, string, string][] = [];

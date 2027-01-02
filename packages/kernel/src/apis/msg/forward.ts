@@ -81,6 +81,12 @@ function waitForwardConfirmed(
     });
 }
 
+/** 合并转发发送选项。 */
+export interface SendForwardMessageOptions {
+    /** 各源消息对应的展示发送者名（与 srcMsgIds 按下标对齐，缺省为空串）。 */
+    senderShowNames?: readonly string[] | undefined;
+}
+
 /**
  * 发送合并转发（send_group/private_forward_msg）。
  * QQNT 9.9.37-54395 实测：优先调用 multiForwardMsgWithComment 上传合并包并回填真实 resid；
@@ -92,6 +98,7 @@ export async function sendForwardMessage(
     sourcePeer: Peer,
     srcMsgIds: string[],
     channel: MsgEventChannel | null = null,
+    options?: SendForwardMessageOptions,
 ): Promise<{ msgId: string }> {
     if (srcMsgIds.length === 0) {
         throw kernelError("sendForwardMessage 需要至少一条源消息", "INVALID_PARAM");
@@ -99,7 +106,11 @@ export async function sendForwardMessage(
     const dstPeer: Peer = { ...target, guildId: target.guildId ?? "" };
     const srcPeer: Peer = { ...sourcePeer, guildId: sourcePeer.guildId ?? "" };
     if (service.multiForwardMsgWithComment !== undefined) {
-        const msgInfos = srcMsgIds.map((msgId) => ({ msgId, senderShowName: "" }));
+        const senderShowNames = options?.senderShowNames;
+        const msgInfos = srcMsgIds.map((msgId, index) => ({
+            msgId,
+            senderShowName: senderShowNames?.[index] ?? "",
+        }));
         if (channel !== null) {
             const controller = new AbortController();
             const confirm = waitForwardConfirmed(channel, dstPeer, controller.signal);
