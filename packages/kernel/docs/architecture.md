@@ -20,7 +20,7 @@
 
 - `native/` 内部四个子域并列且单向：`wrapper` 不再重导出 `probe`，由 `native/index.ts` 分别汇总 `wrapper` / `probe` / `bridge` / `message-codec`，`src/index.ts` 只转发，内部严格无环。
 - `apis/` 严禁依赖 `runtime/`（`login/`、`cache/` 与装配文件），保证语义 API 无状态、可单测。
-- `.fallowrc.jsonc` 为 L0–L3 和根出口分别定义 zone，CI 运行 `pnpm exec fallow architecture --boundaries` 检查整仓边界。
+- `.fallowrc.jsonc` 为 L0–L3 和根出口分别定义 zone，CI 运行 `pnpm exec fallow architecture --only-rules boundaries` 检查整仓边界。
 
 ## 装配与数据流
 

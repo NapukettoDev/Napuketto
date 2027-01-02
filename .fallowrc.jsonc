@@ -9,13 +9,15 @@
     ],
     // 复杂度用于提示。越层依赖由 CI 阻断。
     "rules": {
-        "complexity-cyclomatic": "warn",
-        "complexity-cognitive": "warn",
-        "complexity-crap": "warn",
-        "boundary-violation": "error"
+        "high-cyclomatic-complexity": "warn",
+        "high-cognitive-complexity": "warn",
+        "high-crap-score": "warn",
+        "boundary-violation": "error",
+        "boundary-coverage": "error",
+        "boundary-call-violation": "error"
     },
     // 审阅至少出现 3 次的重复，排除测试文件的 mock/fixture 样板。
-    "duplicates": {
+    "duplication": {
         "minOccurrences": 3,
         "minLines": 8,
         "minTokens": 50,
@@ -358,6 +360,7 @@
             {
                 "from": "adapter-entry",
                 "allow": [
+                    "kernel-entry",
                     "adapter-framework",
                     "adapter-internal",
                     "adapter-onebot11",

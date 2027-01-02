@@ -13,7 +13,7 @@ Changesets 生成的 Markdown 沿用其默认输出，避免自动探测调用�
 
 - `gate (build / check / test / coverage)`：Ubuntu，安装时跳过脚本，依赖审计后显式构建一次，运行 `check:static`（Biome 和 TypeScript），再运行一次 Vitest 并上传 lcov。纯版本合并队列只构建和验证导出。
 - `windows (test)`：Windows，显式构建后最多用 3 个 Vitest worker 运行同一套测试。宿主子进程 fixture 由两平台各自的 Node 测试步骤执行。
-- `audit (fallow 增量门禁)`：执行 `pnpm exec fallow architecture --boundaries`，校验全仓单向依赖边界。
+- `audit (fallow 增量门禁)`：执行 `pnpm exec fallow architecture --only-rules boundaries`，校验全仓单向依赖边界。
 
 `merge_group` 触发不可省：merge queue 只认在队列临时 ref 上跑出来的检查。改 job name
 必须同步改 ruleset，否则 PR 永远等不到同名检查。
