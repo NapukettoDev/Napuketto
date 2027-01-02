@@ -15,7 +15,7 @@ catalog:
   zod: ^4.6.7
   hono: ^5.0.3
   "@hono/node-server": ^2.1.13
-  ws: ^8.23.3
+  ws: ^8.23.4
   "@types/ws": ^8.18.2
   "@types/node": ^24.13.4
   tsdown: ^0.23.10
