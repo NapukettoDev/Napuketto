@@ -18,8 +18,7 @@ const HTTP_STATUS = {
 const STATUS_REASON = /^[ -~]{1,128}$/;
 
 type UpgradeDecision =
-    | { accept: (socket: WsSocket) => void }
-    | { status: number; reason?: string | undefined };
+    { accept: (socket: WsSocket) => void } | { status: number; reason?: string | undefined };
 
 function decideUpgrade(hook: WsUpgradeHook | undefined, req: RequestContext): UpgradeDecision {
     let decision: UpgradeDecision | undefined;
