@@ -11,9 +11,9 @@ OneBot 11 和 Satori 的传输用例在回环地址请求系统分配端口，�
 
 - **HTTP 动作路由**：`POST /{action}` 读取 JSON 参数，空正文等同空对象。`GET /{action}` 根据动作 schema 解析查询参数。根路径 `POST /` 继续接收 `action`、`params` 与 `echo`。
 - **发送纯文本**：`send_group_msg`、`send_private_msg` 和 `send_msg` 在 `auto_escape: true` 时将字符串作为单个文本段原样发送。默认按 CQ 码解析字符串及其实体。
-- **陌生人查询**：`get_stranger_info` 要求 `user_id` 为正整数。
+- **ID 参数校验**：`positiveIdSchema` 接受正安全整数与纯十进制正整数字符串并统一归一为 `number`，拒绝空串、空白、前导零、`0`、负数、小数、科学计数法、布尔值及超出安全整数范围的值，覆盖全部复用 `group_id` / `user_id` 的 OB11 动作。
 - **群历史游标**：省略或传 0 时从最新消息开始。指定游标时优先查同会话的 QQ 消息序号，兼容已登记的 OB11 消息 ID。查询包含锚点，原生单页不足时继续向前读取。
-- **事件与引用解析**：入站 `reply` 优先用有效 NT `msgId` 经 `MessageUnique.alloc` 幂等分配 OB11 `message_id`；缺失时若含有效 `msgSeq`，在实时链路 fail-soft 拉取近段 60 条历史消息按 `msgSeq` 反查；仍无有效 ID 时 `canonicalToSegment` 返回 `null` 跳过（绝不下发 `id: "0"`）。`get_msg` / 历史查询同步幂等分配。
+- **事件与引用解析**：入站 `reply` 同时提取有效的 `msgId` 与 `msgSeq`，优先复用同会话已登记的 `msgSeq` 映射或已知同会话 `msgId`；未命中且含有效 `msgSeq` 时 fail-soft 拉取近段 60 条历史按同会话 `msgSeq` 精确匹配真实消息并登记，仍未命中再回退到 `msgId` 幂等分配；彻底无有效 ID 时 `canonicalToSegment` 返回 `null` 跳过（绝不下发 `id: "0"`）。`get_msg` 读回时校验会话与目标 `msgId`，`get_msg` / 历史查询同步应用上述引用解析。
 - **请求与去重**：群请求通过 `flag` 回传通知 `seq` 并附带 `doubt`，审批按指定队列查询（旧调用在两队列查找唯一待审项）。好友申请按 `processInboundBuddyReqs` 过滤已读/自己发起/历史积压，并用 `${friendUid}:${reqTime}` 去重（上限 512，跨 `reloadTransports` 保留）；`comment` 取 `extWords ?? words`。
 - **撤回与精华**：撤回保留灰条原生 ID 与 `seq`，仅同会话已登记原生 ID 复用 OB11 ID（否则 `message_id = 0`）。精华事件由 kernel `EssenceListSync` 列表 diff 发射，反查 `message_id` 后再次校验任务有效性。`get_essence_msg_list` 通过群号及消息序号查询本地已登记的 OB11 `message_id`，未登记的列表项保留 `0`。
 - **出站连接容错**：反向 WS 首连失败 via `internal/infra/outbound-open.ts` 仅 warn 并后台退避重连，不阻塞宿主启动；Webhook 由独立 `HttpClient` 按配置序号串行投递。

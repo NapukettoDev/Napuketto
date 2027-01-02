@@ -25,6 +25,7 @@ export {
     cqMessageToCanonical,
     cqMessageToSegments,
     type GroupSenderRole,
+    type ReceiveReplyRef,
     type ReceiveTranslateContext,
     type SendTranslateContext,
     segmentsToCanonical,
@@ -37,6 +38,7 @@ export {
     type NoticeTranslateContext,
     toOb11NoticeEvent,
 } from "./notice.js";
+export { resolveReplyRefs } from "./reply-resolve.js";
 export {
     isBuddyReqLike,
     narrowBuddyReqs,
