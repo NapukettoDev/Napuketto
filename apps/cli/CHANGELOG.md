@@ -1,5 +1,12 @@
 # @napuketto/cli
 
+## 1.0.2
+
+### Patch Changes
+
+- Updated dependencies [e35ac03]
+  - @napuketto/adapter@1.0.2
+
 ## 1.0.1
 
 ### Patch Changes
